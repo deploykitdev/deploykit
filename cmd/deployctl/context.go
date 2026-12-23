@@ -11,13 +11,16 @@ func runContext(args []string, getenv func(string) string, stdout, stderr *termi
 	if err != nil {
 		return err
 	}
-	if len(names) != 0 {
-		return &adviceError{problem: fmt.Sprintf("there is no command %q", "context "+names[0]), command: "deployctl context use " + names[0]}
-	}
-
 	c, err := readConfig(getenv)
 	if err != nil {
 		return err
+	}
+	if len(names) != 0 {
+		next := "deployctl help"
+		if _, ok := c.Contexts[names[0]]; ok {
+			next = "deployctl context use " + names[0]
+		}
+		return &adviceError{problem: fmt.Sprintf("there is no command %q", "context "+names[0]), command: next}
 	}
 	inUse := chosenContext(getenv, "")
 	if inUse == "" {

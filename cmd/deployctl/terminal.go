@@ -104,6 +104,8 @@ func (t *terminal) wrap(s string, indent int) string {
 	return b.String()
 }
 
+func (t *terminal) prompt(s string) { fmt.Fprint(t, "\n"+t.margin+s+" ") }
+
 func (t *terminal) marked(mark, s string) string { return mark + " " + t.wrap(s, 2) }
 
 func (t *terminal) success(s string) { t.block(t.marked(good("✓"), s)) }
@@ -148,8 +150,10 @@ func runLine(command string) string {
 }
 
 func sentence(s string) string {
-	r, size := utf8.DecodeRuneInString(s)
-	s = string(unicode.ToUpper(r)) + s[size:]
+	if first, _, _ := strings.Cut(s, " "); !strings.Contains(first, "://") {
+		r, size := utf8.DecodeRuneInString(s)
+		s = string(unicode.ToUpper(r)) + s[size:]
+	}
 	if strings.Count(s, ". ") == 0 && !strings.Contains(s, "\n") {
 		s = strings.TrimSuffix(s, ".")
 	}

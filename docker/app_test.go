@@ -2,6 +2,7 @@ package docker_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -94,7 +95,8 @@ func TestApp(t *testing.T) {
 		app, _ := newApp(t, newNotes("docker-test-timeout"))
 		app.StartTimeout = time.Nanosecond
 		err := app.Open(t.Context())
-		if err == nil || !strings.Contains(err.Error(), "Notes didn't start: its services weren't ready within 1ns") {
+		var failed *docker.StartError
+		if !errors.As(err, &failed) || !failed.TimedOut || err.Error() != "Notes didn't start: its services didn't get ready within 1ns" {
 			t.Errorf("err=%v", err)
 		}
 	})

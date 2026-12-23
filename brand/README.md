@@ -490,7 +490,7 @@ The shapes screens repeat, built from the components above.
 - **Bold is what the person came for,** once or twice a screen: the address to open, the code to compare, the app's name, an error's first line.
 - **Faint is what they can skip:** labels, placeholders such as `<name>`, apps that passed, the waiting line. A warning about losing data is never faint.
 - **One margin.** Two spaces on the left, a blank line around each block, text wrapped at 80 columns. An address or command is never broken.
-- **An error is up to three lines:** what is wrong, what to do about it, then `Run` and a command to copy. No full stop at the end of a line that stands alone.
-- **Waiting is one faint line** with a spinner, the time and how to stop, replaced by its result. Another program's output never shows, only its logs when they hold the cause of a failure.
+- **An error is up to three lines:** what is wrong, what to do about it, then `Run` and a command to copy. What was cleaned up follows, faint. No full stop at the end of a line that stands alone.
+- **Waiting is one faint line** with a spinner, the time and how to stop, replaced by its result. Another program's output shows only when it holds the cause of a failure.
 - **Stopping on purpose isn't a failure,** so Ctrl-C never gets a cross.
 - **Problems last,** nearest the prompt: apps that passed, then those that failed, then the count.

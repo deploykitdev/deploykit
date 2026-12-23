@@ -79,16 +79,27 @@ func TestCatalogRun(t *testing.T) {
 		if err == nil {
 			t.Fatal("an app started without its answers")
 		}
-		want := `✗ Notes needs these answers
+		want := `✗ Some answers for Notes are missing or wrong
 
   TITLE  Enter a value.
   COLOR  Choose one of the options.
          red, blue
 
-  Run  deployctl catalog run notes --set TITLE=<value> --set COLOR=<value>
+  Add to your command: --set TITLE=<value> --set COLOR=<value>
 `
 		if got := shown(err); got != want {
 			t.Errorf("shown=\n%s\nwant\n%s", got, want)
+		}
+	})
+
+	t.Run("ErrAnswerUnknown", func(t *testing.T) {
+		t.Parallel()
+		_, err := runCommand(t, "catalog", "run", "--dir", testCatalog, "notes", "--set", "TITLE=Mine", "--set", "COLOUR=red")
+		if err == nil {
+			t.Fatal("an answer to no question was accepted")
+		}
+		if got := shown(err); !strings.Contains(got, "  COLOUR  ") || strings.Contains(got, "--set") {
+			t.Errorf("shown=\n%s", got)
 		}
 	})
 

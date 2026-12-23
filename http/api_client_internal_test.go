@@ -2,8 +2,27 @@ package http
 
 import (
 	"errors"
+	"net"
+	"net/url"
+	"os"
+	"syscall"
 	"testing"
 )
+
+func TestUnreachableError(t *testing.T) {
+	t.Parallel()
+
+	for want, err := range map[string]error{
+		"can't reach http://home.lan (there is no such address)": &net.OpError{Err: &net.DNSError{IsNotFound: true}},
+		"can't reach http://home.lan (connection refused)":       &net.OpError{Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)},
+		"can't reach http://home.lan (it didn't answer in time)": &url.Error{Err: os.ErrDeadlineExceeded},
+		"can't reach http://home.lan (network is unreachable)":   syscall.ENETUNREACH,
+	} {
+		if got := (&UnreachableError{URL: "http://home.lan", Err: err}).Error(); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
 
 func TestClient_checkPlainHTTP(t *testing.T) {
 	t.Parallel()

@@ -22,6 +22,9 @@ func runWhoami(ctx context.Context, args []string, getenv func(string) string, s
 	if http.APIErrorCode(err) == deploykit.EUNAUTHORIZED {
 		return errLoginEnded(t, contextFlag)
 	}
+	if refused := (http.PublicHTTPError{}); t.context == "" && errors.As(err, &refused) {
+		return &adviceError{problem: refused.Error(), note: "use an https:// address"}
+	}
 	if err != nil {
 		return explainUnreachable(err)
 	}

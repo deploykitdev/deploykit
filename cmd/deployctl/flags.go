@@ -45,7 +45,7 @@ func (f *flags) explain(err error) string {
 	if name, ok := strings.CutPrefix(said, "flag needs an argument: -"); ok {
 		return fmt.Sprintf("--%s needs a value", name)
 	}
-	return strings.Replace(said, " flag -", " --", 1)
+	return strings.NewReplacer(" for flag -", " for --", " for -", " for --").Replace(said)
 }
 
 func (f *flags) printHelp(t *terminal) {
@@ -56,6 +56,9 @@ func (f *flags) printHelp(t *terminal) {
 		value, usage := flag.UnquoteUsage(x)
 		if value != "" {
 			value = "<" + value + ">"
+			if x.DefValue != "" {
+				usage += " (default " + x.DefValue + ")"
+			}
 		}
 		rows = append(rows, row{synopsis("--"+x.Name, value), usage})
 	})

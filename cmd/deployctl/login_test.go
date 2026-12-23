@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	nethttp "net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -209,6 +211,34 @@ func TestLogin_Refused(t *testing.T) {
 	}
 }
 
+func TestLogin_ErrTokenLeftBehind(t *testing.T) {
+	t.Parallel()
+	d, c := startDeploykit(t, "jo@example.com"), newComputer(t)
+	target, err := url.Parse(d.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	srv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		if r.Header.Get("Authorization") != "" {
+			panic(nethttp.ErrAbortHandler)
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	_, err = c.mustLogInByApproval(t, &fakeDeploykit{url: srv.URL}, d.approve(t))
+	if err == nil {
+		t.Fatal("logged in without a user")
+	}
+	d.mustTokenCount(t, 1)
+	for _, want := range []string{"✗ Can't reach " + srv.URL, "delete it in the dashboard, under API tokens", "Check the address"} {
+		if got := shown(err); strings.Count(got, want) != 1 {
+			t.Errorf("%q isn't there once:\n%s", want, got)
+		}
+	}
+}
+
 func TestLogin_WithToken(t *testing.T) {
 	t.Parallel()
 
@@ -272,6 +302,7 @@ func TestContexts(t *testing.T) {
 
 	c.mustLogInWithToken(t, home.mustToken(t), home.url)
 	c.mustFail(t, "deployctl login "+work.url+" --context <name>", "login", "--with-token", work.url)
+	c.mustFail(t, "Run  deployctl context use default\n", "context", "default")
 	c.mustFail(t, "Context default is at "+home.url, "login", "--with-token", work.url, "--context", "default")
 	c.mustFail(t, "can't be a context's name", "login", "--with-token", work.url, "--context", "../work")
 	c.mustLogInWithToken(t, work.mustToken(t), work.url, "--context", "work")
@@ -308,11 +339,11 @@ func TestEnvLogin(t *testing.T) {
 	ci.mustRun(t, "jo@example.com at "+d.url+"\n", "whoami")
 	ci.mustFail(t, `context "work" can't be used too`, "whoami", "--context", "work")
 	ci.with("DEPLOYCTL_CONTEXT", "work").mustFail(t, `context "work" can't be used too`, "whoami")
-	ci.with("DEPLOYCTL_URL", "").mustFail(t, "Set DEPLOYCTL_URL and DEPLOYCTL_TOKEN together", "whoami")
-	ci.with("DEPLOYCTL_TOKEN", "").mustFail(t, "Set DEPLOYCTL_URL and DEPLOYCTL_TOKEN together", "whoami")
-	ci.mustFail(t, "unset both first", "login", d.url)
-	ci.mustFail(t, "unset both first", "logout")
-	ci.mustFail(t, "unset both first", "context", "use", "default")
+	ci.with("DEPLOYCTL_URL", "").mustFail(t, "Only one of DEPLOYCTL_URL and DEPLOYCTL_TOKEN is set\n", "whoami")
+	ci.with("DEPLOYCTL_TOKEN", "").mustFail(t, "Only one of DEPLOYCTL_URL and DEPLOYCTL_TOKEN is set\n", "whoami")
+	ci.mustFail(t, "Unset both first", "login", d.url)
+	ci.mustFail(t, "Unset both first", "logout")
+	ci.mustFail(t, "Unset both first", "context", "use", "default")
 
 	c := newComputer(t)
 	c.with("DEPLOYCTL_URL", d.url).with("DEPLOYCTL_TOKEN", d.mustToken(t)).mustRun(t, "", "context")
@@ -366,7 +397,7 @@ func TestClient(t *testing.T) {
 		t.Parallel()
 		token, _ := deploykit.NewAccessTokenSecret()
 		ci := (&computer{}).with("DEPLOYCTL_URL", "http://192.0.2.1").with("DEPLOYCTL_TOKEN", token)
-		ci.mustFail(t, "Plain HTTP to the public address 192.0.2.1", "whoami")
+		ci.mustFail(t, "✗ Plain HTTP to the public address 192.0.2.1 would expose your token\n  Use an https:// address\n", "whoami")
 	})
 
 	t.Run("ErrOnlyPlainHTTP", func(t *testing.T) {
@@ -410,7 +441,7 @@ func TestNormalizeURL(t *testing.T) {
 func TestPrintableLines(t *testing.T) {
 	t.Parallel()
 
-	if got, want := printableLines("Hi \x1b[2Jthere\u202e\n\tZoë\r"), "Hi [2Jthere\n\tZoë"; got != want {
+	if got, want := printableLines("Hi \x1b[31mthere\x1b[0m\a\u202e\n\tZoë Dvořáková, ě\r"), "Hi there\n\tZoë Dvořáková, ě"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }

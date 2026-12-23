@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"unicode"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/deploykitdev/deploykit"
 )
 
@@ -126,5 +128,5 @@ func keepRunes(s string, keep func(rune) bool) string {
 			return r
 		}
 		return -1
-	}, s)
+	}, ansi.Strip(s))
 }

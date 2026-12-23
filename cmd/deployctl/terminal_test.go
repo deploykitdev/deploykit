@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"flag"
 	"strings"
 	"testing"
 
@@ -25,7 +26,7 @@ func TestTerminal_Fail(t *testing.T) {
 		t.Parallel()
 		var b bytes.Buffer
 		newLiveTerminal(&b, 80, colorprofile.ANSI).fail(err)
-		want := "\n  \x1b[31m✗\x1b[m \x1b[1mYou're already logged in to [31mhttp://home.lan\x1b[m\n" +
+		want := "\n  \x1b[31m✗\x1b[m \x1b[1mYou're already logged in to http://home.lan\x1b[m\n" +
 			"    Name this one to keep both\n" +
 			"    \x1b[2mRun\x1b[m  deployctl login http://work.lan --context \x1b[2m<name>\x1b[m\n"
 		if got := b.String(); got != want {
@@ -44,11 +45,35 @@ func TestTerminal_Fail(t *testing.T) {
 
 	t.Run("Piped", func(t *testing.T) {
 		t.Parallel()
-		want := "✗ You're already logged in to [31mhttp://home.lan\n  Name this one to keep both\n  Run  deployctl login http://work.lan --context <name>\n"
+		want := "✗ You're already logged in to http://home.lan\n  Name this one to keep both\n  Run  deployctl login http://work.lan --context <name>\n"
 		if got := shown(err); got != want {
 			t.Errorf("got\n%q\nwant\n%q", got, want)
 		}
 	})
+}
+
+func TestTerminal_StoppedHasNoCross(t *testing.T) {
+	t.Parallel()
+	if got := shown(plainError("login stopped")); got != "Login stopped\n" {
+		t.Errorf("got %q", got)
+	}
+	if got := shown(errStopped); got != "" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestSentence(t *testing.T) {
+	t.Parallel()
+	for said, want := range map[string]string{
+		"it broke.":                          "It broke",
+		"it broke. Try again.":               "It broke. Try again.",
+		"http://home.lan answered 502":       "http://home.lan answered 502",
+		"can't reach http://home.lan (gone)": "Can't reach http://home.lan (gone)",
+	} {
+		if got := sentence(said); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
 }
 
 func TestTerminal_WrapKeepsAddressesWhole(t *testing.T) {
@@ -81,6 +106,15 @@ func TestFlagErrors(t *testing.T) {
 	c.mustFail(t, "There is no flag --contxt\n  Run  deployctl whoami --help", "whoami", "--contxt", "x")
 	c.mustFail(t, "--context needs a value", "whoami", "--context")
 	c.mustFail(t, `Invalid value "soon" for --timeout`, "catalog", "run", "notes", "--timeout", "soon")
+	c.mustFail(t, `Invalid boolean value "maybe" for --test`, "catalog", "run", "notes", "--test=maybe")
 	c.mustFail(t, `There is no command "depoy"`, "depoy")
-	c.mustFail(t, "There is no command \"context work\"\n  Run  deployctl context use work", "context", "work")
+	c.mustFail(t, "There is no command \"context list\"\n  Run  deployctl help\n", "context", "list")
+}
+
+func TestHelpShowsDefaults(t *testing.T) {
+	t.Parallel()
+	out, err := runCommand(t, "catalog", "run", "--help")
+	if !errors.Is(err, flag.ErrHelp) || !strings.Contains(out, "(default 5m0s)") || strings.Contains(out, "(default false)") {
+		t.Errorf("err=%v\n%s", err, out)
+	}
 }

@@ -54,18 +54,21 @@ func runLogin(ctx context.Context, args []string, getenv func(string) string, st
 		next.OwnsToken = true
 	}
 	if err != nil {
-		return explainUnreachable(err)
+		return err
 	}
 
 	user, err := next.client().FindCurrentUser(ctx)
+	err = explainUnreachable(err)
 	if err == nil {
 		err = saveLogin(getenv, place.context, next)
 	}
 	if err != nil {
 		if next.OwnsToken {
-			err = errors.Join(err, endToken(ctx, next))
+			if endErr := endToken(ctx, next); endErr != nil {
+				err = errors.Join(err, endErr)
+			}
 		}
-		return explainUnreachable(err)
+		return err
 	}
 
 	done := "Logged in as " + strong(printable(user.Email))
@@ -121,7 +124,7 @@ func contextFor(c *config, url string) (string, error) {
 	case 0:
 		return "", &adviceError{problem: "you're already logged in to " + c.Contexts[cmp.Or(c.Current, c.names()[0])].URL, note: "name this one to keep both", command: "deployctl login " + url + " --context <name>"}
 	default:
-		return "", fmt.Errorf("several contexts are at %s: choose one with --context, from %s", url, strings.Join(names, ", "))
+		return "", &adviceError{problem: "several contexts are at " + url, note: "choose one with --context, from " + strings.Join(names, ", ")}
 	}
 }
 
@@ -150,7 +153,7 @@ func approveInDashboard(ctx context.Context, l login, stdout *terminal) (string,
 		return "", &adviceError{problem: "this deploykit is too old to approve a login in its dashboard", note: "update it, or use --with-token"}
 	}
 	if err != nil {
-		return "", err
+		return "", explainUnreachable(err)
 	}
 	stdout.block("Open this page to approve the login", strong(l.URL+"/device?code="+url.QueryEscape(started.Code)))
 	stdout.block("Check that it shows  " + strong(printable(started.Code)))
@@ -202,9 +205,9 @@ func readToken(ctx context.Context, stdin io.Reader, stderr *terminal) (string, 
 	var line string
 	var err error
 	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		fmt.Fprint(stderr, "\n"+stderr.margin+"Paste your token, it stays hidden: ")
+		stderr.prompt("Paste your token, it stays hidden:")
 		line, err = readHidden(ctx, int(f.Fd()))
-		fmt.Fprintln(stderr)
+		stderr.lines("")
 	} else {
 		line, err = bufio.NewReader(io.LimitReader(stdin, 4<<10)).ReadString('\n')
 		if errors.Is(err, io.EOF) {
@@ -239,7 +242,10 @@ func readHidden(ctx context.Context, fd int) (string, error) {
 	case t := <-done:
 		return string(t.line), t.err
 	case <-ctx.Done():
-		return "", errors.Join(plainError("login stopped"), term.Restore(fd, before))
+		if err := term.Restore(fd, before); err != nil {
+			return "", err
+		}
+		return "", plainError("login stopped")
 	}
 }
 

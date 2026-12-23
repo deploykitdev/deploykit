@@ -144,7 +144,9 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 	progress := &stages{t: stderr, hint: stopHint}
 	app.Stage = progress.show
 	app.Warn = func(s string) { warnings = append(warnings, s) }
+	showedLogs := false
 	app.Logs = func(services []string, logs string) {
+		showedLogs = true
 		progress.end()
 		stderr.block(muted("Last logs of "+strings.Join(services, ", ")), indent(printableLines(logs)))
 	}
@@ -189,27 +191,37 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 		stderr.success(stopped)
 		return errStopped
 	case errors.As(err, &failedStart):
-		return &adviceError{problem: err.Error(), note: "fix what its logs show, or wait longer with --timeout", aside: "Deleted " + t.Name + " and its data"}
+		var remedies []string
+		if showedLogs {
+			remedies = append(remedies, "fix what its logs show")
+		}
+		if failedStart.TimedOut {
+			remedies = append(remedies, "wait longer with --timeout")
+		}
+		return &adviceError{problem: err.Error(), note: strings.Join(remedies, ", or "), aside: "Deleted " + t.Name + " and its data"}
 	}
 	return err
 }
 
 func errAnswers(t *deploykit.Template, err error) error {
-	advice := &adviceError{problem: t.Name + " needs these answers", command: "deployctl catalog run " + t.Slug}
+	advice := &adviceError{problem: "some answers for " + t.Name + " are missing or wrong"}
+	var add string
 	for _, f := range deploykit.ErrorFields(err) {
-		advice.details = append(advice.details, row{f.Field, strings.TrimSpace(f.Message() + "\n" + describeQuestion(t, f.Field))})
-		advice.command += " --set " + f.Field + "=<value>"
+		told := f.Message()
+		if i := slices.IndexFunc(t.Variables, func(x deploykit.TemplateVariable) bool { return x.Name == f.Field && x.Ask != nil }); i >= 0 {
+			told += "\n" + describeQuestion(f.Field, t.Variables[i].Ask)
+			add += " --set " + f.Field + "=<value>"
+		}
+		advice.details = append(advice.details, row{f.Field, strings.TrimSpace(told)})
+	}
+	if add != "" {
+		advice.note = "add to your command:" + add
 	}
 	return advice
 }
 
-func describeQuestion(t *deploykit.Template, name string) string {
-	i := slices.IndexFunc(t.Variables, func(x deploykit.TemplateVariable) bool { return x.Name == name && x.Ask != nil })
-	if i < 0 {
-		return ""
-	}
+func describeQuestion(name string, ask *deploykit.TemplateQuestion) string {
 	var hint string
-	ask := t.Variables[i].Ask
 	if !strings.EqualFold(ask.Label, name) {
 		hint = ask.Label
 	}

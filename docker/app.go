@@ -36,7 +36,10 @@ type LeftoverError struct {
 
 func (e *LeftoverError) Error() string { return e.Problem }
 
-type StartError struct{ error }
+type StartError struct {
+	error
+	TimedOut bool
+}
 
 type App struct {
 	StartTimeout time.Duration
@@ -99,7 +102,7 @@ func (a *App) Open(ctx context.Context) error {
 	a.Stage("Starting " + a.template.Name)
 	if err := a.do(ctx, "up", "--detach"); err != nil {
 		if ctx.Err() != nil {
-			err = errors.New("its services weren't ready")
+			err = errors.New("its services didn't get ready")
 		}
 		return a.explain(ctx, err)
 	}
@@ -221,7 +224,7 @@ func (a *App) waitForServices(ctx context.Context) error {
 	for {
 		states, err := a.states(ctx)
 		if ctx.Err() != nil && shown != "" {
-			return errors.New(shown + " wasn't ready")
+			return errors.New(shown + " didn't get ready")
 		}
 		if err != nil {
 			return err
@@ -239,7 +242,7 @@ func (a *App) waitForServices(ctx context.Context) error {
 			a.Stage("Waiting for " + names + " to start")
 		}
 		if err := sleep(ctx); err != nil {
-			return errors.New(shown + " wasn't ready")
+			return errors.New(shown + " didn't get ready")
 		}
 	}
 }
@@ -314,10 +317,11 @@ func (a *App) explain(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return err
 	}
-	if ctx.Err() != nil {
+	timedOut := ctx.Err() != nil
+	if timedOut {
 		err = fmt.Errorf("%w within %s", err, strings.Replace(a.StartTimeout.String(), "m0s", "m", 1))
 	}
-	err = &StartError{fmt.Errorf("%s didn't start: %w", a.template.Name, err)}
+	err = &StartError{fmt.Errorf("%s didn't start: %w", a.template.Name, err), timedOut}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	states, statesErr := a.states(ctx)
