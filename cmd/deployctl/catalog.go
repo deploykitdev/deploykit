@@ -197,7 +197,7 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 func errAnswers(t *deploykit.Template, err error) error {
 	advice := &adviceError{problem: t.Name + " needs these answers", command: "deployctl catalog run " + t.Slug}
 	for _, f := range deploykit.ErrorFields(err) {
-		advice.details = append(advice.details, row{f.Field, strings.TrimSpace(f.Message() + "\n" + muted(describeQuestion(t, f.Field)))})
+		advice.details = append(advice.details, row{f.Field, strings.TrimSpace(f.Message() + "\n" + describeQuestion(t, f.Field))})
 		advice.command += " --set " + f.Field + "=<value>"
 	}
 	return advice

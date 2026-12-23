@@ -119,7 +119,7 @@ func contextFor(c *config, url string) (string, error) {
 	case 1:
 		return names[0], nil
 	case 0:
-		return "", &adviceError{problem: "you are already logged in to " + c.Contexts[cmp.Or(c.Current, c.names()[0])].URL, note: "name this one to keep both", command: "deployctl login " + url + " --context <name>"}
+		return "", &adviceError{problem: "you're already logged in to " + c.Contexts[cmp.Or(c.Current, c.names()[0])].URL, note: "name this one to keep both", command: "deployctl login " + url + " --context <name>"}
 	default:
 		return "", fmt.Errorf("several contexts are at %s: choose one with --context, from %s", url, strings.Join(names, ", "))
 	}

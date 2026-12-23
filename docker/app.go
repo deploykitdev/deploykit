@@ -156,7 +156,7 @@ func (a *App) refuseLeftovers(ctx context.Context) error {
 		if len(bytes.TrimSpace(out)) > 0 {
 			return &LeftoverError{
 				Problem: a.template.Name + " is already running, or was left behind",
-				Remedy:  "Stop the other run, or delete what is left and its data",
+				Remedy:  "Stop the other run with Ctrl-C, or delete what is left and its data",
 				Command: a.removeCommand(),
 			}
 		}
@@ -225,6 +225,9 @@ func (a *App) waitForServices(ctx context.Context) error {
 	shown := ""
 	for {
 		states, err := a.states(ctx)
+		if ctx.Err() != nil && shown != "" {
+			return errors.New(shown + " wasn't ready")
+		}
 		if err != nil {
 			return err
 		}
