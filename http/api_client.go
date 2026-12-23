@@ -73,7 +73,7 @@ type UnreachableError struct {
 	Err error
 }
 
-func (e *UnreachableError) Error() string { return "can't reach " + e.URL + ": " + e.reason() }
+func (e *UnreachableError) Error() string { return "can't reach " + e.URL + " (" + e.reason() + ")" }
 
 func (e *UnreachableError) Unwrap() error { return e.Err }
 

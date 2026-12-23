@@ -155,9 +155,12 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 		stderr.warn(w)
 	}
 	if err == nil {
-		printRunning(stdout, app, t, test)
+		printRunning(stdout, app, t)
 		if !test {
-			stdout.block("Ctrl-C stops " + t.Name + " and deletes its data.")
+			stdout.block(stdout.table([]row{
+				{muted("Logs"), "docker compose -p " + app.Project() + " logs -f"},
+				{muted("Ctrl-C"), "stops " + t.Name + " and deletes its data"},
+			}))
 			<-ctx.Done()
 			stdout.clearInterrupt()
 		}
@@ -179,7 +182,7 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 		stderr.success(stopped)
 		return errStopped
 	case errors.As(err, &failedStart):
-		return &adviceError{problem: err.Error(), aside: t.Name + " and its data are removed"}
+		return &adviceError{problem: err.Error(), aside: "Removed " + t.Name + " and its data"}
 	}
 	return err
 }
@@ -216,7 +219,7 @@ func describeQuestion(t *deploykit.Template, name string) string {
 	return hint + strings.Join(values, ", ")
 }
 
-func printRunning(w *terminal, app *docker.App, t *deploykit.Template, test bool) {
+func printRunning(w *terminal, app *docker.App, t *deploykit.Template) {
 	w.success(strong(t.Name) + " " + t.Version + " is running")
 	var rows []row
 	for _, d := range t.Domains {
@@ -224,9 +227,6 @@ func printRunning(w *terminal, app *docker.App, t *deploykit.Template, test bool
 	}
 	for _, p := range t.Ports {
 		rows = append(rows, row{muted(p.Name), strong("localhost:"+app.Port(p.Name)) + " " + muted(string(p.Protocol))})
-	}
-	if !test {
-		rows = append(rows, row{muted("Logs"), "docker compose -p " + app.Project() + " logs -f"})
 	}
 	if len(rows) > 0 {
 		w.block(w.table(rows))
