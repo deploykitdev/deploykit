@@ -999,12 +999,15 @@ func TestClouds_Worker(t *testing.T) {
 	t.Run("MaxSteps", func(t *testing.T) {
 		w := newWorker(t)
 		w.clouds.MaxSteps = 1
-		w.add(deploykit.ServerCreating)
-		w.add(deploykit.ServerCreating)
-		var finds atomic.Int64
+		first := w.add(deploykit.ServerCreating)
+		second := w.add(deploykit.ServerCreating)
+		var running, most atomic.Int64
 		release := make(chan struct{})
 		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			finds.Add(1)
+			if n := running.Add(1); n > most.Load() {
+				most.Store(n)
+			}
+			defer running.Add(-1)
 			select {
 			case <-release:
 			case <-ctx.Done():
@@ -1013,14 +1016,15 @@ func TestClouds_Worker(t *testing.T) {
 		}
 		w.open(t)
 
-		mustWait(t, "a step", func() bool { return finds.Load() == 1 })
+		mustWait(t, "a step", func() bool { return running.Load() > 0 })
 		w.servers.waitTicks(t, w.servers.ticks()+3)
-		if n := finds.Load(); n != 1 {
+		close(release)
+		w.servers.waitFor(t, first.ID, "running", hasStatus(deploykit.ServerRunning))
+		w.servers.waitFor(t, second.ID, "running", hasStatus(deploykit.ServerRunning))
+		w.close(t)
+		if n := most.Load(); n != 1 {
 			t.Fatalf("%d steps at once, want 1", n)
 		}
-		close(release)
-		mustWait(t, "the second server's step", func() bool { return finds.Load() == 2 })
-		w.close(t)
 	})
 
 	t.Run("Deletes", func(t *testing.T) {
