@@ -1,27 +1,52 @@
+<div align="center">
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg">
-  <img src="brand/logo.svg" alt="deploykit" height="48">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
+  <img src=".github/assets/banner-light.svg" alt="Six servers, each wired to the deploykit logo in the middle">
 </picture>
 
-deploykit is a self-hosted platform for running apps on your own servers. It is one Go program with a dashboard, a JSON API and a SQLite database, and it manages each server through a small agent.
+<h1>deploykit</h1>
+
+**Your own platform, on your own servers**
+
+[What you can do](#what-you-can-do) &nbsp;·&nbsp; [Coming next](#coming-next) &nbsp;·&nbsp; [Try it](#try-it) &nbsp;·&nbsp; [Contribute](#contribute) &nbsp;·&nbsp; [App catalog](https://github.com/deploykitdev/catalog)
+
+</div>
+
+<br>
+
+Hosted platforms are easy, but you rent them and play by their rules. Your own servers are yours, but looking after them is work. deploykit is for having both: you own the servers, and it does the looking after.
 
 > [!WARNING]
-> deploykit is in early development. It can create and manage servers, but it **can't deploy apps to them yet**. There are no releases, and anything may change.
+> deploykit is in active development. Things will change and break, so **don't use it in production yet**.
 
-## What works today
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/screenshot-dark.png">
+  <img src=".github/assets/screenshot-light.png" alt="Creating a server in the deploykit dashboard">
+</picture>
 
-- **Servers:** create them at Hetzner Cloud from the dashboard, or bring your own Linux server with one command.
-- **Agent:** each server runs `deploykit-agent`, which connects over WebSocket, SSH or its own port, and upgrades itself when deploykit does.
-- **Metrics:** live usage, with minutes kept for 7 days and hours for a year.
-- **Organizations:** servers and provider accounts belong to an organization, whose members have roles.
-- **API:** the dashboard uses only the JSON API, so a script with an access token can manage servers too.
-- **App catalog format:** `deployctl` checks a catalog's apps and runs them on your computer with Docker Compose.
+## What you can do
 
-Deployments, domains, logs and backups aren't built yet. Dashboard screens drawn ahead of their feature show made-up data and carry a **Mocked** badge.
+- **Create a server in a few clicks,** and see what it costs before you do.
+- **Bring a server you already have,** from any provider or your own cupboard.
+- **See how each one is doing,** right now, and when its disk will fill up.
+- **Update deploykit once,** and its agent on every server follows.
+- **Automate it,** with an API and access tokens.
+
+## Coming next
+
+- [ ] Deploy your apps
+- [ ] Install apps from the [catalog](https://github.com/deploykitdev/catalog)
+- [ ] Domains
+- [ ] Logs
+- [ ] Backups
+- [ ] Invite your team
+
+Some of these screens are in the dashboard already, marked **Mocked**.
 
 ## Try it
 
-You need the Go version in [`go.mod`](go.mod) or newer, Node 20 or newer, and pnpm.
+There's no release yet, so for now you build it yourself. You need [Go](https://go.dev/dl/), [Node](https://nodejs.org) and [pnpm](https://pnpm.io/installation).
 
 ```sh
 git clone https://github.com/deploykitdev/deploykit.git
@@ -31,29 +56,30 @@ go build ./cmd/deploykit
 ./deploykit serve --http localhost:8080 --insecure-http
 ```
 
-Open http://localhost:8080 and create the first account. Registration closes after that.
+Then open http://localhost:8080 and create your account.
 
-`--insecure-http` lets you log in without HTTPS, so use it only on your own computer. Anywhere else, leave it out and put deploykit behind a reverse proxy that serves HTTPS. Set `--agent-url` to the address your servers can reach deploykit at.
+<details>
+<summary><b>Running it on a server</b></summary>
 
-Everything is kept in `deploykit_data`, including the key that encrypts your provider credentials. **Back up the key along with the database:** one is no use without the other.
+<br>
 
-`./deploykit serve --help` lists every setting.
+- **Use HTTPS.** Put deploykit behind a reverse proxy such as Caddy, and leave out `--insecure-http`, which is only for your own computer.
+- **Create your account straight away.** The first person to open a new install gets it.
+- **Tell your servers where to find it.** Set `--agent-url` to its address, such as `https://deploykit.example.com`.
+- **Back up all of `deploykit_data`.** The key in it unlocks the database beside it, so you need both.
 
-## Develop
+</details>
+
+## Contribute
+
+Ideas, bug reports and pull requests are welcome. To work on deploykit, start it with one command and it picks up your changes as you save:
 
 ```sh
 go run ./internal/dev
 ```
 
-This serves the dashboard and the API at http://localhost:8080 and picks up your changes as you save.
-
-```sh
-go test ./...
-pnpm --dir ui test
-```
-
-[`CLAUDE.md`](CLAUDE.md) records the design decisions, and [`brand/README.md`](brand/README.md) the dashboard's design language.
+[`CLAUDE.md`](CLAUDE.md) explains how it's designed and why, and [`brand/README.md`](brand/README.md) how it should look. Want to add an app? That happens in the [catalog](https://github.com/deploykitdev/catalog).
 
 ## License
 
-[Apache License 2.0](LICENSE)
+[Apache 2.0](LICENSE)
