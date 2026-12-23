@@ -292,8 +292,9 @@ func TestContexts(t *testing.T) {
 	c.mustLogInWithToken(t, work.mustToken(t), work.url)
 	c.mustRun(t, "jo@work.com at "+work.url+", context work\n", "whoami")
 
-	if _, err := c.run(t, "logout"); err != nil {
-		t.Fatal(err)
+	want := "✓ Logged out of work at " + work.url + "\n  Switch to another login\n  Run  deployctl context use default\n"
+	if out, err := c.run(t, "logout"); err != nil || !strings.HasPrefix(out, want) {
+		t.Fatalf("err=%v\n%s\nwant\n%s", err, out, want)
 	}
 	c.mustFail(t, "no context is in use", "whoami")
 	c.mustRun(t, "jo@home.lan at "+home.url+"\n", "whoami", "--context", "default")

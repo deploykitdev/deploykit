@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/http"
@@ -46,7 +47,11 @@ func runLogout(ctx context.Context, args []string, getenv func(string) string, s
 	}
 	done := []string{stdout.marked(good("✓"), "Logged out of "+place)}
 	if len(c.Contexts) > 1 && saved.context == c.Current {
-		done = append(done, "  Switch to another login", "  "+runLine("deployctl context use <name>"))
+		next := "<name>"
+		if others := slices.DeleteFunc(c.names(), func(name string) bool { return name == saved.context }); len(others) == 1 {
+			next = others[0]
+		}
+		done = append(done, "  Switch to another login", "  "+runLine("deployctl context use "+next))
 	}
 	stdout.block(done...)
 	if !saved.OwnsToken {
