@@ -94,7 +94,7 @@ func TestApp(t *testing.T) {
 		app, _ := newApp(t, newNotes("docker-test-timeout"))
 		app.StartTimeout = time.Nanosecond
 		err := app.Open(t.Context())
-		if err == nil || !strings.Contains(err.Error(), "Notes didn't start within 1ns") {
+		if err == nil || !strings.Contains(err.Error(), "Notes didn't start: its services weren't ready within 1ns") {
 			t.Errorf("err=%v", err)
 		}
 	})

@@ -146,8 +146,7 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 	app.Warn = func(s string) { warnings = append(warnings, s) }
 	app.Logs = func(services []string, logs string) {
 		progress.end()
-		stderr.block(muted("Last logs of " + strings.Join(services, ", ")))
-		stderr.block(printableLines(logs))
+		stderr.block(muted("Last logs of "+strings.Join(services, ", ")), printableLines(logs))
 	}
 
 	err := app.Open(ctx)
@@ -178,9 +177,10 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 	case err == nil:
 		stdout.success(removed)
 	case stoppedEarly:
-		return plainError("stopped. " + removed)
+		stderr.success(removed)
+		return errStopped
 	case errors.As(err, &failedStart):
-		return &adviceError{problem: err.Error(), note: removed}
+		return &adviceError{problem: err.Error(), aside: removed}
 	}
 	return err
 }
@@ -221,10 +221,10 @@ func printRunning(w *terminal, app *docker.App, t *deploykit.Template) {
 	w.success(strong(t.Name) + " " + t.Version + " is running")
 	var rows []row
 	for _, d := range t.Domains {
-		rows = append(rows, row{muted(d.Name), app.URL(d.Name)})
+		rows = append(rows, row{muted(d.Name), strong(app.URL(d.Name))})
 	}
 	for _, p := range t.Ports {
-		rows = append(rows, row{muted(p.Name), fmt.Sprintf("localhost:%s (%s)", app.Port(p.Name), p.Protocol)})
+		rows = append(rows, row{muted(p.Name), strong("localhost:"+app.Port(p.Name)) + " " + muted(string(p.Protocol))})
 	}
 	if len(rows) > 0 {
 		w.block(w.table(rows))

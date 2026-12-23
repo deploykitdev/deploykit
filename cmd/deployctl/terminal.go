@@ -130,7 +130,9 @@ func (t *terminal) warn(s string) { t.block(t.marked(caution("!"), s)) }
 
 func (t *terminal) fail(err error) {
 	if plain, ok := err.(plainError); ok {
-		t.block(t.text(sentence(printableLines(string(plain)))))
+		if plain != errStopped {
+			t.block(t.text(sentence(printableLines(string(plain)))))
+		}
 		return
 	}
 	advice := &adviceError{}
@@ -147,6 +149,9 @@ func (t *terminal) fail(err error) {
 	}
 	if advice.command != "" {
 		lines = append(lines, "  "+runLine(printable(advice.command)))
+	}
+	if advice.aside != "" {
+		lines = append(lines, "  "+muted(advice.aside))
 	}
 	t.block(lines...)
 }
@@ -261,6 +266,8 @@ func clock(d time.Duration) string {
 
 type plainError string
 
+const errStopped plainError = ""
+
 func (e plainError) Error() string { return string(e) }
 
 type adviceError struct {
@@ -268,6 +275,7 @@ type adviceError struct {
 	details []row
 	note    string
 	command string
+	aside   string
 }
 
 func (e *adviceError) Error() string { return e.problem + e.advice() }

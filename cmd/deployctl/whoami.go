@@ -22,11 +22,8 @@ func runWhoami(ctx context.Context, args []string, getenv func(string) string, s
 	if http.APIErrorCode(err) == deploykit.EUNAUTHORIZED {
 		return errLoginEnded(t, contextFlag)
 	}
-	if err != nil && t.context != "" {
-		return explainPublicHTTP(err)
-	}
 	if err != nil {
-		return err
+		return explainUnreachable(err)
 	}
 	where := " at " + t.URL
 	if t.context != "" && t.context != defaultContext {

@@ -365,7 +365,7 @@ func TestClient(t *testing.T) {
 		t.Parallel()
 		token, _ := deploykit.NewAccessTokenSecret()
 		ci := (&computer{}).with("DEPLOYCTL_URL", "http://192.0.2.1").with("DEPLOYCTL_TOKEN", token)
-		ci.mustFail(t, "192.0.2.1 is a public address", "whoami")
+		ci.mustFail(t, "plain HTTP to 192.0.2.1, a public address", "whoami")
 	})
 
 	t.Run("ErrOnlyPlainHTTP", func(t *testing.T) {

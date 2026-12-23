@@ -95,6 +95,9 @@ func (a *App) Open(ctx context.Context) error {
 	defer cancel()
 	a.Stage("Starting " + a.template.Name)
 	if err := a.do(ctx, "up", "--detach"); err != nil {
+		if ctx.Err() != nil {
+			err = errors.New("its services weren't ready")
+		}
 		return a.explain(ctx, err)
 	}
 	if err := a.waitForServices(ctx); err != nil {
@@ -222,7 +225,7 @@ func (a *App) waitForServices(ctx context.Context) error {
 			a.Stage("Waiting for " + names + " to start")
 		}
 		if err := sleep(ctx); err != nil {
-			return errors.New("still waiting for " + shown)
+			return errors.New(shown + " wasn't ready")
 		}
 	}
 }
@@ -297,11 +300,10 @@ func (a *App) explain(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return err
 	}
-	failed := a.template.Name + " didn't start"
 	if errors.Is(context.Cause(ctx), errStartTimeout) {
-		failed += " within " + shortDuration(a.StartTimeout)
+		err = fmt.Errorf("%w within %s", err, shortDuration(a.StartTimeout))
 	}
-	err = &StartError{fmt.Errorf("%s: %w", failed, err)}
+	err = &StartError{fmt.Errorf("%s didn't start: %w", a.template.Name, err)}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	states, statesErr := a.states(ctx)

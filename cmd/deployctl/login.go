@@ -24,7 +24,7 @@ func runLogin(ctx context.Context, args []string, getenv func(string) string, st
 	fs := newFlags("login", "[url]", "Log in to a deploykit. You approve the login in its dashboard.")
 	contextFlag := fs.String("context", "", "Save this login under a `name`, to keep several")
 	withToken := fs.Bool("with-token", false, "Read a token made in the dashboard, typed or piped in")
-	insecureHTTP := fs.Bool("insecure-http", false, "Allow public plain HTTP, where others can read your token")
+	insecureHTTP := fs.Bool("insecure-http", false, "Send your token over plain HTTP, even to a public address")
 	urls, err := fs.parse(args, stdout)
 	if err != nil {
 		return err
@@ -54,7 +54,7 @@ func runLogin(ctx context.Context, args []string, getenv func(string) string, st
 		next.OwnsToken = true
 	}
 	if err != nil {
-		return explainPublicHTTP(err)
+		return explainUnreachable(err)
 	}
 
 	user, err := next.client().FindCurrentUser(ctx)
@@ -65,7 +65,7 @@ func runLogin(ctx context.Context, args []string, getenv func(string) string, st
 		if next.OwnsToken {
 			err = errors.Join(err, endToken(ctx, next))
 		}
-		return explainPublicHTTP(err)
+		return explainUnreachable(err)
 	}
 
 	done := "Logged in as " + strong(printable(user.Email))
@@ -243,9 +243,16 @@ func readHidden(ctx context.Context, fd int) (string, error) {
 	}
 }
 
-func explainPublicHTTP(err error) error {
+func explainUnreachable(err error) error {
+	var unreachable *http.UnreachableError
+	if !errors.As(err, &unreachable) {
+		return err
+	}
+	if errors.Is(err, context.Canceled) {
+		return plainError("stopped")
+	}
 	if refused := (http.PublicHTTPError{}); errors.As(err, &refused) {
 		return &adviceError{problem: refused.Error(), note: "use an https:// address, or log in with --insecure-http to allow it"}
 	}
-	return err
+	return &adviceError{problem: "can't reach " + unreachable.URL, note: unreachable.Reason() + ". Check the address, and that deploykit is running"}
 }
