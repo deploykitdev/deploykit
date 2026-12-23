@@ -129,7 +129,7 @@ createRoot(document.getElementById("root")!).render(
     <CSPProvider disableStyleElements>
       <TooltipProvider>
         <ToastProvider>
-          <RouterProvider router={router} />
+          <RouterProvider router={router} useTransitions={false} />
         </ToastProvider>
       </TooltipProvider>
     </CSPProvider>

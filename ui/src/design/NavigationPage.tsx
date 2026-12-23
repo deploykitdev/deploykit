@@ -253,6 +253,18 @@ export default function NavigationPage() {
         <Specimen name="Team settings" caption="Members current; a dot marks the section with an open problem">
           <SectionNav aria-label="Settings" current="/design/navigation#members" sections={settingsSections} className="w-48" />
         </Specimen>
+        <Specimen name="Filtering a list" caption="no icons; each link ends with its count">
+          <SectionNav
+            aria-label="Categories"
+            current="/design/navigation"
+            sections={[
+              { label: "All apps", to: "/design/navigation", count: 14 },
+              { label: "Analytics", to: "/design/navigation#analytics", count: 2 },
+              { label: "Developer tools", to: "/design/navigation#developer-tools", count: 1 },
+            ]}
+            className="w-48"
+          />
+        </Specimen>
       </Section>
 
       <Section title="Segmented" description="Filters within a place, with counts; the selected one is the raised segment. Hover only turns the label --fg.">

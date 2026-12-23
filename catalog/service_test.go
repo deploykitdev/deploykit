@@ -90,16 +90,6 @@ func TestCatalogService(t *testing.T) {
 		}
 	})
 
-	t.Run("UnchangedIsNotSentAgain", func(t *testing.T) {
-		t.Parallel()
-		repo := newRepository(t, newFS())
-		openService(t, repo.url, tempFile(t))
-		repo.awaitRequests(t, 3)
-		if n := repo.sentCount(); n != 1 {
-			t.Fatalf("sent the archive %d times, want 1", n)
-		}
-	})
-
 	t.Run("ErrNeverDownloaded", func(t *testing.T) {
 		t.Parallel()
 		repo := newRepository(t, newFS())
@@ -141,7 +131,6 @@ type repository struct {
 	mu       sync.Mutex
 	archive  []byte
 	requests int
-	sent     int
 }
 
 func newRepository(tb testing.TB, fsys fstest.MapFS) *repository {
@@ -151,13 +140,6 @@ func newRepository(tb testing.TB, fsys fstest.MapFS) *repository {
 		repo.mu.Lock()
 		defer repo.mu.Unlock()
 		repo.requests++
-		etag := `"` + deploykit.HashToken(string(repo.archive)) + `"`
-		if r.Header.Get("If-None-Match") == etag {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-		repo.sent++
-		w.Header().Set("ETag", etag)
 		w.Write(repo.archive)
 	}))
 	repo.url, repo.close = srv.URL, srv.Close
@@ -169,12 +151,6 @@ func (r *repository) set(archive []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.archive, r.requests = archive, 0
-}
-
-func (r *repository) sentCount() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.sent
 }
 
 func (r *repository) awaitRequests(tb testing.TB, n int) {

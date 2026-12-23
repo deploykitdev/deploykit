@@ -29,6 +29,8 @@ import { Section, Specimen } from "./Specimen";
 const now = new Date(2026, 11, 16, 12, 58);
 const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000);
 
+const noteLogo = (fill: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="${fill}" d="M4 3h16v12l-6 6H4z"/></svg>`)}`;
+
 const mono = (s: string) => <span className="font-mono">{s}</span>;
 
 const attention: AttentionItem[] = [
@@ -439,6 +441,10 @@ export default function PatternsPage() {
         <Specimen name="ServiceMarks and MarkLegend" caption="one 8px mark a service: public first, databases last">
           <ServiceMarks services={["database", "public", "internal", "internal"]} />
           <MarkLegend />
+        </Specimen>
+        <Specimen name="AppLogo from a catalog entry" caption="its own image, with another on dark">
+          <AppLogo name="Notes" src={noteLogo("#18181b")} srcDark={noteLogo("#fafafa")} />
+          <AppLogo name="Notes" src={noteLogo("#18181b")} srcDark={noteLogo("#fafafa")} size="lg" />
         </Specimen>
         <Specimen name="Markdown" caption="a text someone else wrote; HTML shows as typed">
           <Markdown>{"Keeps your notes. See [its site](https://example.com).\n\n## Good to know\n\n- **Set up email** first.\n- The editor is at `/admin`.\n- <b>HTML</b> stays text."}</Markdown>

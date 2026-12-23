@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link as RouterLink, useNavigate, useParams } from "react-router";
+import { Link as RouterLink, useLocation, useNavigate, useParams } from "react-router";
 import { api, ApiError, toApiError, type Template, type TemplateNeed, type TemplateService } from "../../api";
 import { Alert } from "../../components/Alert";
 import { AppLogo } from "../../components/AppLogo";
@@ -17,20 +17,22 @@ import { ServiceMark, type Standing } from "../../components/ServiceMark";
 import { SkeletonGroup, SkeletonText } from "../../components/Skeleton";
 import { t } from "../../lang";
 import { useOrganization } from "../organization/OrganizationLayout";
-import { asked, formatMemory, kindTitle, lastingStandings, licenseName, needTitle, serviceStanding, servicesText } from "./template";
+import { size, written } from "../servers/usage";
+import { asked, kindTitle, lastingStandings, licenseName, needTitle, serviceStanding, servicesText } from "./template";
 
 const columnsClass = "mt-6 grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_400px]";
 
 export type CatalogAppViewProps = {
   organizationId: string;
+  catalogSearch?: string;
   app?: Template;
   loadError?: ApiError | null;
   onRetry?: () => void;
 };
 
-export function CatalogAppView({ organizationId, app, loadError, onRetry }: CatalogAppViewProps) {
+export function CatalogAppView({ organizationId, catalogSearch = "", app, loadError, onRetry }: CatalogAppViewProps) {
   const catalog = `/${organizationId}/catalog`;
-  const back = <BackLink to={catalog}>{t("Catalog")}</BackLink>;
+  const back = <BackLink to={catalog + catalogSearch}>{t("Catalog")}</BackLink>;
   if (loadError?.status === 404) {
     return (
       <>
@@ -115,7 +117,7 @@ function Details({ app }: { app: Template }) {
         className="px-4 py-3 sm:px-5"
         items={[
           { label: t("Version"), value: app.version },
-          { label: t("Memory"), value: t("{size} recommended", { size: formatMemory(app.recommendedMemory) }) },
+          { label: t("Memory"), value: t("{size} recommended", { size: written(size(app.recommendedMemory)) }) },
           { label: t("Category"), value: app.categoryTitle },
           { label: t("License"), value: licenseName(app.license) },
         ]}
@@ -297,6 +299,7 @@ function LoadingApp({ back }: { back: ReactNode }) {
 
 export function CatalogAppPage() {
   const { template = "" } = useParams();
+  const cameFrom: { catalogSearch?: string } | null = useLocation().state;
   const { organization } = useOrganization();
   const navigate = useNavigate();
   const [loaded, setLoaded] = useState<{ slug: string; app?: Template; error?: ApiError }>();
@@ -324,6 +327,7 @@ export function CatalogAppPage() {
   return (
     <CatalogAppView
       organizationId={organization.id}
+      catalogSearch={cameFrom?.catalogSearch}
       app={forThisApp?.app}
       loadError={forThisApp?.error}
       onRetry={() => {

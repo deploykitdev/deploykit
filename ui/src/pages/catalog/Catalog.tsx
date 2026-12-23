@@ -15,7 +15,8 @@ import { MarkLegend, ServiceMarks } from "../../components/ServiceMark";
 import { SkeletonGroup, SkeletonText } from "../../components/Skeleton";
 import { t } from "../../lang";
 import { useOrganization } from "../organization/OrganizationLayout";
-import { formatMemory, lastingStandings, licenseName, matchesSearch, servicesText } from "./template";
+import { size, written } from "../servers/usage";
+import { catalogSearch, lastingStandings, licenseName, matchesSearch, servicesText } from "./template";
 
 const tileClass = "flex w-full flex-col rounded-lg border border-line bg-surface shadow-e1";
 const gridClass = "grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 xl:grid-cols-3";
@@ -51,7 +52,7 @@ export function CatalogView({ organizationId, catalog, loadError, onRetry, categ
         </Alert>
       ) : (
         <div className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-6 lg:grid-cols-[192px_minmax(0,1fr)]">
-          {catalog ? <Categories catalog={catalog} category={category} path={path} /> : <div />}
+          {catalog ? <Categories catalog={catalog} category={category} query={query} path={path} /> : <div />}
           <div className="min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <Input
@@ -72,11 +73,11 @@ export function CatalogView({ organizationId, catalog, loadError, onRetry, categ
   );
 }
 
-function Categories({ catalog, category, path }: { catalog: Catalog; category: string; path: string }) {
+function Categories({ catalog, category, query, path }: { catalog: Catalog; category: string; query: string; path: string }) {
   const count = (id: string) => catalog.templates.filter((app) => app.category === id).length;
-  const to = (id: string) => `${path}?category=${encodeURIComponent(id)}`;
+  const to = (id: string) => path + catalogSearch(id, query);
   const sections = catalog.categories.map((c) => ({ label: c.title, to: to(c.id), count: count(c.id) })).filter((s) => s.count > 0);
-  return <SectionNav aria-label={t("Categories")} current={category ? to(category) : path} sections={[{ label: t("All apps"), to: path, count: catalog.templates.length }, ...sections]} />;
+  return <SectionNav aria-label={t("Categories")} current={to(category)} sections={[{ label: t("All apps"), to: to(""), count: catalog.templates.length }, ...sections]} />;
 }
 
 function Apps({ catalog, category, query, path, onClear }: { catalog: Catalog; category: string; query: string; path: string; onClear?: () => void }) {
@@ -95,32 +96,34 @@ function Apps({ catalog, category, query, path, onClear }: { catalog: Catalog; c
     <ul className={gridClass}>
       {shown.map((app) => (
         <li key={app.slug} className="flex">
-          <AppTile app={app} categoryTitle={titles[app.category]} to={`${path}/${app.slug}`} />
+          <AppTile app={app} categoryTitle={titles[app.category]} to={`${path}/${app.slug}`} search={catalogSearch(category, query)} />
         </li>
       ))}
     </ul>
   );
 }
 
-function AppTile({ app, categoryTitle, to }: { app: TemplateSummary; categoryTitle: string; to: string }) {
+function AppTile({ app, categoryTitle, to, search }: { app: TemplateSummary; categoryTitle: string; to: string; search: string }) {
   const standings = lastingStandings(app);
   return (
-    <RouterLink to={to} className={cx(tileClass, "focus-ring transition-[border-color,box-shadow] duration-100 ease-out hover:border-check hover:shadow-e2")}>
+    <RouterLink to={to} state={{ catalogSearch: search }} className={cx(tileClass, "focus-ring transition-[border-color,box-shadow] duration-100 ease-out hover:border-check hover:shadow-e2")}>
       <span className="flex items-start gap-3 px-4 pt-4">
         <AppLogo name={app.name} src={app.logoUrl} srcDark={app.logoDarkUrl} size="lg" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-semibold">{app.name}</span>
-          <span className="block truncate text-xs text-muted">
-            {categoryTitle} · {licenseName(app.license)}
+          <span className="flex gap-3 text-xs text-muted">
+            <span className="shrink-0">{categoryTitle}</span>
+            <span className="truncate">{licenseName(app.license)}</span>
           </span>
         </span>
       </span>
       <span className="mt-3 line-clamp-2 min-h-10 px-4 text-ui text-muted">{app.tagline}</span>
-      <span className="mt-4 flex items-center gap-2 border-t border-line px-4 py-3 text-xs text-muted">
-        <ServiceMarks services={standings} />
-        <span className="whitespace-nowrap">{servicesText(standings.length)}</span>
-        <span aria-hidden>·</span>
-        <span className="whitespace-nowrap">{t("{size} memory", { size: formatMemory(app.recommendedMemory) })}</span>
+      <span className="mt-4 flex items-center gap-3 border-t border-line px-4 py-3 text-xs text-muted">
+        <span className="flex items-center gap-2 whitespace-nowrap">
+          <ServiceMarks services={standings} />
+          {servicesText(standings.length)}
+        </span>
+        <span className="whitespace-nowrap">{t("{size} memory", { size: written(size(app.recommendedMemory)) })}</span>
       </span>
     </RouterLink>
   );
@@ -145,6 +148,7 @@ export function CatalogPage() {
   const { organization } = useOrganization();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const category = params.get("category") ?? "";
   const [catalog, setCatalog] = useState<Catalog>();
   const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -167,18 +171,6 @@ export function CatalogPage() {
     };
   }, [attempt, navigate]);
 
-  function search(query: string) {
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current);
-        if (query) next.set("q", query);
-        else next.delete("q");
-        return next;
-      },
-      { replace: true },
-    );
-  }
-
   return (
     <CatalogView
       organizationId={organization.id}
@@ -188,9 +180,9 @@ export function CatalogPage() {
         setLoadError(null);
         setAttempt((n) => n + 1);
       }}
-      category={params.get("category") ?? ""}
+      category={category}
       query={params.get("q") ?? ""}
-      onQuery={search}
+      onQuery={(query) => setParams(catalogSearch(category, query), { replace: true })}
       onClear={() => setParams({}, { replace: true })}
     />
   );

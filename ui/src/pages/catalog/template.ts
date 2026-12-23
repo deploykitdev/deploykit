@@ -29,13 +29,15 @@ export function servicesText(n: number) {
   return t("{n, plural, one {# service} other {# services}}", { n });
 }
 
-export function formatMemory(bytes: number) {
-  const mb = bytes / 2 ** 20;
-  return mb < 1024 ? `${Math.round(mb)} MB` : `${Number((mb / 1024).toFixed(1))} GB`;
-}
-
 export function licenseName(license: string) {
   return license.startsWith("LicenseRef-") ? t("{name} License", { name: license.slice("LicenseRef-".length).replaceAll("-", " ") }) : license;
+}
+
+export function catalogSearch(category: string, query: string) {
+  const params = new URLSearchParams();
+  if (category) params.set("category", category);
+  if (query) params.set("q", query);
+  return params.size > 0 ? `?${params}` : "";
 }
 
 export function matchesSearch(template: TemplateSummary, categoryTitle: string, query: string) {
@@ -46,7 +48,7 @@ export function matchesSearch(template: TemplateSummary, categoryTitle: string, 
     .every((word) => text.includes(word));
 }
 
-export type Asked = { questions: TemplateQuestion[]; groups: { title: string; count: number; optional: boolean }[]; secrets: number };
+type Asked = { questions: TemplateQuestion[]; groups: { title: string; count: number; optional: boolean }[]; secrets: number };
 
 export function asked(template: Pick<Template, "variables">): Asked {
   const result: Asked = { questions: [], groups: [], secrets: 0 };

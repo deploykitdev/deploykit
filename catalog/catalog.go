@@ -42,15 +42,13 @@ func Read(fsys fs.FS) (*Catalog, error) {
 	return c, nil
 }
 
-type SkippedTemplates map[string]error
-
-func (c *Catalog) FindTemplates() (*deploykit.Catalog, SkippedTemplates, error) {
+func (c *Catalog) readAll() (*deploykit.Catalog, map[string]error, error) {
 	slugs, err := c.Slugs()
 	if err != nil {
 		return nil, nil, err
 	}
 	list := &deploykit.Catalog{Categories: c.categories}
-	skipped := SkippedTemplates{}
+	skipped := map[string]error{}
 	for _, slug := range slugs {
 		t, err := c.FindTemplate(slug)
 		if err != nil {

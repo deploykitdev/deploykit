@@ -1,6 +1,8 @@
 import { lexer, type MarkedToken, type Token } from "marked";
 import type { ReactNode } from "react";
+import { t } from "../lang";
 import { Code } from "./Code";
+import { CodeBlock } from "./CodeBlock";
 import { cx } from "./cx";
 import { Link } from "./Link";
 import { isWebLink } from "./webLink";
@@ -41,7 +43,7 @@ function Block({ token }: { token: MarkedToken }) {
     case "blockquote":
       return <blockquote className="flex flex-col gap-3 border-l-2 border-control pl-4 text-muted">{blocks(token.tokens)}</blockquote>;
     case "code":
-      return <pre className="overflow-x-auto rounded-md border border-line bg-inset p-3 font-mono text-xs leading-5">{token.text}</pre>;
+      return <CodeBlock value={token.text} copyLabel={t("Copy")} />;
     case "hr":
       return <hr className="border-line" />;
     default:

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TemplateSummary } from "../../api.ts";
-import { asked, formatMemory, lastingStandings, licenseName, matchesSearch } from "./template.ts";
+import { asked, catalogSearch, lastingStandings, licenseName, matchesSearch } from "./template.ts";
 
 const template: TemplateSummary = {
   slug: "plausible",
@@ -21,9 +21,10 @@ test("lastingStandings leaves out services that run once and counts needed datab
   assert.deepEqual(lastingStandings(template), ["public", "database", "internal", "database"]);
 });
 
-test("formatMemory", () => {
-  assert.equal(formatMemory(512 * 2 ** 20), "512 MB");
-  assert.equal(formatMemory(1.5 * 2 ** 30), "1.5 GB");
+test("catalogSearch keeps the category and the search together", () => {
+  assert.equal(catalogSearch("", ""), "");
+  assert.equal(catalogSearch("analytics", ""), "?category=analytics");
+  assert.equal(catalogSearch("analytics", "web site"), "?category=analytics&q=web+site");
 });
 
 test("licenseName", () => {

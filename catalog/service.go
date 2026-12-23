@@ -30,17 +30,16 @@ var errNotDownloaded = deploykit.Errorf(deploykit.ECONFLICT, "The app catalog co
 var _ deploykit.CatalogService = (*CatalogService)(nil)
 
 type CatalogService struct {
-	url  string
-	file string
+	url    string
+	file   string
+	client *http.Client
 
 	Logger        *slog.Logger
-	Client        *http.Client
 	Interval      time.Duration
 	RetryInterval time.Duration
 
 	mu      sync.Mutex
 	catalog *deploykit.Catalog
-	etag    string
 
 	settled chan struct{}
 	settle  func()
@@ -54,7 +53,7 @@ func NewCatalogService(url, file string) *CatalogService {
 		url:           url,
 		file:          file,
 		Logger:        slog.New(slog.DiscardHandler),
-		Client:        &http.Client{Timeout: downloadTimeout},
+		client:        &http.Client{Timeout: downloadTimeout},
 		Interval:      24 * time.Hour,
 		RetryInterval: time.Minute,
 		settled:       settled,
@@ -126,21 +125,15 @@ func (s *CatalogService) readFile() error {
 	if err != nil {
 		return err
 	}
-	s.replace(list, "")
+	s.replace(list)
 	s.settle()
 	return nil
 }
 
-func (s *CatalogService) replace(list *deploykit.Catalog, etag string) {
+func (s *CatalogService) replace(list *deploykit.Catalog) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.catalog, s.etag = list, etag
-}
-
-func (s *CatalogService) lastETag() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.etag
+	s.catalog = list
 }
 
 func (s *CatalogService) download(ctx context.Context) error {
@@ -148,17 +141,11 @@ func (s *CatalogService) download(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if etag := s.lastETag(); etag != "" {
-		req.Header.Set("If-None-Match", etag)
-	}
-	resp, err := s.Client.Do(req)
+	resp, err := s.client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotModified {
-		return nil
-	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("unexpected status %s", resp.Status)
 	}
@@ -176,14 +163,14 @@ func (s *CatalogService) download(ctx context.Context) error {
 	for slug, err := range skipped {
 		s.Logger.Warn("left an app out of the catalog, which a newer deploykit may read", "app", slug, "err", err)
 	}
-	s.replace(list, resp.Header.Get("ETag"))
+	s.replace(list)
 	if err := writeFile(s.file, archive); err != nil {
 		s.Logger.Warn("keep the downloaded catalog", "file", s.file, "err", err)
 	}
 	return nil
 }
 
-func readArchive(archive []byte) (*deploykit.Catalog, SkippedTemplates, error) {
+func readArchive(archive []byte) (*deploykit.Catalog, map[string]error, error) {
 	zr, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
 	if err != nil {
 		return nil, nil, err
@@ -196,7 +183,7 @@ func readArchive(archive []byte) (*deploykit.Catalog, SkippedTemplates, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return c.FindTemplates()
+	return c.readAll()
 }
 
 func repositoryRoot(archive fs.FS) (fs.FS, error) {

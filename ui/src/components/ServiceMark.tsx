@@ -3,7 +3,7 @@ import { cx } from "./cx";
 
 export type Standing = "public" | "internal" | "database";
 
-export const standings: Standing[] = ["public", "internal", "database"];
+const standings: Standing[] = ["public", "internal", "database"];
 
 const marks: Record<Standing, string> = {
   public: "bg-fg",
@@ -15,10 +15,10 @@ export function ServiceMark({ kind, className }: { kind: Standing; className?: s
   return <span aria-hidden className={cx("size-2 shrink-0 rounded-[2px]", marks[kind], className)} />;
 }
 
-export function ServiceMarks({ services, className }: { services: Standing[]; className?: string }) {
+export function ServiceMarks({ services }: { services: Standing[] }) {
   const ordered = [...services].sort((a, b) => standings.indexOf(a) - standings.indexOf(b));
   return (
-    <span aria-hidden className={cx("inline-flex shrink-0 items-center gap-0.5", className)}>
+    <span aria-hidden className="inline-flex shrink-0 items-center gap-0.5">
       {ordered.map((kind, i) => (
         <ServiceMark key={i} kind={kind} />
       ))}
@@ -26,10 +26,10 @@ export function ServiceMarks({ services, className }: { services: Standing[]; cl
   );
 }
 
-export function MarkLegend({ className }: { className?: string }) {
+export function MarkLegend() {
   const labels: Record<Standing, string> = { public: t("Has a domain"), internal: t("Internal"), database: t("Database") };
   return (
-    <span className={cx("flex items-center gap-4 text-xs text-muted", className)}>
+    <span className="flex items-center gap-4 text-xs text-muted">
       {standings.map((kind) => (
         <span key={kind} className="flex items-center gap-1.5">
           <ServiceMark kind={kind} />
