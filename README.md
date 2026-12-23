@@ -90,13 +90,10 @@ go build ./cmd/deploykit
 `deployctl` is for your own computer, macOS or Linux. Today it checks apps for the [catalog](https://github.com/deploykitdev/catalog) and runs them with Docker, so you can try one before you share it.
 
 ```sh
-os=$(uname -s | tr A-Z a-z) arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fLo deployctl "https://github.com/deploykitdev/deploykit/releases/latest/download/deployctl-$os-$arch"
-chmod +x deployctl
-sudo mkdir -p /usr/local/bin && sudo mv deployctl /usr/local/bin/
+curl -fsSL https://raw.githubusercontent.com/deploykitdev/deploykit/main/cmd/deployctl/install.sh | sh
 ```
 
-Run `deployctl` to see its commands, and the same lines again to update it.
+The [script](cmd/deployctl/install.sh) checks the download against the release's checksums and puts it in `/usr/local/bin`, or in `DEPLOYCTL_DIR` if you set it. Run it again to update.
 
 ## Contribute
 
