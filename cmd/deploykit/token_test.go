@@ -154,6 +154,9 @@ func TestAccessTokenAuth(t *testing.T) {
 			{http.MethodPost, "/api/session/confirm", fmt.Sprintf(`{"password":%q}`, password)},
 			{http.MethodPost, "/api/tokens", `{"name":"Another"}`},
 			{http.MethodDelete, "/api/tokens/" + token.Token.ID.String(), ""},
+			{http.MethodPost, "/api/device-logins/lookup", `{"code":"BBBB-BBBB"}`},
+			{http.MethodPost, "/api/device-logins/approve", `{"code":"BBBB-BBBB"}`},
+			{http.MethodPost, "/api/device-logins/refuse", `{"code":"BBBB-BBBB"}`},
 			{http.MethodPut, "/api/user/email", `{"email":"eve@example.com"}`},
 			{http.MethodPut, "/api/user/password", `{"password":"a new and longer passphrase"}`},
 		} {

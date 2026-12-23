@@ -138,7 +138,9 @@ func authenticateAccessToken(w http.ResponseWriter, r *http.Request, logger *slo
 			logger.ErrorContext(r.Context(), "touch access token", "err", err)
 		}
 	}
-	h.ServeHTTP(w, r.WithContext(newContextWithUser(r.Context(), token.User)))
+	ctx := newContextWithAccessToken(r.Context(), token)
+	ctx = newContextWithUser(ctx, token.User)
+	h.ServeHTTP(w, r.WithContext(ctx))
 }
 
 func handleCrossOriginDenied(logger *slog.Logger) http.Handler {

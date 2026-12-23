@@ -18,6 +18,7 @@ func newHandler(
 	dist fs.FS,
 	sessions deploykit.SessionService,
 	tokens deploykit.AccessTokenService,
+	deviceLogins deploykit.DeviceLoginService,
 	logins deploykit.LoginService,
 	signups deploykit.SignupService,
 	users deploykit.UserService,
@@ -38,7 +39,7 @@ func newHandler(
 	agent agentRelease,
 ) http.Handler {
 	mux := http.NewServeMux()
-	addRoutes(mux, logger, cookie, loginLimit, dist, sessions, tokens, logins, signups, users, credentials, avatars, organizations, members, connections, servers, clouds, agents, metrics, catalog, limiter, publicFiles, privateFiles, signer, agentHandler, agent)
+	addRoutes(mux, logger, cookie, loginLimit, dist, sessions, tokens, deviceLogins, logins, signups, users, credentials, avatars, organizations, members, connections, servers, clouds, agents, metrics, catalog, limiter, publicFiles, privateFiles, signer, agentHandler, agent)
 
 	var h http.Handler = mux
 	h = withClient(logger, proxies, proxyHops, h)
@@ -58,6 +59,7 @@ func addRoutes(
 	dist fs.FS,
 	sessions deploykit.SessionService,
 	tokens deploykit.AccessTokenService,
+	deviceLogins deploykit.DeviceLoginService,
 	logins deploykit.LoginService,
 	signups deploykit.SignupService,
 	users deploykit.UserService,
@@ -93,6 +95,14 @@ func addRoutes(
 	api.Handle("GET /api/tokens", requireSession(logger, handleAccessTokenIndex(logger, tokens)))
 	api.Handle("POST /api/tokens", requireConfirmed(logger, handleAccessTokenCreate(logger, tokens)))
 	api.Handle("DELETE /api/tokens/{id}", requireSession(logger, handleAccessTokenDelete(logger, tokens)))
+
+	api.Handle("DELETE /api/token", requireAuth(logger, handleCurrentAccessTokenDelete(logger, tokens)))
+
+	api.Handle("POST /api/device-logins", limitRequests(logger, limiter, "device-start", deviceStartLimit, handleDeviceLoginCreate(logger, deviceLogins)))
+	api.Handle("POST /api/device-logins/collect", limitRequests(logger, limiter, "device-collect", deviceCollectLimit, handleDeviceLoginCollect(logger, deviceLogins)))
+	api.Handle("POST /api/device-logins/lookup", requireSession(logger, limitDeviceCodes(logger, limiter, handleDeviceLoginLookup(logger, deviceLogins))))
+	api.Handle("POST /api/device-logins/approve", requireConfirmed(logger, limitDeviceCodes(logger, limiter, handleDeviceLoginApprove(logger, deviceLogins))))
+	api.Handle("POST /api/device-logins/refuse", requireSession(logger, limitDeviceCodes(logger, limiter, handleDeviceLoginRefuse(logger, deviceLogins))))
 
 	api.Handle("POST /api/users", limitRequests(logger, limiter, "signup", loginLimit, handleUserCreate(logger, cookie, signups)))
 	api.Handle("GET /api/signup", handleSignupView(logger, signups))

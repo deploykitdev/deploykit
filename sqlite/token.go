@@ -106,12 +106,8 @@ func createAccessToken(ctx context.Context, tx *Tx, token *deploykit.AccessToken
 	if _, err := findUserByID(ctx, tx, token.UserID); err != nil {
 		return "", err
 	}
-	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM access_tokens WHERE user_id = ?`, nullID(&token.UserID)).Scan(&n); err != nil {
-		return "", fmt.Errorf("count access tokens: %w", err)
-	}
-	if n >= deploykit.MaxAccessTokens {
-		return "", deploykit.Errorf(deploykit.ECONFLICT, "You have as many tokens as you can. Delete one first.")
+	if err := checkAccessTokenRoom(ctx, tx, token.UserID); err != nil {
+		return "", err
 	}
 
 	token.ID = newID[deploykit.AccessToken](tx)
@@ -135,6 +131,17 @@ func createAccessToken(ctx context.Context, tx *Tx, token *deploykit.AccessToken
 		return "", fmt.Errorf("insert access token: %w", err)
 	}
 	return secret, nil
+}
+
+func checkAccessTokenRoom(ctx context.Context, tx *Tx, userID deploykit.UserID) error {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM access_tokens WHERE user_id = ?`, nullID(&userID)).Scan(&n); err != nil {
+		return fmt.Errorf("count access tokens: %w", err)
+	}
+	if n >= deploykit.MaxAccessTokens {
+		return deploykit.Errorf(deploykit.ECONFLICT, "You have as many tokens as you can. Delete one first.")
+	}
+	return nil
 }
 
 func findAccessTokens(ctx context.Context, tx *Tx, where []string, args []any, filter deploykit.AccessTokenFilter) ([]*deploykit.AccessToken, int, error) {

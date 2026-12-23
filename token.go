@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 	"time"
 )
 
@@ -99,6 +100,10 @@ const AccessTokenSecretLen = len(accessTokenPrefix) + 26 // rand.Text's length
 // accessTokenHintLen shows 20 of a secret's 128 random bits: too few to
 // help a guess.
 const accessTokenHintLen = 4
+
+func IsAccessTokenSecret(s string) bool {
+	return len(s) == AccessTokenSecretLen && strings.HasPrefix(s, accessTokenPrefix)
+}
 
 func NewAccessTokenSecret() (secret, hint string) {
 	secret = accessTokenPrefix + rand.Text()
