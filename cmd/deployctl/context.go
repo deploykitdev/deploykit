@@ -82,7 +82,7 @@ func parseContextFlag(command, about string, args []string, stdout *terminal) (s
 		return "", err
 	}
 	if len(names) != 0 {
-		return "", fs.errUsage(command + " takes no arguments")
+		return "", fs.errUsage(fmt.Sprintf("%q takes no arguments", command))
 	}
 	return *contextFlag, nil
 }

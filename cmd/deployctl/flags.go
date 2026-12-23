@@ -40,7 +40,7 @@ func (f *flags) parse(args []string, stdout *terminal) ([]string, error) {
 func (f *flags) explain(err error) string {
 	said := err.Error()
 	if name, ok := strings.CutPrefix(said, "flag provided but not defined: -"); ok {
-		return fmt.Sprintf("%s has no flag --%s", f.Name(), name)
+		return "there is no flag --" + name
 	}
 	if name, ok := strings.CutPrefix(said, "flag needs an argument: -"); ok {
 		return fmt.Sprintf("--%s needs a value", name)
