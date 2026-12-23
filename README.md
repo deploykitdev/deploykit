@@ -87,13 +87,37 @@ go build ./cmd/deploykit
 
 ## Install the CLI
 
-`deployctl` is for your own computer, macOS or Linux. Today it checks apps for the [catalog](https://github.com/deploykitdev/catalog) and runs them with Docker, so you can try one before you share it.
+`deployctl` is for your own computer, macOS or Linux. Today it logs in to your deploykit, checks apps for the [catalog](https://github.com/deploykitdev/catalog) and runs them with Docker, so you can try one before you share it.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/deploykitdev/deploykit/main/cmd/deployctl/install.sh | sh
 ```
 
 The [script](cmd/deployctl/install.sh) checks the download against the release's checksums and puts it in `/usr/local/bin`, or in `DEPLOYCTL_DIR` if you set it. Run it again to update.
+
+Log in with your deploykit's address, and approve it in the dashboard with the code it shows:
+
+```sh
+deployctl login https://deploykit.example.com
+```
+
+<details>
+<summary><b>More than one deploykit, and CI</b></summary>
+
+<br>
+
+Name each further login, and switch between them:
+
+```sh
+deployctl login https://deploykit.work.com --context work
+deployctl context                    # list them
+deployctl context use default        # switch
+deployctl whoami --context work      # use one for a single command
+```
+
+`DEPLOYCTL_CONTEXT` picks one for a whole terminal. In CI, make a token in the dashboard and set `DEPLOYCTL_URL` and `DEPLOYCTL_TOKEN` instead of logging in.
+
+</details>
 
 ## Contribute
 
