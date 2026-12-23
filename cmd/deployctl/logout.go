@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/http"
 )
 
-func runLogout(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
-	contextFlag, err := parseContextFlag("deployctl logout", args, stderr)
+func runLogout(ctx context.Context, args []string, getenv func(string) string, stdout *terminal) error {
+	contextFlag, err := parseContextFlag("deployctl logout", "Log out, and forget the login on this computer.", args, stdout)
 	if err != nil {
 		return err
 	}
@@ -41,12 +40,12 @@ func runLogout(ctx context.Context, args []string, getenv func(string) string, s
 		return errors.Join(err, ended)
 	}
 
-	fmt.Fprintf(stdout, "Logged out of %s.\n", saved.URL)
+	stdout.success("Logged out of " + strong(saved.URL))
 	if !saved.OwnsToken {
-		fmt.Fprintln(stdout, "The token still works, since you made it yourself. If nothing else uses it, delete it in the dashboard, under your account's API tokens.")
+		stdout.block(stdout.text("The token still works, since you made it yourself. If nothing else uses it, delete it in the dashboard, under your account's API tokens."))
 	}
 	if len(c.Contexts) > 1 {
-		fmt.Fprintln(stdout, "See your other contexts with: deployctl context")
+		stdout.block("See your other contexts", runLine("deployctl context"))
 	}
 	return ended
 }

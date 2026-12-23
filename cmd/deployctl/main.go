@@ -17,40 +17,52 @@ import (
 
 var version = "dev"
 
-const usage = `usage: deployctl <command>
-
-  login [url]              log in to a deploykit
-  logout                   log out of it
-  whoami                   show who you are logged in as, and where
-  context                  list the deploykits you are logged in to
-  context use <name>       switch to another one
-  catalog check [app...]   check that apps follow the catalog's format
-  catalog run <app>        run an app on this computer, to try it
-  version                  print deployctl's version`
+var commands = []row{
+	{"login [url]", "Log in to a deploykit"},
+	{"logout", "Log out of it"},
+	{"whoami", "Show who you are logged in as, and where"},
+	{"context", "List the deploykits you are logged in to"},
+	{"context use <name>", "Switch to another one"},
+	{"catalog check [app...]", "Check that apps follow the catalog's format"},
+	{"catalog run <app>", "Run an app on this computer, to try it"},
+	{"version", "Print deployctl's version"},
+}
 
 func main() {
 	err := run(context.Background(), os.Args, os.Getenv, os.Stdin, os.Stdout, os.Stderr)
 	if err == nil || errors.Is(err, flag.ErrHelp) {
 		return
 	}
-	fmt.Fprintln(os.Stderr, printableLines(errorText(err)))
+	t := newTerminal(os.Stderr, os.Getenv)
+	t.fail(err)
+	t.end()
 	os.Exit(1)
 }
 
-func run(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) error {
+func run(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, outw, errw io.Writer) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 
+	stdout, stderr := newTerminal(outw, getenv), newTerminal(errw, getenv)
+	err := dispatch(ctx, args, getenv, stdin, stdout, stderr)
+	if (err == nil || errors.Is(err, flag.ErrHelp)) && (stdout.started || stderr.started) {
+		stdout.end()
+	}
+	return err
+}
+
+func dispatch(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr *terminal) error {
 	if len(args) < 2 {
-		return errors.New(usage)
+		printHelp(stdout)
+		return nil
 	}
 	switch args[1] {
 	case "login":
 		return runLogin(ctx, args[2:], getenv, stdin, stdout, stderr)
 	case "logout":
-		return runLogout(ctx, args[2:], getenv, stdout, stderr)
+		return runLogout(ctx, args[2:], getenv, stdout)
 	case "whoami":
-		return runWhoami(ctx, args[2:], getenv, stdout, stderr)
+		return runWhoami(ctx, args[2:], getenv, stdout)
 	case "context":
 		return runContext(args[2:], getenv, stdout, stderr)
 	case "catalog":
@@ -59,10 +71,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		fmt.Fprintln(stdout, version)
 		return nil
 	case "help", "-h", "--help":
-		fmt.Fprintln(stdout, usage)
+		printHelp(stdout)
 		return nil
 	}
-	return fmt.Errorf("unknown command %q\n%s", args[1], usage)
+	return &adviceError{fmt.Sprintf("there is no command %q", args[1]), "deployctl help"}
+}
+
+func printHelp(t *terminal) {
+	t.block(strong("deployctl") + muted(" <command>"))
+	t.block(t.table(commands))
 }
 
 func errorText(err error) string {

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net/url"
@@ -20,18 +19,17 @@ import (
 
 const defaultContext = "default"
 
-func runLogin(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("deployctl login", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func runLogin(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr *terminal) error {
+	fs := newFlags("deployctl login [url]", "Log in to a deploykit. You approve the login in its dashboard.")
 	contextFlag := fs.String("context", "", "`name` to save this login under, to keep several (the first is called default)")
 	withToken := fs.Bool("with-token", false, "read a token made in the dashboard, typed or from standard input, instead of approving this login there")
 	insecureHTTP := fs.Bool("insecure-http", false, "allow plain HTTP to a public address, where anyone on the way can read your token")
-	urls, err := parseArgs(fs, args)
+	urls, err := fs.parse(args, stdout)
 	if err != nil {
 		return err
 	}
 	if len(urls) > 1 {
-		return errors.New("usage: deployctl login [flags] [url]")
+		return fs.errUsage("give one address")
 	}
 	if err := refuseEnvLogin(getenv); err != nil {
 		return err
@@ -69,13 +67,14 @@ func runLogin(ctx context.Context, args []string, getenv func(string) string, st
 		return explainPublicHTTP(err)
 	}
 
-	fmt.Fprintf(stdout, "Logged in as %s.\n", printable(user.Email))
+	done := "Logged in as " + strong(printable(user.Email))
 	if place.context != defaultContext || len(c.Contexts) > 1 {
-		fmt.Fprintf(stdout, "Now using context %s.\n", place.context)
+		done += ", now using context " + strong(place.context)
 	}
+	stdout.success(done)
 	if previous.OwnsToken && previous.Token != next.Token {
 		if err := endToken(ctx, previous); err != nil {
-			fmt.Fprintln(stderr, printableLines("The login this replaces is still valid: "+err.Error()))
+			stderr.warn(printableLines("The login this replaces is still valid: " + err.Error()))
 		}
 	}
 	return nil
@@ -83,7 +82,7 @@ func runLogin(ctx context.Context, args []string, getenv func(string) string, st
 
 func chooseLoginPlace(c *config, urls []string, name string) (target, error) {
 	if len(urls) == 0 && len(c.Contexts) == 0 {
-		return target{}, errors.New("which deploykit? Give its address: deployctl login https://deploykit.example.com")
+		return target{}, &adviceError{"which deploykit? Give its address", "deployctl login https://deploykit.example.com"}
 	}
 	if len(urls) == 0 {
 		return savedTarget(c, name)
@@ -119,7 +118,7 @@ func contextFor(c *config, url string) (string, error) {
 	case 1:
 		return names[0], nil
 	case 0:
-		return "", fmt.Errorf("you are logged in to another deploykit already. Name this one to keep both: deployctl login %s --context <name>", url)
+		return "", &adviceError{"you are logged in to another deploykit already. Name this one to keep both", "deployctl login " + url + " --context <name>"}
 	default:
 		return "", fmt.Errorf("several contexts are at %s: choose one with --context, from %s", url, strings.Join(names, ", "))
 	}
@@ -127,7 +126,7 @@ func contextFor(c *config, url string) (string, error) {
 
 func checkSameURL(c *config, name, url string) error {
 	if saved, ok := c.Contexts[name]; ok && saved.URL != url {
-		return fmt.Errorf("context %s is at %s: choose another name, or run deployctl logout --context %s first", name, saved.URL, name)
+		return &adviceError{fmt.Sprintf("context %s is at %s. Choose another name, or log out of it first", name, saved.URL), "deployctl logout --context " + name}
 	}
 	return nil
 }
@@ -143,7 +142,7 @@ func saveLogin(getenv func(string) string, name string, l login) error {
 	})
 }
 
-func approveInDashboard(ctx context.Context, l login, stdout io.Writer) (string, error) {
+func approveInDashboard(ctx context.Context, l login, stdout *terminal) (string, error) {
 	client := l.client()
 	started, err := client.StartDeviceLogin(ctx, deviceName())
 	if http.APIErrorCode(err) == deploykit.ENOTFOUND {
@@ -152,7 +151,13 @@ func approveInDashboard(ctx context.Context, l login, stdout io.Writer) (string,
 	if err != nil {
 		return "", err
 	}
-	fmt.Fprintf(stdout, "Open this page, and check that it shows the code %s:\n\n  %s/device?code=%s\n\nWaiting for you to approve it there, for up to %d minutes. Press Ctrl-C to stop.\n", printable(started.Code), l.URL, url.QueryEscape(started.Code), int(started.Lifetime.Minutes()))
+	stdout.block("Open this page to approve the login:", l.URL+"/device?code="+url.QueryEscape(started.Code))
+	stdout.block("Check that it shows  " + strong(printable(started.Code)))
+	deadline := time.Now().Add(started.Lifetime)
+	stopWaiting := stdout.wait(func() string {
+		return "Waiting for your approval, " + timeLeft(time.Until(deadline)) + " left. Ctrl-C to stop."
+	})
+	defer stopWaiting()
 
 	giveUp := time.After(started.Lifetime)
 	wait := started.PollInterval
@@ -182,6 +187,11 @@ func approveInDashboard(ctx context.Context, l login, stdout io.Writer) (string,
 	}
 }
 
+func timeLeft(d time.Duration) string {
+	seconds := int(max(d, 0).Round(time.Second).Seconds())
+	return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
+}
+
 func deviceName() string {
 	host, err := os.Hostname()
 	host = strings.TrimSpace(printable(host))
@@ -192,11 +202,11 @@ func deviceName() string {
 	return string(name[:min(len(name), deploykit.MaxAccessTokenNameLen)])
 }
 
-func readToken(ctx context.Context, stdin io.Reader, stderr io.Writer) (string, error) {
+func readToken(ctx context.Context, stdin io.Reader, stderr *terminal) (string, error) {
 	var line string
 	var err error
 	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		fmt.Fprint(stderr, "Token: ")
+		fmt.Fprint(stderr, "\n"+stderr.margin+"Token  ")
 		line, err = readHidden(ctx, int(f.Fd()))
 		fmt.Fprintln(stderr)
 	} else {

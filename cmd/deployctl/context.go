@@ -1,25 +1,18 @@
 package main
 
-import (
-	"errors"
-	"flag"
-	"fmt"
-	"io"
-	"text/tabwriter"
-)
+import "fmt"
 
-func runContext(args []string, getenv func(string) string, stdout, stderr io.Writer) error {
+func runContext(args []string, getenv func(string) string, stdout, stderr *terminal) error {
 	if len(args) > 0 && args[0] == "use" {
 		return runContextUse(args[1:], getenv, stdout, stderr)
 	}
-	fs := flag.NewFlagSet("deployctl context", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	names, err := parseArgs(fs, args)
+	fs := newFlags("deployctl context", "List the deploykits you are logged in to.")
+	names, err := fs.parse(args, stdout)
 	if err != nil {
 		return err
 	}
 	if len(names) != 0 {
-		return errors.New("usage: deployctl context [use <name>]")
+		return &adviceError{fmt.Sprintf("there is no command %q", "context "+names[0]), "deployctl context use " + names[0]}
 	}
 
 	c, err := readConfig(getenv)
@@ -32,31 +25,33 @@ func runContext(args []string, getenv func(string) string, stdout, stderr io.Wri
 	}
 	if err := refuseEnvLogin(getenv); err != nil {
 		inUse = ""
-		fmt.Fprintln(stderr, "No context is in use, since DEPLOYCTL_URL or DEPLOYCTL_TOKEN is set.")
+		stderr.warn("No context is in use, since DEPLOYCTL_URL or DEPLOYCTL_TOKEN is set")
 	} else if len(c.Contexts) == 0 {
-		fmt.Fprintln(stdout, "You aren't logged in. Run: deployctl login <url>")
+		stdout.block("You aren't logged in", runLine("deployctl login <url>"))
 		return nil
 	}
-	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	var rows []row
 	for _, name := range c.names() {
-		mark := " "
-		if name == inUse {
-			mark = "*"
+		if url := c.Contexts[name].URL; name == inUse {
+			rows = append(rows, row{strong("● " + name), url})
+		} else {
+			rows = append(rows, row{"  " + name, muted(url)})
 		}
-		fmt.Fprintf(w, "%s %s\t%s\n", mark, name, c.Contexts[name].URL)
 	}
-	return w.Flush()
+	if len(rows) > 0 {
+		stdout.block(stdout.table(rows))
+	}
+	return nil
 }
 
-func runContextUse(args []string, getenv func(string) string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("deployctl context use", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	names, err := parseArgs(fs, args)
+func runContextUse(args []string, getenv func(string) string, stdout, stderr *terminal) error {
+	fs := newFlags("deployctl context use <name>", "Switch to another context.")
+	names, err := fs.parse(args, stdout)
 	if err != nil {
 		return err
 	}
 	if len(names) != 1 {
-		return errors.New("usage: deployctl context use <name>")
+		return fs.errUsage("name one context")
 	}
 	if err := refuseEnvLogin(getenv); err != nil {
 		return err
@@ -72,23 +67,22 @@ func runContextUse(args []string, getenv func(string) string, stdout, stderr io.
 	}); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Now using context %s, at %s.\n", chosen.context, chosen.URL)
+	stdout.success("Now using context " + strong(chosen.context) + " at " + chosen.URL)
 	if fromEnv := getenv("DEPLOYCTL_CONTEXT"); fromEnv != "" && fromEnv != chosen.context {
-		fmt.Fprintf(stderr, "DEPLOYCTL_CONTEXT is set, so this terminal stays on %s.\n", fromEnv)
+		stderr.warn("DEPLOYCTL_CONTEXT is set, so this terminal stays on " + printable(fromEnv))
 	}
 	return nil
 }
 
-func parseContextFlag(command string, args []string, stderr io.Writer) (string, error) {
-	fs := flag.NewFlagSet(command, flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func parseContextFlag(command, about string, args []string, stdout *terminal) (string, error) {
+	fs := newFlags(command, about)
 	contextFlag := fs.String("context", "", "`name` of the context to use, in place of the current one")
-	names, err := parseArgs(fs, args)
+	names, err := fs.parse(args, stdout)
 	if err != nil {
 		return "", err
 	}
 	if len(names) != 0 {
-		return "", fmt.Errorf("usage: %s [--context <name>]", command)
+		return "", fs.errUsage("this takes no arguments")
 	}
 	return *contextFlag, nil
 }

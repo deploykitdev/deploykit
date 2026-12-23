@@ -71,7 +71,7 @@ func readConfig(getenv func(string) string) (*config, error) {
 		return nil, err
 	}
 	if info.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("other users of this computer can open %s, which holds your tokens. Run: chmod 600 %q", path, path)
+		return nil, &adviceError{fmt.Sprintf("other users of this computer can open %s, which holds your tokens", path), fmt.Sprintf("chmod 600 %q", path)}
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -148,13 +148,13 @@ func findTarget(getenv func(string) string, contextFlag string) (target, error) 
 
 func savedTarget(c *config, name string) (target, error) {
 	if len(c.Contexts) == 0 {
-		return target{}, errors.New("you aren't logged in. Run: deployctl login <url>")
+		return target{}, &adviceError{"you aren't logged in", "deployctl login <url>"}
 	}
 	if name == "" {
 		name = c.Current
 	}
 	if name == "" {
-		return target{}, errors.New("no context is in use. Choose one with: deployctl context use <name>")
+		return target{}, &adviceError{"no context is in use", "deployctl context use <name>"}
 	}
 	saved, ok := c.Contexts[name]
 	if !ok {

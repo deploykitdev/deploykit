@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/http"
 )
 
-func runWhoami(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
-	contextFlag, err := parseContextFlag("deployctl whoami", args, stderr)
+func runWhoami(ctx context.Context, args []string, getenv func(string) string, stdout *terminal) error {
+	contextFlag, err := parseContextFlag("deployctl whoami", "Show who you are logged in as, and where.", args, stdout)
 	if err != nil {
 		return err
 	}
@@ -29,11 +28,11 @@ func runWhoami(ctx context.Context, args []string, getenv func(string) string, s
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "%s at %s", printable(user.Email), t.URL)
+	where := " at " + t.URL
 	if t.context != "" && t.context != defaultContext {
-		fmt.Fprintf(stdout, ", context %s", t.context)
+		where += ", context " + t.context
 	}
-	fmt.Fprintln(stdout)
+	stdout.block(strong(printable(user.Email)) + where)
 	return nil
 }
 
@@ -45,5 +44,5 @@ func errLoginEnded(t target, contextFlag string) error {
 	if contextFlag != "" {
 		logIn += " --context " + contextFlag
 	}
-	return fmt.Errorf("your login at %s has ended or expired. Run: %s", t.URL, logIn)
+	return &adviceError{fmt.Sprintf("your login at %s has ended or expired", t.URL), logIn}
 }

@@ -172,7 +172,7 @@ func TestLogin_Approved(t *testing.T) {
 	d, c := startDeploykit(t, "jo@example.com"), newComputer(t)
 
 	out, err := c.mustLogInByApproval(t, d, d.approve(t))
-	if err != nil || !strings.Contains(out, "\n  "+d.url+"/device?code=") || !strings.HasSuffix(out, "\nLogged in as jo@example.com.\n") {
+	if err != nil || !strings.Contains(out, "\n"+d.url+"/device?code=") || !strings.HasSuffix(out, "\n✓ Logged in as jo@example.com\n") {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
 	if strings.Contains(out, "context") {
@@ -186,7 +186,7 @@ func TestLogin_Approved(t *testing.T) {
 	}
 	d.mustTokenCount(t, 1)
 
-	c.mustRun(t, "Logged out of "+d.url+".\n", "logout")
+	c.mustRun(t, "✓ Logged out of "+d.url+"\n", "logout")
 	d.mustTokenCount(t, 0)
 	c.mustFail(t, "you aren't logged in", "whoami")
 }
@@ -268,7 +268,7 @@ func TestLogin_WithToken(t *testing.T) {
 func TestContexts(t *testing.T) {
 	t.Parallel()
 	home, work, c := startDeploykit(t, "jo@home.lan"), startDeploykit(t, "jo@work.com"), newComputer(t)
-	c.mustRun(t, "You aren't logged in. Run: deployctl login <url>\n", "context")
+	c.mustRun(t, "You aren't logged in\nRun  deployctl login <url>\n", "context")
 
 	c.mustLogInWithToken(t, home.mustToken(t), home.url)
 	c.mustFail(t, "deployctl login "+work.url+" --context <name>", "login", "--with-token", work.url)
@@ -276,16 +276,16 @@ func TestContexts(t *testing.T) {
 	c.mustFail(t, "can't be a context's name", "login", "--with-token", work.url, "--context", "../work")
 	c.mustLogInWithToken(t, work.mustToken(t), work.url, "--context", "work")
 
-	c.mustRun(t, fmt.Sprintf("  default  %s\n* work     %s\n", home.url, work.url), "context")
+	c.mustRun(t, fmt.Sprintf("  default  %s\n● work     %s\n", home.url, work.url), "context")
 	c.mustRun(t, "jo@work.com at "+work.url+", context work\n", "whoami")
 	c.mustRun(t, "jo@home.lan at "+home.url+"\n", "whoami", "--context", "default")
 
 	inTerminal := c.with("DEPLOYCTL_CONTEXT", "default")
 	inTerminal.mustRun(t, "jo@home.lan at "+home.url+"\n", "whoami")
 	inTerminal.mustRun(t, "jo@work.com at "+work.url+", context work\n", "whoami", "--context", "work")
-	inTerminal.mustRun(t, fmt.Sprintf("* default  %s\n  work     %s\n", home.url, work.url), "context")
+	inTerminal.mustRun(t, fmt.Sprintf("● default  %s\n  work     %s\n", home.url, work.url), "context")
 
-	c.mustRun(t, "Now using context default, at "+home.url+".\n", "context", "use", "default")
+	c.mustRun(t, "✓ Now using context default at "+home.url+"\n", "context", "use", "default")
 	c.mustRun(t, "jo@home.lan at "+home.url+"\n", "whoami")
 	c.mustFail(t, `there is no context "nope", only default, work`, "context", "use", "nope")
 
