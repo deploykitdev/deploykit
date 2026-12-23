@@ -41,8 +41,8 @@ type Template struct {
 	Links    TemplateLinks `json:"links"`
 
 	Readme   string `json:"readme"`
-	Logo     string `json:"logo"`
-	LogoDark string `json:"logoDark,omitempty"`
+	Logo     string `json:"-"`
+	LogoDark string `json:"-"`
 
 	RecommendedMemory int64 `json:"recommendedMemory"`
 

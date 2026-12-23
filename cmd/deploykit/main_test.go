@@ -65,6 +65,8 @@ func mustAgentDist(t *testing.T) string {
 	return dir
 }
 
+const unreachableCatalog = "http://127.0.0.1:1/catalog.zip"
+
 func startServer(t *testing.T, flags ...string) (url, dataDir string) {
 	t.Helper()
 	dataDir = newDataDir(t)
@@ -90,7 +92,7 @@ func startServerLogging(t *testing.T, dataDir string, getenv func(string) string
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		args := append([]string{"deploykit", "serve", "--http", "127.0.0.1:0", "--data", dataDir, "--agent-dist", agentDist}, flags...)
+		args := append([]string{"deploykit", "serve", "--http", "127.0.0.1:0", "--data", dataDir, "--agent-dist", agentDist, "--catalog-url", unreachableCatalog}, flags...)
 		err := run(ctx, args, getenv, io.Discard, pw)
 		pw.CloseWithError(fmt.Errorf("run returned: %v", err))
 		done <- err

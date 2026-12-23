@@ -8,7 +8,7 @@ import { Link, LinkButton } from "../../components/Link";
 import { PageHeader } from "../../components/PageHeader";
 import type { Template } from "../data";
 import { usePaths } from "../routes";
-import { byRoom, catalog, formatMemory, installed } from "./data";
+import { byRoom, catalog, formatMemory, installed, standing } from "./data";
 import { ComposeIcon, ImageIcon } from "./icons";
 import { AppIcon, MarkLegend, MemoryTrack, Page, ServiceMarks, servicesWord } from "./parts";
 
@@ -93,7 +93,7 @@ function TemplateCell({ template: t }: { template: Template }) {
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-3">
             <span className="min-w-0 flex-1 truncate text-sm font-medium">{t.name}</span>
-            <ServiceMarks services={t.services} />
+            <ServiceMarks services={t.services.map(standing)} />
             <span className="sr-only">{servicesWord(t.services.length)}</span>
             <span className="w-13 shrink-0 text-right whitespace-nowrap text-xs text-muted">{formatMemory(t.minMemoryMB)}</span>
           </span>

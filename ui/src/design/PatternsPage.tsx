@@ -19,6 +19,8 @@ import { OptionTable, type OptionTableItem } from "../components/OptionTable";
 import { OptionList } from "../components/OptionList";
 import { PickerList, type PickerItem } from "../components/PickerList";
 import { ProblemsStatus } from "../components/ProblemsStatus";
+import { Markdown } from "../components/Markdown";
+import { MarkLegend, ServiceMarks } from "../components/ServiceMark";
 import { ShareBar } from "../components/ShareBar";
 import { formatAgo } from "../format";
 import { Section, Specimen } from "./Specimen";
@@ -26,6 +28,8 @@ import { Section, Specimen } from "./Specimen";
 // One fixed moment, so times on the page read the same every day.
 const now = new Date(2026, 11, 16, 12, 58);
 const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000);
+
+const noteLogo = (fill: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="${fill}" d="M4 3h16v12l-6 6H4z"/></svg>`)}`;
 
 const mono = (s: string) => <span className="font-mono">{s}</span>;
 
@@ -433,6 +437,17 @@ export default function PatternsPage() {
             <ChoiceCard value="new" title="A new server" description="deploykit creates one on Hetzner Cloud and sets it up for you." fact="From €4.51 a month" />
             <ChoiceCard value="own" title="A server you have" description="Connect any Ubuntu server you can reach over SSH." fact="Ubuntu 22.04 or 24.04" />
           </ChoiceCardGroup>
+        </Specimen>
+        <Specimen name="ServiceMarks and MarkLegend" caption="one 8px mark a service: public first, databases last">
+          <ServiceMarks services={["database", "public", "internal", "internal"]} />
+          <MarkLegend />
+        </Specimen>
+        <Specimen name="AppLogo from a catalog entry" caption="its own image, with another on dark">
+          <AppLogo name="Notes" src={noteLogo("#18181b")} srcDark={noteLogo("#fafafa")} />
+          <AppLogo name="Notes" src={noteLogo("#18181b")} srcDark={noteLogo("#fafafa")} size="lg" />
+        </Specimen>
+        <Specimen name="Markdown" caption="a text someone else wrote; HTML shows as typed">
+          <Markdown>{"Keeps your notes. See [its site](https://example.com).\n\n## Good to know\n\n- **Set up email** first.\n- The editor is at `/admin`.\n- <b>HTML</b> stays text."}</Markdown>
         </Specimen>
         <Specimen name="With a logo" caption="for 2 to 4 choices people know by their logo; the 32px AppLogo after the radio" wide>
           <ChoiceCardGroup label="Account" defaultValue="production" className="w-full">

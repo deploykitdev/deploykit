@@ -17,12 +17,16 @@ const sizes = {
 export function AppLogo({
   name,
   template,
+  src,
+  srcDark,
   size = "sm",
   scale,
   className,
 }: {
   name: string;
   template?: string;
+  src?: string;
+  srcDark?: string;
   size?: keyof typeof sizes;
   /** Evens out a mark that looks too heavy or too light in its box. */
   scale?: number;
@@ -32,6 +36,14 @@ export function AppLogo({
   const logo = logos[key] ?? serviceLogos[key];
   const s = sizes[size];
   const tile = cx("inline-flex shrink-0 select-none items-center justify-center border border-line bg-surface", s.tile, className);
+  if (src) {
+    return (
+      <span aria-hidden className={tile}>
+        <img src={src} alt="" className={cx(s.glyph, "object-contain", srcDark && "dark:hidden")} />
+        {srcDark && <img src={srcDark} alt="" loading="lazy" className={cx(s.glyph, "hidden object-contain dark:block")} />}
+      </span>
+    );
+  }
   if (!logo) {
     return (
       <span aria-hidden className={cx(tile, s.letters, "font-semibold tracking-[-0.02em] text-fg")}>

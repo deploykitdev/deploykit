@@ -30,6 +30,7 @@ func newHandler(
 	clouds deploykit.CloudService,
 	agents deploykit.AgentService,
 	metrics deploykit.MetricService,
+	catalog deploykit.CatalogService,
 	limiter deploykit.RateLimiter,
 	publicFiles, privateFiles deploykit.FileStorage,
 	signer *deploykit.FileURLSigner,
@@ -37,7 +38,7 @@ func newHandler(
 	agent agentRelease,
 ) http.Handler {
 	mux := http.NewServeMux()
-	addRoutes(mux, logger, cookie, loginLimit, dist, sessions, tokens, logins, signups, users, credentials, avatars, organizations, members, connections, servers, clouds, agents, metrics, limiter, publicFiles, privateFiles, signer, agentHandler, agent)
+	addRoutes(mux, logger, cookie, loginLimit, dist, sessions, tokens, logins, signups, users, credentials, avatars, organizations, members, connections, servers, clouds, agents, metrics, catalog, limiter, publicFiles, privateFiles, signer, agentHandler, agent)
 
 	var h http.Handler = mux
 	h = withClient(logger, proxies, proxyHops, h)
@@ -69,6 +70,7 @@ func addRoutes(
 	clouds deploykit.CloudService,
 	agents deploykit.AgentService,
 	metrics deploykit.MetricService,
+	catalog deploykit.CatalogService,
 	limiter deploykit.RateLimiter,
 	publicFiles, privateFiles deploykit.FileStorage,
 	signer *deploykit.FileURLSigner,
@@ -107,6 +109,11 @@ func addRoutes(
 
 	api.Handle("GET /api/providers", requireAuth(logger, handleProviderIndex(logger, clouds)))
 	api.Handle("GET /api/agent", requireAuth(logger, handleAgentView(logger, agent)))
+
+	api.Handle("GET /api/catalog", requireAuth(logger, handleCatalogView(logger, catalog)))
+	api.Handle("GET /api/catalog/{template}", requireAuth(logger, handleTemplateView(logger, catalog)))
+	api.Handle("GET /api/catalog/{template}/logo", requireAuth(logger, handleTemplateLogoView(logger, catalog, lightLogo)))
+	api.Handle("GET /api/catalog/{template}/logo-dark", requireAuth(logger, handleTemplateLogoView(logger, catalog, darkLogo)))
 
 	organization := http.NewServeMux()
 	api.Handle("/api/organizations/{organization}", requireAuth(logger, requireMember(logger, members, organization)))

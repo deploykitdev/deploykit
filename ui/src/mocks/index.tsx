@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { screenOrganization } from "./data";
 import { Mocked } from "../components/Mocked";
 import { ShellView } from "../pages/Shell";
-import { CatalogPage } from "./catalog/Catalog";
 import { InstallPage } from "./catalog/Install";
 import { InstallingPage } from "./catalog/Installing";
 import { NewAppPage } from "./catalog/New";
@@ -26,7 +25,6 @@ const pages: Record<MockPage, ReactNode> = {
   overview: <Home />,
   "apps-list": <AppsList />,
   "apps-new": <NewAppPage />,
-  "apps-catalog": <CatalogPage />,
   "apps-install": <InstallPage />,
   "apps-installing": <InstallingPage />,
   "app-single": <AppSingle />,

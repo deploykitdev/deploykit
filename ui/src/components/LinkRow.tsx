@@ -12,7 +12,7 @@ type LinkRowProps = {
 // The ring sits inside the row, since its neighbours would cover one drawn
 // outside; the first and last rows round their fills to the card's corners.
 const rowClass =
-  "group flex h-11 items-center gap-3 border-line px-5 text-ui text-fg transition-colors duration-100 ease-out [&+&]:border-t first:rounded-t-[7px] last:rounded-b-[7px] hover:bg-row-hover focus-visible:rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus";
+  "group flex h-11 items-center gap-3 border-line px-4 text-ui sm:px-5 text-fg transition-colors duration-100 ease-out [&+&]:border-t first:rounded-t-[7px] last:rounded-b-[7px] hover:bg-row-hover focus-visible:rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus";
 
 /**
  * Give `to` for a page in the app; `href` leaves the app, opens a new tab and

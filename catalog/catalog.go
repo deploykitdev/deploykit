@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
+	"strings"
 
 	"github.com/deploykitdev/deploykit"
 )
@@ -19,7 +21,7 @@ const notInCatalog deploykit.Text = "The catalog has no app with this name."
 
 type Catalog struct {
 	fsys       fs.FS
-	categories []string
+	categories []deploykit.TemplateCategory
 }
 
 func Read(fsys fs.FS) (*Catalog, error) {
@@ -34,9 +36,34 @@ func Read(fsys fs.FS) (*Catalog, error) {
 		if title == "" {
 			return nil, fmt.Errorf("%s: category %q has no title", categoriesFile, id)
 		}
-		c.categories = append(c.categories, id)
+		c.categories = append(c.categories, deploykit.TemplateCategory{ID: id, Title: title})
 	}
+	slices.SortFunc(c.categories, func(a, b deploykit.TemplateCategory) int { return strings.Compare(a.Title, b.Title) })
 	return c, nil
+}
+
+func (c *Catalog) readAll() (*deploykit.Catalog, map[string]error, error) {
+	slugs, err := c.Slugs()
+	if err != nil {
+		return nil, nil, err
+	}
+	list := &deploykit.Catalog{Categories: c.categories}
+	skipped := map[string]error{}
+	for _, slug := range slugs {
+		t, err := c.FindTemplate(slug)
+		if err != nil {
+			skipped[slug] = err
+			continue
+		}
+		list.Templates = append(list.Templates, t)
+	}
+	if len(list.Templates) == 0 {
+		return nil, nil, fmt.Errorf("no app can be read: %w", errors.Join(slices.Collect(maps.Values(skipped))...))
+	}
+	slices.SortFunc(list.Templates, func(a, b *deploykit.Template) int {
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	return list, skipped, nil
 }
 
 func (c *Catalog) Slugs() ([]string, error) {
@@ -72,7 +99,7 @@ func (c *Catalog) FindTemplate(slug string) (*deploykit.Template, error) {
 	if err != nil {
 		return nil, err
 	}
-	if t.Category != "" && !slices.Contains(c.categories, t.Category) {
+	if t.Category != "" && !slices.ContainsFunc(c.categories, func(tc deploykit.TemplateCategory) bool { return tc.ID == t.Category }) {
 		v.Add("category", deploykit.FieldInvalid, "Choose a category from catalog.yaml.")
 	}
 	v.Merge(t.Validate())

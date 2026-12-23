@@ -7,7 +7,8 @@ import type { Icon } from "./icons";
 export type Section = {
   label: string;
   to: string;
-  icon: Icon;
+  icon?: Icon;
+  count?: number;
   problem?: string;
 };
 
@@ -65,7 +66,7 @@ export function SectionNav({ sections, current, "aria-label": label, className }
                   active ? "font-medium text-fg" : "text-muted hover:text-fg",
                 )}
               >
-                <Glyph aria-hidden className={cx("hidden size-4 shrink-0 transition-colors lg:block duration-100 ease-out", active ? "text-fg" : "text-subtle group-hover:text-fg")} />
+                {Glyph && <Glyph aria-hidden className={cx("hidden size-4 shrink-0 transition-colors lg:block duration-100 ease-out", active ? "text-fg" : "text-subtle group-hover:text-fg")} />}
                 {/* The label's bold copy, hidden, holds its width, so it doesn't move when it becomes current. */}
                 <span className="grid">
                   <span className="col-start-1 row-start-1 truncate">{s.label}</span>
@@ -73,6 +74,7 @@ export function SectionNav({ sections, current, "aria-label": label, className }
                     {s.label}
                   </span>
                 </span>
+                {s.count !== undefined && <span className="ml-auto text-xs text-muted tabular-nums lg:pl-2">{s.count}</span>}
                 {s.problem && (
                   <>
                     <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-error" />

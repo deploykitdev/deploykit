@@ -1,4 +1,5 @@
-import { apps, plausible, servers, templates, type Role, type Server, type Template, type TemplateService } from "../data";
+import type { Standing } from "../../components/ServiceMark";
+import { apps, plausible, servers, templates, type Role, type Server, type Template } from "../data";
 
 // Volumes, ports and dependencies come from the running Plausible, so an
 // install and a running app describe the same thing.
@@ -14,28 +15,15 @@ export function formatMemory(mb: number) {
 /** formatGB keeps GB below 1, so a column of what is left compares: 7.3 GB, 0.9 GB. */
 export const formatGB = (mb: number) => `${Number((mb / 1024).toFixed(1))} GB`;
 
-/** A service's standing in its app: has a domain, only inside the app, or a database. */
-export type Standing = "public" | "internal" | "database";
-
 const standings: Record<Role, Standing> = { web: "public", storage: "public", worker: "internal", internal: "internal", cache: "internal", database: "database" };
 
 export const standing = (s: { role: Role }) => standings[s.role];
-
-const order: Standing[] = ["public", "internal", "database"];
-
-export function byStanding(services: TemplateService[]) {
-  return [...services].sort((a, b) => order.indexOf(standing(a)) - order.indexOf(standing(b)));
-}
 
 export function installed(template: Template) {
   for (const app of apps) {
     if (app.source.kind === "catalog" && app.source.template === template.slug) return { domain: app.domain, version: app.source.version };
   }
 }
-
-/** Licenses that let you self-host but are not open source. */
-const sourceAvailable = new Set(["Sustainable Use", "BSL-1.1"]);
-export const isSourceAvailable = (t: Template) => sourceAvailable.has(t.license);
 
 export const catalog = [...templates].sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
 

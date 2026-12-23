@@ -15,6 +15,7 @@ import { LogInView } from "../pages/LogIn";
 import { RegisterView } from "../pages/Register";
 import { ShellView } from "../pages/Shell";
 import { portrait, scene } from "./portrait";
+import { catalogScreens } from "./catalogScreens";
 import { serverScreens } from "./serverScreens";
 
 const user: User = { id: "usr_01m9v8b92xe71atb8rm422yxhq", name: "Marta Reis", email: "marta@northwind.dev", avatarUrl: "", createdAt: "", updatedAt: "" };
@@ -130,6 +131,7 @@ const wrongPassword = new ApiError(400, "Check the fields below.", {
 // screenshots and the design canvas. `values` fills the form as if typed.
 const screens: Record<string, { page: ReactNode; values?: Record<string, string> }> = {
   ...serverScreens(user),
+  ...catalogScreens(user),
   login: { page: <LogInView /> },
   "login-signup-open": { page: <LogInView signupOpen /> },
   "login-missing": {
