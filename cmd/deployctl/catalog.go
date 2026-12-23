@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -136,26 +137,46 @@ func runCatalogRun(ctx context.Context, args []string, stdout, stderr *terminal)
 
 	app := docker.NewApp(template, answers)
 	app.StartTimeout = *timeout
-	app.Progress = stderr.raw
-	err = showApp(ctx, app, template, *test, stdout)
-	return errors.Join(err, app.Close())
+	return showApp(ctx, app, template, *test, stdout, stderr)
 }
 
-func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test bool, stdout *terminal) error {
-	if err := app.Open(ctx); err != nil {
-		if ctx.Err() != nil {
-			return errors.New("stopped before the app had started")
+func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test bool, stdout, stderr *terminal) error {
+	var warnings []string
+	var logs bytes.Buffer
+	progress := &stages{t: stderr}
+	app.Stage = progress.show
+	app.Warn = func(s string) { warnings = append(warnings, s) }
+	app.Logs = &logs
+
+	err := app.Open(ctx)
+	progress.end()
+	for _, w := range warnings {
+		stderr.warn(w)
+	}
+	switch {
+	case err == nil:
+		printRunning(stdout, app, t)
+		if !test {
+			stdout.block(muted("Logs") + columnGap + "docker compose -p " + app.Project() + " logs -f")
+			stdout.block("Ctrl-C stops " + t.Name + " and deletes its data.")
+			<-ctx.Done()
+			stdout.clearInterrupt()
 		}
-		return err
+	case ctx.Err() != nil:
+		err = plainError("stopped before " + t.Name + " had started")
+	case logs.Len() > 0:
+		stderr.block(muted(printableLines(strings.TrimSpace(logs.String()))))
 	}
-	printRunning(stdout, app, t)
-	if test {
-		return nil
+
+	closeErr := app.Close()
+	progress.end()
+	if err == nil && closeErr == nil {
+		stdout.success(t.Name + " and its data are removed")
 	}
-	stdout.block(muted("Logs  docker compose -p "+app.Project()+" logs -f"), muted("Ctrl-C stops it and deletes its data."))
-	<-ctx.Done()
-	stdout.block()
-	return nil
+	if closeErr != nil {
+		err = errors.Join(err, closeErr)
+	}
+	return err
 }
 
 func describeAnswerProblems(w *terminal, t *deploykit.Template, err error) string {
@@ -195,12 +216,13 @@ func printRunning(w *terminal, app *docker.App, t *deploykit.Template) {
 	if len(rows) > 0 {
 		w.block(w.table(rows))
 	}
+	onlyDomain := len(t.Domains) == 1
 	for _, s := range t.Next {
 		w.block(strong(s.Title))
 		if s.Text != "" {
 			w.lines(w.text(s.Text))
 		}
-		if s.Open != "" {
+		if s.Open != "" && !onlyDomain {
 			w.lines(app.URL(s.Open))
 		}
 		var values []row

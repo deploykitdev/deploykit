@@ -155,7 +155,7 @@ func approveInDashboard(ctx context.Context, l login, stdout *terminal) (string,
 	stdout.block("Check that it shows  " + strong(printable(started.Code)))
 	deadline := time.Now().Add(started.Lifetime)
 	stopWaiting := stdout.wait(func() string {
-		return "Waiting for your approval, " + timeLeft(time.Until(deadline)) + " left. Ctrl-C to stop."
+		return "Waiting for your approval, " + clock(time.Until(deadline)) + " left. Ctrl-C to stop."
 	})
 	defer stopWaiting()
 
@@ -164,7 +164,7 @@ func approveInDashboard(ctx context.Context, l login, stdout *terminal) (string,
 	for {
 		select {
 		case <-ctx.Done():
-			return "", errors.New("stopped before the login was approved")
+			return "", plainError("login stopped")
 		case <-giveUp:
 			return "", errors.Join(errors.New("the login wasn't approved in time"), err)
 		case <-time.After(wait):
@@ -185,11 +185,6 @@ func approveInDashboard(ctx context.Context, l login, stdout *terminal) (string,
 			}
 		}
 	}
-}
-
-func timeLeft(d time.Duration) string {
-	seconds := int(max(d, 0).Round(time.Second).Seconds())
-	return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
 }
 
 func deviceName() string {
@@ -243,7 +238,7 @@ func readHidden(ctx context.Context, fd int) (string, error) {
 	case t := <-done:
 		return string(t.line), t.err
 	case <-ctx.Done():
-		return "", errors.Join(errors.New("stopped"), term.Restore(fd, before))
+		return "", errors.Join(plainError("login stopped"), term.Restore(fd, before))
 	}
 }
 
