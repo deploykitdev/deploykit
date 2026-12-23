@@ -9,7 +9,7 @@
 
 **Your own platform, on your own servers**
 
-[What you can do](#what-you-can-do) &nbsp;·&nbsp; [Coming next](#coming-next) &nbsp;·&nbsp; [Try it](#try-it) &nbsp;·&nbsp; [Contribute](#contribute) &nbsp;·&nbsp; [App catalog](https://github.com/deploykitdev/catalog)
+[What you can do](#what-you-can-do) &nbsp;·&nbsp; [Coming next](#coming-next) &nbsp;·&nbsp; [Try it](#try-it) &nbsp;·&nbsp; [CLI](#install-the-cli) &nbsp;·&nbsp; [Contribute](#contribute) &nbsp;·&nbsp; [App catalog](https://github.com/deploykitdev/catalog)
 
 </div>
 
@@ -46,7 +46,22 @@ Some of these screens are in the dashboard already, marked **Mocked**.
 
 ## Try it
 
-There's no release yet, so for now you build it yourself. You need [Go](https://go.dev/dl/), [Node](https://nodejs.org) and [pnpm](https://pnpm.io/installation).
+On Linux, download it and start it:
+
+```sh
+curl -fLo deploykit https://github.com/deploykitdev/deploykit/releases/latest/download/deploykit-linux-amd64
+chmod +x deploykit
+./deploykit serve --http localhost:8080 --insecure-http
+```
+
+On an ARM machine, use `deploykit-linux-arm64`. Then open http://localhost:8080 and create your account.
+
+<details>
+<summary><b>Building it yourself, on macOS or Linux</b></summary>
+
+<br>
+
+You need [Go](https://go.dev/dl/), [Node](https://nodejs.org) and [pnpm](https://pnpm.io/installation).
 
 ```sh
 git clone https://github.com/deploykitdev/deploykit.git
@@ -56,7 +71,7 @@ go build ./cmd/deploykit
 ./deploykit serve --http localhost:8080 --insecure-http
 ```
 
-Then open http://localhost:8080 and create your account.
+</details>
 
 <details>
 <summary><b>Running it on a server</b></summary>
@@ -69,6 +84,19 @@ Then open http://localhost:8080 and create your account.
 - **Back up all of `deploykit_data`.** The key in it unlocks the database beside it, so you need both.
 
 </details>
+
+## Install the CLI
+
+`deployctl` is for your own computer, macOS or Linux. Today it checks apps for the [catalog](https://github.com/deploykitdev/catalog) and runs them with Docker, so you can try one before you share it.
+
+```sh
+os=$(uname -s | tr A-Z a-z) arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fLo deployctl "https://github.com/deploykitdev/deploykit/releases/latest/download/deployctl-$os-$arch"
+chmod +x deployctl
+sudo mkdir -p /usr/local/bin && sudo mv deployctl /usr/local/bin/
+```
+
+Run `deployctl` to see its commands, and the same lines again to update it.
 
 ## Contribute
 
