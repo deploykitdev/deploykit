@@ -247,6 +247,7 @@ func (a *App) waitForDomain(ctx context.Context, d deploykit.TemplateDomain) err
 		Timeout:       10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	shown := ""
 	for {
 		answer := "nothing answers on it"
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -260,8 +261,13 @@ func (a *App) waitForDomain(ctx context.Context, d deploykit.TemplateDomain) err
 			}
 			answer = "it answers with " + res.Status
 		}
+		problem := fmt.Sprintf("the domain %s goes to port %d of %s, and %s", d.Name, d.Port, d.Container, answer)
+		if problem != shown {
+			shown = problem
+			fmt.Fprintf(a.Progress, "Waiting: %s\n", problem)
+		}
 		if err := sleep(ctx); err != nil {
-			return fmt.Errorf("%w: the domain %s goes to port %d of %s, and %s", err, d.Name, d.Port, d.Container, answer)
+			return fmt.Errorf("%w: %s", err, problem)
 		}
 	}
 }

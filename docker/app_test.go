@@ -2,6 +2,7 @@ package docker_test
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"os/exec"
@@ -74,12 +75,36 @@ func TestApp(t *testing.T) {
 		notes.Containers = notes.Containers[1:]
 		notes.Containers[0].DependsOn = nil
 		app, _ := newApp(t, notes)
-		app.StartTimeout = 10 * time.Second
-		err := app.Open(t.Context())
-		if err == nil || !strings.Contains(err.Error(), "the domain web goes to port 9999 of web, and nothing answers on it") {
+		const problem = "the domain web goes to port 9999 of web, and nothing answers on it"
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		app.Progress = writerFunc(func(p []byte) {
+			if bytes.Contains(p, []byte(problem)) {
+				cancel()
+			}
+		})
+		err := app.Open(ctx)
+		if err == nil || !strings.Contains(err.Error(), problem) {
 			t.Errorf("err=%v", err)
 		}
 	})
+
+	t.Run("ErrStartTimeout", func(t *testing.T) {
+		t.Parallel()
+		app, _ := newApp(t, newNotes("docker-test-timeout"))
+		app.StartTimeout = time.Nanosecond
+		err := app.Open(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "the app took too long to start") {
+			t.Errorf("err=%v", err)
+		}
+	})
+}
+
+type writerFunc func(p []byte)
+
+func (f writerFunc) Write(p []byte) (int, error) {
+	f(p)
+	return len(p), nil
 }
 
 func newNotes(slug string) *deploykit.Template {
