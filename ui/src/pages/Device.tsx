@@ -15,6 +15,7 @@ import { limits } from "../limits.gen";
 import { accountPath } from "./account/sections";
 import { logInForDevice } from "./afterLogIn";
 import { ConfirmGate } from "./Confirm";
+import { asTerminalShows } from "./deviceCode";
 
 export type DeviceStep =
   | { kind: "code" }
@@ -63,7 +64,7 @@ export function DeviceView({ step, email = "", error, pending, onCode, onApprove
           >
             <KeyValueList
               items={[
-                { label: t("Code"), value: step.code, mono: true },
+                { label: t("Code"), value: asTerminalShows(step.code), mono: true },
                 { label: t("Calls itself"), value: step.login.name },
                 { label: t("Address"), value: step.login.client, mono: true },
                 { label: t("Asked"), value: <Time date={new Date(step.login.createdAt)} /> },
@@ -148,7 +149,9 @@ export function Device() {
           const linked = await findLogin(linkedCode);
           if (!cancelled) setStep(linked);
         } catch (err) {
-          if (!cancelled) setError(toApiError(err));
+          const refusal = toApiError(err);
+          if (refusal.code !== "not_found") throw refusal;
+          if (!cancelled) setError(refusal);
         }
       }
       if (!cancelled) setUser(session.user ?? null);
