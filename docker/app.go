@@ -28,20 +28,15 @@ const (
 	shownLogLines = "30"
 )
 
-var errStartTimeout = errors.New("timed out")
-
 type LeftoverError struct {
 	Problem string
 	Remedy  string
 	Command string
 }
 
-func (e *LeftoverError) Error() string { return e.Problem + ". " + e.Remedy + ": " + e.Command }
+func (e *LeftoverError) Error() string { return e.Problem }
 
-type StartError struct{ err error }
-
-func (e *StartError) Error() string { return e.err.Error() }
-func (e *StartError) Unwrap() error { return e.err }
+type StartError struct{ error }
 
 type App struct {
 	StartTimeout time.Duration
@@ -99,7 +94,7 @@ func (a *App) Open(ctx context.Context) error {
 		return fmt.Errorf("the images couldn't be pulled: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeoutCause(ctx, a.StartTimeout, errStartTimeout)
+	ctx, cancel := context.WithTimeout(ctx, a.StartTimeout)
 	defer cancel()
 	a.Stage("Starting " + a.template.Name)
 	if err := a.do(ctx, "up", "--detach"); err != nil {
@@ -309,7 +304,7 @@ func (a *App) waitForDomain(ctx context.Context, d deploykit.TemplateDomain) err
 func sleep(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
-		return context.Cause(ctx)
+		return ctx.Err()
 	case <-time.After(pollInterval):
 		return nil
 	}
@@ -319,8 +314,8 @@ func (a *App) explain(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return err
 	}
-	if errors.Is(context.Cause(ctx), errStartTimeout) {
-		err = fmt.Errorf("%w within %s", err, shortDuration(a.StartTimeout))
+	if ctx.Err() != nil {
+		err = fmt.Errorf("%w within %s", err, strings.Replace(a.StartTimeout.String(), "m0s", "m", 1))
 	}
 	err = &StartError{fmt.Errorf("%s didn't start: %w", a.template.Name, err)}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -350,14 +345,6 @@ func (a *App) explain(ctx context.Context, err error) error {
 		}
 	}
 	return err
-}
-
-func shortDuration(d time.Duration) string {
-	s := d.String()
-	if strings.HasSuffix(s, "m0s") {
-		s = strings.TrimSuffix(s, "0s")
-	}
-	return s
 }
 
 func findPorts(t *deploykit.Template) (map[string]string, error) {

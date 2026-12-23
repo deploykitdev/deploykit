@@ -78,9 +78,9 @@ func TestTerminal_WaitFitsOneLine(t *testing.T) {
 func TestFlagErrors(t *testing.T) {
 	t.Parallel()
 	c := newComputer(t)
-	c.mustFail(t, "there is no flag --contxt. Run: deployctl whoami --help", "whoami", "--contxt", "x")
+	c.mustFail(t, "There is no flag --contxt\n  Run  deployctl whoami --help", "whoami", "--contxt", "x")
 	c.mustFail(t, "--context needs a value", "whoami", "--context")
-	c.mustFail(t, `invalid value "soon" for --timeout`, "catalog", "run", "notes", "--timeout", "soon")
-	c.mustFail(t, `there is no command "depoy"`, "depoy")
-	c.mustFail(t, `there is no command "context work". Run: deployctl context use work`, "context", "work")
+	c.mustFail(t, `Invalid value "soon" for --timeout`, "catalog", "run", "notes", "--timeout", "soon")
+	c.mustFail(t, `There is no command "depoy"`, "depoy")
+	c.mustFail(t, "There is no command \"context work\"\n  Run  deployctl context use work", "context", "work")
 }

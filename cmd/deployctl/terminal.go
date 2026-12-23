@@ -22,21 +22,12 @@ const (
 )
 
 var (
-	strong  = styled(lipgloss.NewStyle().Bold(true))
-	muted   = styled(lipgloss.NewStyle().Faint(true))
-	good    = styled(lipgloss.NewStyle().Foreground(lipgloss.Green))
-	bad     = styled(lipgloss.NewStyle().Foreground(lipgloss.Red))
-	caution = styled(lipgloss.NewStyle().Foreground(lipgloss.Yellow))
+	strong  = lipgloss.NewStyle().Bold(true).Render
+	muted   = lipgloss.NewStyle().Faint(true).Render
+	good    = lipgloss.NewStyle().Foreground(lipgloss.Green).Render
+	bad     = lipgloss.NewStyle().Foreground(lipgloss.Red).Render
+	caution = lipgloss.NewStyle().Foreground(lipgloss.Yellow).Render
 )
-
-func styled(s lipgloss.Style) func(string) string {
-	return func(text string) string {
-		if text == "" {
-			return ""
-		}
-		return s.Render(text)
-	}
-}
 
 type terminal struct {
 	io.Writer
@@ -127,11 +118,8 @@ func (t *terminal) fail(err error) {
 		return
 	}
 	advice := &adviceError{}
-	problem := errorText(err)
-	if errors.As(err, &advice) {
-		problem = strings.TrimSuffix(problem, advice.advice())
-	}
-	headline, rest, _ := strings.Cut(sentence(printableLines(problem)), "\n")
+	errors.As(err, &advice)
+	headline, rest, _ := strings.Cut(sentence(printableLines(errorText(err))), "\n")
 	lines := []string{t.marked(bad("✗"), strong(headline))}
 	if rest != "" {
 		lines = append(lines, "  "+t.wrap(rest, 2))
@@ -156,7 +144,7 @@ func indent(s string) string { return "  " + strings.ReplaceAll(s, "\n", "\n  ")
 var placeholder = regexp.MustCompile(`<[^>]+>`)
 
 func runLine(command string) string {
-	return muted("Run") + columnGap + placeholder.ReplaceAllStringFunc(command, muted)
+	return muted("Run") + columnGap + placeholder.ReplaceAllStringFunc(command, func(s string) string { return muted(s) })
 }
 
 func sentence(s string) string {

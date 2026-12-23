@@ -175,7 +175,7 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 	}
 	var left *docker.LeftoverError
 	if errors.As(err, &left) {
-		return &adviceError{problem: strings.TrimSuffix(err.Error(), left.Error()) + left.Problem, note: left.Remedy, command: left.Command}
+		return &adviceError{problem: err.Error(), note: left.Remedy, command: left.Command}
 	}
 	if closeErr != nil {
 		return err

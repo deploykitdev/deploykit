@@ -45,15 +45,14 @@ func runLogout(ctx context.Context, args []string, getenv func(string) string, s
 	if len(c.Contexts) > 1 {
 		place = strong(saved.context) + " at " + saved.URL
 	}
-	done := []string{stdout.marked(good("✓"), "Logged out of "+place)}
+	stdout.success("Logged out of " + place)
 	if len(c.Contexts) > 1 && saved.context == c.Current {
 		next := "<name>"
 		if others := slices.DeleteFunc(c.names(), func(name string) bool { return name == saved.context }); len(others) == 1 {
 			next = others[0]
 		}
-		done = append(done, "  Switch to another login", "  "+runLine("deployctl context use "+next))
+		stdout.lines("  Switch to another login", "  "+runLine("deployctl context use "+next))
 	}
-	stdout.block(done...)
 	if !saved.OwnsToken {
 		stdout.block(stdout.text("The token still works, since you made it yourself. If nothing else uses it, delete it in the dashboard, under API tokens."))
 	}

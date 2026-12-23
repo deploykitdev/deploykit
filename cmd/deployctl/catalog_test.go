@@ -104,7 +104,7 @@ func TestCatalogRun(t *testing.T) {
 		t.Parallel()
 		for _, apps := range [][]string{nil, {"notes", "notes"}} {
 			_, err := runCommand(t, append([]string{"catalog", "run", "--dir", testCatalog}, apps...)...)
-			if err == nil || !strings.Contains(err.Error(), "deployctl catalog run <app>") {
+			if err == nil || !strings.Contains(shown(err), "deployctl catalog run <app>") {
 				t.Errorf("%d apps: err=%v", len(apps), err)
 			}
 		}

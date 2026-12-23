@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -65,10 +64,6 @@ type stages struct {
 	t    *terminal
 	hint string
 	stop func()
-
-	mu    sync.Mutex
-	name  string
-	since time.Time
 }
 
 func (s *stages) show(name string) {
@@ -76,18 +71,9 @@ func (s *stages) show(name string) {
 		s.t.lines(name)
 		return
 	}
-	s.mu.Lock()
-	s.name, s.since = name, time.Now()
-	s.mu.Unlock()
-	if s.stop == nil {
-		s.stop = s.t.wait(s.status, s.hint)
-	}
-}
-
-func (s *stages) status() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.name + ", " + clock(time.Since(s.since))
+	s.end()
+	since := time.Now()
+	s.stop = s.t.wait(func() string { return name + ", " + clock(time.Since(since)) }, s.hint)
 }
 
 func (s *stages) end() {

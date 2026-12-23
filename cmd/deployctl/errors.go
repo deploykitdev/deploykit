@@ -14,15 +14,4 @@ type adviceError struct {
 	aside   string
 }
 
-func (e *adviceError) Error() string { return e.problem + e.advice() }
-
-func (e *adviceError) advice() string {
-	var s string
-	if e.note != "" {
-		s = ". " + sentence(e.note)
-	}
-	if e.command != "" {
-		s += ". Run: " + e.command
-	}
-	return s
-}
+func (e *adviceError) Error() string { return e.problem }

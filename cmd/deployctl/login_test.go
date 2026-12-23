@@ -118,7 +118,7 @@ func (c *computer) mustRun(tb testing.TB, want string, args ...string) {
 
 func (c *computer) mustFail(tb testing.TB, want string, args ...string) {
 	tb.Helper()
-	if _, err := c.run(tb, args...); err == nil || !strings.Contains(err.Error(), want) {
+	if _, err := c.run(tb, args...); err == nil || !strings.Contains(shown(err), want) {
 		tb.Fatalf("deployctl %s: err=%v, want %q", strings.Join(args, " "), err, want)
 	}
 }
@@ -188,12 +188,12 @@ func TestLogin_Approved(t *testing.T) {
 
 	c.mustRun(t, "✓ Logged out of "+d.url+"\n", "logout")
 	d.mustTokenCount(t, 0)
-	c.mustFail(t, "you aren't logged in", "whoami")
+	c.mustFail(t, "You aren't logged in", "whoami")
 }
 
 func TestLogin_ErrNoAddress(t *testing.T) {
 	t.Parallel()
-	newComputer(t).mustFail(t, "which deploykit?", "login")
+	newComputer(t).mustFail(t, "Which deploykit?", "login")
 }
 
 func TestLogin_Refused(t *testing.T) {
@@ -260,8 +260,8 @@ func TestLogin_WithToken(t *testing.T) {
 		if err := http.NewClient(d.url, token).DeleteCurrentAccessToken(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		c.mustFail(t, "has ended or expired. Run: deployctl login", "whoami")
-		c.mustFail(t, "Run: deployctl login --context default", "whoami", "--context", "default")
+		c.mustFail(t, "has ended or expired\n  Run  deployctl login\n", "whoami")
+		c.mustFail(t, "Run  deployctl login --context default", "whoami", "--context", "default")
 	})
 }
 
@@ -272,7 +272,7 @@ func TestContexts(t *testing.T) {
 
 	c.mustLogInWithToken(t, home.mustToken(t), home.url)
 	c.mustFail(t, "deployctl login "+work.url+" --context <name>", "login", "--with-token", work.url)
-	c.mustFail(t, "context default is at "+home.url, "login", "--with-token", work.url, "--context", "default")
+	c.mustFail(t, "Context default is at "+home.url, "login", "--with-token", work.url, "--context", "default")
 	c.mustFail(t, "can't be a context's name", "login", "--with-token", work.url, "--context", "../work")
 	c.mustLogInWithToken(t, work.mustToken(t), work.url, "--context", "work")
 
@@ -287,7 +287,7 @@ func TestContexts(t *testing.T) {
 
 	c.mustRun(t, "✓ Now using context default at "+home.url+"\n", "context", "use", "default")
 	c.mustRun(t, "jo@home.lan at "+home.url+"\n", "whoami")
-	c.mustFail(t, `there is no context "nope", only default, work`, "context", "use", "nope")
+	c.mustFail(t, `There is no context "nope", only default, work`, "context", "use", "nope")
 
 	c.mustLogInWithToken(t, work.mustToken(t), work.url)
 	c.mustRun(t, "jo@work.com at "+work.url+", context work\n", "whoami")
@@ -296,7 +296,7 @@ func TestContexts(t *testing.T) {
 	if out, err := c.run(t, "logout"); err != nil || !strings.HasPrefix(out, want) {
 		t.Fatalf("err=%v\n%s\nwant\n%s", err, out, want)
 	}
-	c.mustFail(t, "no context is in use", "whoami")
+	c.mustFail(t, "No context is in use", "whoami")
 	c.mustRun(t, "jo@home.lan at "+home.url+"\n", "whoami", "--context", "default")
 }
 
@@ -308,8 +308,8 @@ func TestEnvLogin(t *testing.T) {
 	ci.mustRun(t, "jo@example.com at "+d.url+"\n", "whoami")
 	ci.mustFail(t, `context "work" can't be used too`, "whoami", "--context", "work")
 	ci.with("DEPLOYCTL_CONTEXT", "work").mustFail(t, `context "work" can't be used too`, "whoami")
-	ci.with("DEPLOYCTL_URL", "").mustFail(t, "set DEPLOYCTL_URL and DEPLOYCTL_TOKEN together", "whoami")
-	ci.with("DEPLOYCTL_TOKEN", "").mustFail(t, "set DEPLOYCTL_URL and DEPLOYCTL_TOKEN together", "whoami")
+	ci.with("DEPLOYCTL_URL", "").mustFail(t, "Set DEPLOYCTL_URL and DEPLOYCTL_TOKEN together", "whoami")
+	ci.with("DEPLOYCTL_TOKEN", "").mustFail(t, "Set DEPLOYCTL_URL and DEPLOYCTL_TOKEN together", "whoami")
 	ci.mustFail(t, "unset both first", "login", d.url)
 	ci.mustFail(t, "unset both first", "logout")
 	ci.mustFail(t, "unset both first", "context", "use", "default")
@@ -366,7 +366,7 @@ func TestClient(t *testing.T) {
 		t.Parallel()
 		token, _ := deploykit.NewAccessTokenSecret()
 		ci := (&computer{}).with("DEPLOYCTL_URL", "http://192.0.2.1").with("DEPLOYCTL_TOKEN", token)
-		ci.mustFail(t, "plain HTTP to the public address 192.0.2.1", "whoami")
+		ci.mustFail(t, "Plain HTTP to the public address 192.0.2.1", "whoami")
 	})
 
 	t.Run("ErrOnlyPlainHTTP", func(t *testing.T) {
