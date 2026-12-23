@@ -665,6 +665,31 @@ func TestAgentService_TarpitServersDontStarveOthersDials(t *testing.T) {
 	waitFor(t, "the listen session", func() bool { return d.status(org, srv.ID).Connected })
 }
 
+func TestAgentService_RefusingAnUnreadingStreamIsQuick(t *testing.T) {
+	t.Parallel()
+	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+	const stranger = "198.51.100.8"
+	ctx := context.Background()
+	wsURL := "ws" + strings.TrimPrefix(d.url, "http") + connectPath
+	ws, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{testClientHeader: {stranger}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	t0 := time.Now()
+	if err := ws.Write(ctx, websocket.MessageBinary, []byte("not a preamble\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the stranger's handshake slot to be free", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.handshaking[stranger] == 0
+	})
+	if took := time.Since(t0); took > 3*time.Second {
+		t.Errorf("refusing a stream whose peer reads nothing took %s", took)
+	}
+}
+
 type pipeChannel struct {
 	ssh.Channel
 	net.Conn

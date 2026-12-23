@@ -1,6 +1,7 @@
 package ssh
 
 import (
+	"net"
 	"net/http"
 	"time"
 
@@ -32,11 +33,20 @@ func (s *AgentService) handleConnect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	conn := websocket.NetConn(r.Context(), c, websocket.MessageBinary)
+	conn := abruptConn{Conn: websocket.NetConn(r.Context(), c, websocket.MessageBinary), ws: c}
 	if err := s.serveDirect(conn, release); err != nil {
 		s.Logger.Info("direct stream ended", "client", s.Client(r), "err", err)
 	}
 }
+
+// websocket.Conn.Close waits up to 5 seconds for the peer to answer its
+// close frame.
+type abruptConn struct {
+	net.Conn
+	ws *websocket.Conn
+}
+
+func (c abruptConn) Close() error { return c.ws.CloseNow() }
 
 func (s *AgentService) handleInstall(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
