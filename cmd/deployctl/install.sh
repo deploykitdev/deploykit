@@ -53,7 +53,7 @@ main() {
   got=$(sha256 "$tmp/deployctl")
   [ "$got" = "$want" ] || fail "the download doesn't match its checksum, so nothing was installed"
 
-  as_owner mkdir -p "$DIR"
+  [ -d "$DIR" ] || as_owner mkdir -p "$DIR"
   as_owner install -m 755 "$tmp/deployctl" "$DIR/deployctl"
 
   echo "deployctl $("$DIR/deployctl" version) is installed in $DIR"
