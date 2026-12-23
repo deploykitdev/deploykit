@@ -17,15 +17,27 @@ import (
 
 var version = "dev"
 
-var commands = []row{
-	{"login [url]", "Log in to a deploykit"},
-	{"logout", "Log out of it"},
-	{"whoami", "Show who you are logged in as, and where"},
-	{"context", "List the deploykits you are logged in to"},
-	{"context use <name>", "Switch to another one"},
-	{"catalog check [app...]", "Check that apps follow the catalog's format"},
-	{"catalog run <app>", "Run an app on this computer, to try it"},
-	{"version", "Print deployctl's version"},
+type command struct{ name, arguments, about string }
+
+var catalogCommands = []command{
+	{"catalog check", "[app...]", "Check apps against the catalog's format"},
+	{"catalog run", "<app>", "Try an app on this computer"},
+}
+
+var commandGroups = [][]command{
+	{
+		{"login", "[url]", "Log in to a deploykit"},
+		{"logout", "", "Log out of the current deploykit"},
+		{"whoami", "", "Show who you are logged in as, and where"},
+	},
+	{
+		{"context", "", "List your logins"},
+		{"context use", "<name>", "Switch to another login"},
+	},
+	catalogCommands,
+	{
+		{"version", "", "Print the version"},
+	},
 }
 
 func main() {
@@ -53,7 +65,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 
 func dispatch(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr *terminal) error {
 	if len(args) < 2 {
-		printHelp(stdout)
+		printHelp(stdout, "deployctl", commandGroups...)
 		return nil
 	}
 	switch args[1] {
@@ -71,15 +83,25 @@ func dispatch(ctx context.Context, args []string, getenv func(string) string, st
 		fmt.Fprintln(stdout, version)
 		return nil
 	case "help", "-h", "--help":
-		printHelp(stdout)
+		printHelp(stdout, "deployctl", commandGroups...)
 		return nil
 	}
-	return &adviceError{fmt.Sprintf("there is no command %q", args[1]), "deployctl help"}
+	return &adviceError{problem: fmt.Sprintf("there is no command %q", args[1]), command: "deployctl help"}
 }
 
-func printHelp(t *terminal) {
-	t.block(strong("deployctl") + muted(" <command>"))
-	t.block(t.table(commands))
+func printHelp(t *terminal, name string, groups ...[]command) {
+	t.block(synopsis(strong(name), "<command>"))
+	var rows []row
+	for i, group := range groups {
+		if i > 0 {
+			rows = append(rows, row{})
+		}
+		for _, c := range group {
+			rows = append(rows, row{synopsis(c.name, c.arguments), c.about})
+		}
+	}
+	t.block(t.table(rows))
+	t.block(muted("Add --help to a command for its flags."))
 }
 
 func errorText(err error) string {

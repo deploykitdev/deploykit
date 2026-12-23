@@ -10,7 +10,7 @@ import (
 )
 
 func runWhoami(ctx context.Context, args []string, getenv func(string) string, stdout *terminal) error {
-	contextFlag, err := parseContextFlag("deployctl whoami", "Show who you are logged in as, and where.", args, stdout)
+	contextFlag, err := parseContextFlag("whoami", "Show who you are logged in as, and where.", args, stdout)
 	if err != nil {
 		return err
 	}
@@ -44,5 +44,5 @@ func errLoginEnded(t target, contextFlag string) error {
 	if contextFlag != "" {
 		logIn += " --context " + contextFlag
 	}
-	return &adviceError{fmt.Sprintf("your login at %s has ended or expired", t.URL), logIn}
+	return &adviceError{problem: fmt.Sprintf("your login at %s has ended or expired", t.URL), command: logIn}
 }

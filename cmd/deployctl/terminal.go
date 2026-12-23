@@ -130,17 +130,22 @@ func (t *terminal) fail(err error) {
 		t.block(t.text(sentence(printableLines(string(plain)))))
 		return
 	}
-	problem, command := errorText(err), ""
-	var advice *adviceError
+	advice := &adviceError{}
+	problem := errorText(err)
 	if errors.As(err, &advice) {
-		problem, command = strings.TrimSuffix(problem, advice.suffix()), advice.command
+		problem = strings.TrimSuffix(problem, advice.suffix())
 	}
 	lines := []string{t.marked(bad("✗"), sentence(printableLines(problem)))}
-	if command != "" {
-		lines = append(lines, "  "+runLine(printable(command)))
+	if len(advice.details) > 0 {
+		lines = append(lines, "", indent(t.table(advice.details)), "")
+	}
+	if advice.command != "" {
+		lines = append(lines, "  "+runLine(printable(advice.command)))
 	}
 	t.block(lines...)
 }
+
+func indent(s string) string { return "  " + strings.ReplaceAll(s, "\n", "\n  ") }
 
 func runLine(command string) string { return muted("Run") + columnGap + command }
 
@@ -249,6 +254,7 @@ func (e plainError) Error() string { return string(e) }
 
 type adviceError struct {
 	problem string
+	details []row
 	command string
 }
 

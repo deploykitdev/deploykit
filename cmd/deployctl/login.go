@@ -20,10 +20,10 @@ import (
 const defaultContext = "default"
 
 func runLogin(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr *terminal) error {
-	fs := newFlags("deployctl login [url]", "Log in to a deploykit. You approve the login in its dashboard.")
-	contextFlag := fs.String("context", "", "`name` to save this login under, to keep several (the first is called default)")
-	withToken := fs.Bool("with-token", false, "read a token made in the dashboard, typed or from standard input, instead of approving this login there")
-	insecureHTTP := fs.Bool("insecure-http", false, "allow plain HTTP to a public address, where anyone on the way can read your token")
+	fs := newFlags("login", "[url]", "Log in to a deploykit. You approve the login in its dashboard.")
+	contextFlag := fs.String("context", "", "Save this login under a `name`, to keep several")
+	withToken := fs.Bool("with-token", false, "Read a token, typed or piped in, instead of approving")
+	insecureHTTP := fs.Bool("insecure-http", false, "Allow plain HTTP to a public address, which others can read")
 	urls, err := fs.parse(args, stdout)
 	if err != nil {
 		return err
@@ -82,7 +82,7 @@ func runLogin(ctx context.Context, args []string, getenv func(string) string, st
 
 func chooseLoginPlace(c *config, urls []string, name string) (target, error) {
 	if len(urls) == 0 && len(c.Contexts) == 0 {
-		return target{}, &adviceError{"which deploykit? Give its address", "deployctl login https://deploykit.example.com"}
+		return target{}, &adviceError{problem: "which deploykit? Give its address", command: "deployctl login https://deploykit.example.com"}
 	}
 	if len(urls) == 0 {
 		return savedTarget(c, name)
@@ -118,7 +118,7 @@ func contextFor(c *config, url string) (string, error) {
 	case 1:
 		return names[0], nil
 	case 0:
-		return "", &adviceError{"you are logged in to another deploykit already. Name this one to keep both", "deployctl login " + url + " --context <name>"}
+		return "", &adviceError{problem: "you are logged in to another deploykit already. Name this one to keep both", command: "deployctl login " + url + " --context <name>"}
 	default:
 		return "", fmt.Errorf("several contexts are at %s: choose one with --context, from %s", url, strings.Join(names, ", "))
 	}
@@ -126,7 +126,7 @@ func contextFor(c *config, url string) (string, error) {
 
 func checkSameURL(c *config, name, url string) error {
 	if saved, ok := c.Contexts[name]; ok && saved.URL != url {
-		return &adviceError{fmt.Sprintf("context %s is at %s. Choose another name, or log out of it first", name, saved.URL), "deployctl logout --context " + name}
+		return &adviceError{problem: fmt.Sprintf("context %s is at %s. Choose another name, or log out of it first", name, saved.URL), command: "deployctl logout --context " + name}
 	}
 	return nil
 }
@@ -215,7 +215,7 @@ func readToken(ctx context.Context, stdin io.Reader, stderr *terminal) (string, 
 	}
 	token := strings.TrimSpace(line)
 	if !deploykit.IsAccessTokenSecret(token) {
-		return "", errors.New("that isn't a deploykit token: make one in the dashboard, under your account's API tokens")
+		return "", errors.New("that isn't a deploykit token. Make one in the dashboard, under API tokens")
 	}
 	return token, nil
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,28 +15,27 @@ import (
 	"github.com/deploykitdev/deploykit/docker"
 )
 
-const dirUsage = "`directory` of the catalog, which holds catalog.yaml"
+const dirUsage = "Catalog `directory`, the one with catalog.yaml in it"
 
 func runCatalog(ctx context.Context, args []string, stdout, stderr *terminal) error {
-	fs := newFlags("deployctl catalog <check|run>", "Check a catalog's apps, or run one of them on this computer.")
 	if len(args) == 0 {
-		fs.printHelp(stdout)
+		printHelp(stdout, "deployctl catalog", catalogCommands)
 		return nil
 	}
 	switch args[0] {
+	case "help", "-h", "--help":
+		printHelp(stdout, "deployctl catalog", catalogCommands)
+		return nil
 	case "check":
 		return runCatalogCheck(args[1:], stdout)
 	case "run":
 		return runCatalogRun(ctx, args[1:], stdout, stderr)
 	}
-	if _, err := fs.parse(args, stdout); err != nil {
-		return err
-	}
-	return fs.errUsage(fmt.Sprintf("there is no command %q", "catalog "+args[0]))
+	return &adviceError{problem: fmt.Sprintf("there is no command %q", "catalog "+args[0]), command: "deployctl catalog help"}
 }
 
 func runCatalogCheck(args []string, stdout *terminal) error {
-	fs := newFlags("deployctl catalog check [app...]", "Check that apps follow the catalog's format. Without a name, all of them.")
+	fs := newFlags("catalog check", "[app...]", "Check that apps follow the catalog's format. Without a name, all of them.")
 	dir := fs.String("dir", ".", dirUsage)
 	slugs, err := fs.parse(args, stdout)
 	if err != nil {
@@ -53,21 +53,22 @@ func runCatalogCheck(args []string, stdout *terminal) error {
 		}
 	}
 
-	failed := 0
-	var results []string
+	var passed, failed []string
 	for _, slug := range slugs {
 		if _, err := c.FindTemplate(slug); err != nil {
-			failed++
-			results = append(results, describeProblems(stdout, slug, err))
+			failed = append(failed, describeProblems(stdout, slug, err))
 			continue
 		}
-		results = append(results, muted("✓ "+slug))
+		passed = append(passed, muted("✓ "+slug))
 	}
-	if len(results) > 0 {
-		stdout.block(results...)
+	if len(passed) > 0 {
+		stdout.block(passed...)
 	}
-	if failed > 0 {
-		return fmt.Errorf("%d of %d apps failed the check", failed, len(slugs))
+	for _, problems := range failed {
+		stdout.block(problems)
+	}
+	if len(failed) > 0 {
+		return plainError(fmt.Sprintf("%d of %d apps failed the check", len(failed), len(slugs)))
 	}
 	return nil
 }
@@ -89,21 +90,21 @@ func describeProblems(t *terminal, slug string, err error) string {
 	lines := []string{bad("✗") + " " + strong(slug)}
 	fields := deploykit.ErrorFields(err)
 	if len(fields) == 0 {
-		lines = append(lines, "    "+t.wrap(errorText(err), 4))
+		lines = append(lines, "  "+t.wrap(errorText(err), 2))
 	}
 	for _, f := range fields {
-		lines = append(lines, "    "+muted(f.Field), "    "+t.wrap(f.Message(), 4))
+		lines = append(lines, "", "  "+muted(f.Field), "  "+t.wrap(f.Message(), 2))
 	}
 	return strings.Join(lines, "\n")
 }
 
 func runCatalogRun(ctx context.Context, args []string, stdout, stderr *terminal) error {
 	answers := map[string]string{}
-	fs := newFlags("deployctl catalog run <app>", "Run an app on this computer as deploykit would, to try it.")
+	fs := newFlags("catalog run", "<app>", "Run an app on this computer as deploykit would, to try it.")
 	dir := fs.String("dir", ".", dirUsage)
-	test := fs.Bool("test", false, "stop once the app has started and its domains answer")
-	timeout := fs.Duration("timeout", 5*time.Minute, "how long the app may take to start, after its images are here")
-	fs.Func("set", "`NAME=value` to answer one of the app's questions, once for each", func(s string) error {
+	test := fs.Bool("test", false, "Stop once the app has started and its domains answer")
+	timeout := fs.Duration("timeout", 5*time.Minute, "How long the app may take to start, images aside")
+	fs.Func("set", "Answer one of the app's questions, as `NAME=value`", func(s string) error {
 		name, value, ok := strings.Cut(s, "=")
 		if !ok || name == "" {
 			return errors.New("write it as NAME=value")
@@ -128,11 +129,10 @@ func runCatalogRun(ctx context.Context, args []string, stdout, stderr *terminal)
 	template, err := c.FindTemplate(slug)
 	if err != nil {
 		stdout.block(describeProblems(stdout, slug, err))
-		return fmt.Errorf("%s failed the check, so it wasn't started", slug)
+		return plainError(slug + " wasn't started")
 	}
 	if answers, err = template.CompleteAnswers(answers); err != nil {
-		stdout.block(describeAnswerProblems(stdout, template, err))
-		return &adviceError{slug + " needs other answers", "deployctl catalog run " + slug + " --set NAME=value"}
+		return errAnswers(template, err)
 	}
 
 	app := docker.NewApp(template, answers)
@@ -179,29 +179,36 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 	return err
 }
 
-func describeAnswerProblems(w *terminal, t *deploykit.Template, err error) string {
-	var rows []row
+func errAnswers(t *deploykit.Template, err error) error {
+	advice := &adviceError{problem: t.Name + " needs these answers", command: "deployctl catalog run " + t.Slug}
 	for _, f := range deploykit.ErrorFields(err) {
-		rows = append(rows, row{f.Field, f.Message() + muted(describeQuestion(t, f.Field))})
+		advice.details = append(advice.details, row{f.Field, f.Message() + muted(describeQuestion(t, f.Field))})
+		advice.command += " --set " + f.Field + "=<value>"
 	}
-	return w.table(rows)
+	return advice
 }
 
 func describeQuestion(t *deploykit.Template, name string) string {
-	for _, x := range t.Variables {
-		if x.Name != name || x.Ask == nil {
-			continue
-		}
-		var values []string
-		for _, o := range x.Ask.Options {
-			values = append(values, o.Value)
-		}
-		if len(values) == 0 {
-			return fmt.Sprintf(" (%s)", x.Ask.Label)
-		}
-		return fmt.Sprintf(" (%s: %s)", x.Ask.Label, strings.Join(values, ", "))
+	i := slices.IndexFunc(t.Variables, func(x deploykit.TemplateVariable) bool { return x.Name == name && x.Ask != nil })
+	if i < 0 {
+		return ""
 	}
-	return ""
+	var hint string
+	ask := t.Variables[i].Ask
+	if !strings.EqualFold(ask.Label, name) {
+		hint = " " + ask.Label
+	}
+	if len(ask.Options) == 0 {
+		return hint
+	}
+	var values []string
+	for _, o := range ask.Options {
+		values = append(values, o.Value)
+	}
+	if hint != "" {
+		hint += ":"
+	}
+	return hint + " " + strings.Join(values, ", ")
 }
 
 func printRunning(w *terminal, app *docker.App, t *deploykit.Template) {

@@ -6,13 +6,13 @@ func runContext(args []string, getenv func(string) string, stdout, stderr *termi
 	if len(args) > 0 && args[0] == "use" {
 		return runContextUse(args[1:], getenv, stdout, stderr)
 	}
-	fs := newFlags("deployctl context", "List the deploykits you are logged in to.")
+	fs := newFlags("context", "", "List your logins. ● marks the one commands use.")
 	names, err := fs.parse(args, stdout)
 	if err != nil {
 		return err
 	}
 	if len(names) != 0 {
-		return &adviceError{fmt.Sprintf("there is no command %q", "context "+names[0]), "deployctl context use " + names[0]}
+		return &adviceError{problem: fmt.Sprintf("there is no command %q", "context "+names[0]), command: "deployctl context use " + names[0]}
 	}
 
 	c, err := readConfig(getenv)
@@ -45,7 +45,7 @@ func runContext(args []string, getenv func(string) string, stdout, stderr *termi
 }
 
 func runContextUse(args []string, getenv func(string) string, stdout, stderr *terminal) error {
-	fs := newFlags("deployctl context use <name>", "Switch to another context.")
+	fs := newFlags("context use", "<name>", "Switch to another login.")
 	names, err := fs.parse(args, stdout)
 	if err != nil {
 		return err
@@ -75,14 +75,14 @@ func runContextUse(args []string, getenv func(string) string, stdout, stderr *te
 }
 
 func parseContextFlag(command, about string, args []string, stdout *terminal) (string, error) {
-	fs := newFlags(command, about)
-	contextFlag := fs.String("context", "", "`name` of the context to use, in place of the current one")
+	fs := newFlags(command, "", about)
+	contextFlag := fs.String("context", "", "Use the login with this `name`, not the current one")
 	names, err := fs.parse(args, stdout)
 	if err != nil {
 		return "", err
 	}
 	if len(names) != 0 {
-		return "", fs.errUsage("this takes no arguments")
+		return "", fs.errUsage(command + " takes no arguments")
 	}
 	return *contextFlag, nil
 }

@@ -217,7 +217,7 @@ func (a *App) waitForServices(ctx context.Context) error {
 			a.Stage("Waiting for " + names)
 		}
 		if err := sleep(ctx); err != nil {
-			return fmt.Errorf("%w: %s", err, shown)
+			return fmt.Errorf("%w, still waiting for %s", err, shown)
 		}
 	}
 }

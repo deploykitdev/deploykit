@@ -3,19 +3,21 @@ package main
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"io"
+	"strings"
 )
 
 type flags struct {
 	*flag.FlagSet
-	synopsis string
-	about    string
+	arguments string
+	about     string
 }
 
-func newFlags(synopsis, about string) *flags {
-	fs := flag.NewFlagSet(synopsis, flag.ContinueOnError)
+func newFlags(command, arguments, about string) *flags {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	return &flags{FlagSet: fs, synopsis: synopsis, about: about}
+	return &flags{FlagSet: fs, arguments: arguments, about: about}
 }
 
 func (f *flags) parse(args []string, stdout *terminal) ([]string, error) {
@@ -25,7 +27,7 @@ func (f *flags) parse(args []string, stdout *terminal) ([]string, error) {
 			f.printHelp(stdout)
 			return nil, err
 		} else if err != nil {
-			return nil, err
+			return nil, &adviceError{problem: f.explain(err), command: "deployctl " + f.Name() + " --help"}
 		}
 		if f.NArg() == 0 {
 			return names, nil
@@ -35,21 +37,40 @@ func (f *flags) parse(args []string, stdout *terminal) ([]string, error) {
 	}
 }
 
+func (f *flags) explain(err error) string {
+	said := err.Error()
+	if name, ok := strings.CutPrefix(said, "flag provided but not defined: -"); ok {
+		return fmt.Sprintf("%s has no flag --%s", f.Name(), name)
+	}
+	if name, ok := strings.CutPrefix(said, "flag needs an argument: -"); ok {
+		return fmt.Sprintf("--%s needs a value", name)
+	}
+	return strings.Replace(said, " flag -", " --", 1)
+}
+
 func (f *flags) printHelp(t *terminal) {
-	t.block(strong(f.synopsis))
+	t.block(synopsis(strong("deployctl "+f.Name()), f.arguments))
 	t.block(t.text(f.about))
 	var rows []row
 	f.VisitAll(func(x *flag.Flag) {
 		value, usage := flag.UnquoteUsage(x)
-		label := "--" + x.Name
 		if value != "" {
-			label += " " + muted("<"+value+">")
+			value = "<" + value + ">"
 		}
-		rows = append(rows, row{label, sentence(usage)})
+		rows = append(rows, row{synopsis("--"+x.Name, value), usage})
 	})
 	if len(rows) > 0 {
 		t.block(t.table(rows))
 	}
 }
 
-func (f *flags) errUsage(problem string) error { return &adviceError{problem, f.synopsis} }
+func (f *flags) errUsage(problem string) error {
+	return &adviceError{problem: problem, command: strings.TrimSpace("deployctl " + f.Name() + " " + f.arguments)}
+}
+
+func synopsis(command, arguments string) string {
+	if arguments == "" {
+		return command
+	}
+	return command + " " + muted(arguments)
+}

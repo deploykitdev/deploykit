@@ -75,12 +75,19 @@ func TestCatalogRun(t *testing.T) {
 
 	t.Run("ErrAnswers", func(t *testing.T) {
 		t.Parallel()
-		out, err := runCommand(t, "catalog", "run", "--dir", testCatalog, "notes", "--set", "COLOR=pink")
+		_, err := runCommand(t, "catalog", "run", "--dir", testCatalog, "notes", "--set", "COLOR=pink")
 		if err == nil {
 			t.Fatal("an app started without its answers")
 		}
-		if want := "TITLE  Enter a value. (Title)\nCOLOR  Choose one of the options. (Color: red, blue)\n"; out != want {
-			t.Errorf("output=%q, want %q", out, want)
+		want := `✗ Notes needs these answers
+
+  TITLE  Enter a value.
+  COLOR  Choose one of the options. red, blue
+
+  Run  deployctl catalog run notes --set TITLE=<value> --set COLOR=<value>
+`
+		if got := shown(err); got != want {
+			t.Errorf("shown=\n%s\nwant\n%s", got, want)
 		}
 	})
 
@@ -119,4 +126,10 @@ func brokenCatalog(tb testing.TB) string {
 		tb.Fatal(err)
 	}
 	return dir
+}
+
+func shown(err error) string {
+	var b bytes.Buffer
+	newTerminal(&b, func(string) string { return "" }).fail(err)
+	return b.String()
 }
