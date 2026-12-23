@@ -24,6 +24,7 @@ type Server struct {
 	logger        *slog.Logger
 	sessions      deploykit.SessionService
 	tokens        deploykit.AccessTokenService
+	deviceLogins  deploykit.DeviceLoginService
 	logins        deploykit.LoginService
 	signups       deploykit.SignupService
 	users         deploykit.UserService
@@ -113,12 +114,13 @@ type Server struct {
 	ShutdownTimeout time.Duration
 }
 
-func NewServer(logger *slog.Logger, sessions deploykit.SessionService, tokens deploykit.AccessTokenService, logins deploykit.LoginService, signups deploykit.SignupService, users deploykit.UserService, credentials deploykit.CredentialService, avatars deploykit.AvatarService, organizations deploykit.OrganizationService, members deploykit.MemberService, connections deploykit.ConnectionService, servers deploykit.ServerService, clouds deploykit.CloudService, agents deploykit.AgentService, metrics deploykit.MetricService, catalog deploykit.CatalogService, limiter deploykit.RateLimiter) *Server {
+func NewServer(logger *slog.Logger, sessions deploykit.SessionService, tokens deploykit.AccessTokenService, deviceLogins deploykit.DeviceLoginService, logins deploykit.LoginService, signups deploykit.SignupService, users deploykit.UserService, credentials deploykit.CredentialService, avatars deploykit.AvatarService, organizations deploykit.OrganizationService, members deploykit.MemberService, connections deploykit.ConnectionService, servers deploykit.ServerService, clouds deploykit.CloudService, agents deploykit.AgentService, metrics deploykit.MetricService, catalog deploykit.CatalogService, limiter deploykit.RateLimiter) *Server {
 	return &Server{
 		server:          &http.Server{ReadHeaderTimeout: 10 * time.Second},
 		logger:          logger,
 		sessions:        sessions,
 		tokens:          tokens,
+		deviceLogins:    deviceLogins,
 		logins:          logins,
 		signups:         signups,
 		users:           users,
@@ -148,7 +150,7 @@ func (s *Server) Open() error {
 		return errors.New("private files need a FileURLSigner")
 	}
 	// Built here, not in NewServer, so it sees the fields set in between.
-	s.server.Handler = newHandler(s.logger, sessionCookie{secure: !s.InsecureHTTP}, s.TrustedProxies, s.ProxyHops, s.LoginLimit, s.UI, s.sessions, s.tokens, s.logins, s.signups, s.users, s.credentials, s.avatars, s.organizations, s.members, s.connections, s.servers, s.clouds, s.agents, s.metrics, s.catalog, s.limiter, s.PublicFiles, s.PrivateFiles, s.FileURLSigner, s.AgentHandler, agentRelease{URL: s.AgentURL, Version: s.AgentVersion})
+	s.server.Handler = newHandler(s.logger, sessionCookie{secure: !s.InsecureHTTP}, s.TrustedProxies, s.ProxyHops, s.LoginLimit, s.UI, s.sessions, s.tokens, s.deviceLogins, s.logins, s.signups, s.users, s.credentials, s.avatars, s.organizations, s.members, s.connections, s.servers, s.clouds, s.agents, s.metrics, s.catalog, s.limiter, s.PublicFiles, s.PrivateFiles, s.FileURLSigner, s.AgentHandler, agentRelease{URL: s.AgentURL, Version: s.AgentVersion})
 	s.server.ReadTimeout = s.ReadTimeout
 	s.server.WriteTimeout = s.WriteTimeout
 	s.server.IdleTimeout = s.IdleTimeout

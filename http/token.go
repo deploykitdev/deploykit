@@ -71,3 +71,18 @@ func handleAccessTokenDelete(logger *slog.Logger, tokens deploykit.AccessTokenSe
 		w.WriteHeader(http.StatusNoContent)
 	})
 }
+
+func handleCurrentAccessTokenDelete(logger *slog.Logger, tokens deploykit.AccessTokenService) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := accessTokenFromContext(r.Context())
+		if token == nil {
+			writeError(w, r, logger, deploykit.Errorf(deploykit.EINVALID, "This request has no access token to delete."))
+			return
+		}
+		if err := tokens.DeleteAccessToken(r.Context(), token.UserID, token.ID); err != nil {
+			writeError(w, r, logger, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+}

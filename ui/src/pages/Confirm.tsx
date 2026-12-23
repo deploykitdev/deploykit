@@ -51,7 +51,7 @@ export function ConfirmDialog({ open, email, password: initial = "", errors = {}
   );
 }
 
-export function ConfirmGate({ email }: { email: string }) {
+export function ConfirmGate({ email, logInPath = "/login" }: { email: string; logInPath?: string }) {
   const navigate = useNavigate();
   const [answer, setAnswer] = useState<((confirmed: boolean) => void) | null>(null);
   const pending = useRef<((confirmed: boolean) => void) | null>(null);
@@ -93,7 +93,7 @@ export function ConfirmGate({ email }: { email: string }) {
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         finish(false);
-        navigate("/login", { replace: true });
+        navigate(logInPath, { replace: true });
         return;
       }
       setError(toApiError(err));

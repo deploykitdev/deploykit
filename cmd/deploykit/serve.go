@@ -166,7 +166,7 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	privateFiles := sqlite.NewPrivateFileStorage(db, http.PrivateFilesPath, fileURLs)
 	avatars := deploykit.NewAvatars(users, publicFiles, ximage.NewAvatarEncoder(), limiter)
 
-	srv := http.NewServer(logger, sessions, tokens, logins, signups, users, logins, avatars, organizations, sqlite.NewMemberService(db), connections, servers, clouds, agents, metrics, apps, limiter)
+	srv := http.NewServer(logger, sessions, tokens, sqlite.NewDeviceLoginService(db), logins, signups, users, logins, avatars, organizations, sqlite.NewMemberService(db), connections, servers, clouds, agents, metrics, apps, limiter)
 	srv.Addr = *httpAddr
 	srv.InsecureHTTP = *insecureHTTP
 	srv.UI = ui.Dist()

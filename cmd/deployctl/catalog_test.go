@@ -15,7 +15,7 @@ const testCatalog = "testdata/catalog"
 func runCommand(tb testing.TB, args ...string) (string, error) {
 	tb.Helper()
 	var stdout bytes.Buffer
-	err := run(tb.Context(), append([]string{"deployctl"}, args...), &stdout, io.Discard)
+	err := run(tb.Context(), append([]string{"deployctl"}, args...), func(string) string { return "" }, strings.NewReader(""), &stdout, io.Discard)
 	return stdout.String(), err
 }
 

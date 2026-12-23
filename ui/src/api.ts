@@ -45,6 +45,14 @@ export type NewAccessToken = { name: string; expiresAt?: string };
 
 export type CreatedAccessToken = { token: AccessToken; secret: string };
 
+export type DeviceLogin = {
+  id: string;
+  name: string;
+  client: string;
+  createdAt: string;
+  expiresAt: string;
+};
+
 export type Role = "owner" | "admin" | "member";
 
 export type Organization = {
@@ -432,6 +440,9 @@ export const api = {
   removeAvatar: () => request<User>("DELETE", "/user/avatar"),
   accessTokens: () => request<AccessTokenList>("GET", "/tokens"),
   createAccessToken: (token: NewAccessToken) => request<CreatedAccessToken>("POST", "/tokens", token),
+  findDeviceLogin: (code: string) => request<DeviceLogin>("POST", "/device-logins/lookup", { code }),
+  approveDeviceLogin: (code: string) => request<void>("POST", "/device-logins/approve", { code }),
+  refuseDeviceLogin: (code: string) => request<void>("POST", "/device-logins/refuse", { code }),
   deleteAccessToken: (id: string) => request<void>("DELETE", `/tokens/${encodeURIComponent(id)}`),
   organizations: () => request<OrganizationList>("GET", "/organizations"),
   createOrganization: (name: string) => request<MemberOrganization>("POST", "/organizations", { name }),

@@ -7,9 +7,10 @@ import (
 )
 
 type (
-	userKey    struct{}
-	sessionKey struct{}
-	memberKey  struct{}
+	userKey        struct{}
+	sessionKey     struct{}
+	accessTokenKey struct{}
+	memberKey      struct{}
 )
 
 func newContextWithUser(ctx context.Context, user *deploykit.User) context.Context {
@@ -32,6 +33,15 @@ func newContextWithSession(ctx context.Context, session *deploykit.Session) cont
 func sessionFromContext(ctx context.Context) *deploykit.Session {
 	session, _ := ctx.Value(sessionKey{}).(*deploykit.Session)
 	return session
+}
+
+func newContextWithAccessToken(ctx context.Context, token *deploykit.AccessToken) context.Context {
+	return context.WithValue(ctx, accessTokenKey{}, token)
+}
+
+func accessTokenFromContext(ctx context.Context) *deploykit.AccessToken {
+	token, _ := ctx.Value(accessTokenKey{}).(*deploykit.AccessToken)
+	return token
 }
 
 func newContextWithMember(ctx context.Context, member *deploykit.Member) context.Context {

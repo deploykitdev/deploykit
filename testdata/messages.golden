@@ -328,7 +328,7 @@ Invalid ID: want {prefix}_ followed by 26 characters.
   → Invalid ID: want ‹prefix›_ followed by 26 characters.
 
 Invalid JSON body.
-  in: http/connection.go, http/member.go, http/organization.go, http/server.go, http/session.go, http/token.go, http/user.go
+  in: http/connection.go, http/device_login.go, http/member.go, http/organization.go, http/server.go, http/session.go, http/token.go, http/user.go
   → Invalid JSON body.
 
 Invalid email address or password.
@@ -526,6 +526,10 @@ Server not found.
 Session not found.
   in: sqlite/session.go
   → Session not found.
+
+That code isn't right, has expired or was already used.
+  in: sqlite/device_login.go
+  → That code isn't right, has expired or was already used.
 
 The Hetzner project already has a server with this name.
   in: hetzner/error.go
@@ -755,6 +759,14 @@ This join token is no longer valid.
   in: sqlite/server.go
   → This join token is no longer valid.
 
+This login was refused or has expired. Log in again.
+  in: sqlite/device_login.go
+  → This login was refused or has expired. Log in again.
+
+This request has no access token to delete.
+  in: http/token.go
+  → This request has no access token to delete.
+
 This size is out of stock in this region right now. Choose another.
   in: cloud.go
   → This size is out of stock in this region right now. Choose another.
@@ -854,6 +866,10 @@ Use one of the options.
   in: template.go
   → Use one of the options.
 
+Use only letters, digits, spaces and symbols.
+  in: device_login.go
+  → Use only letters, digits, spaces and symbols.
+
 Use only pg_stat_statements and vector. The app can create the ones Postgres trusts itself, and bring its own database for any other.
   in: template.go
   → Use only pg_stat_statements and vector. The app can create the ones Postgres trusts itself, and bring its own database for any other.
@@ -928,6 +944,10 @@ You must be logged in.
 
 connection|Enter a name.
   in: connection.go
+  → Enter a name.
+
+device|Enter a name.
+  in: device_login.go
   → Enter a name.
 
 server|Enter a name.

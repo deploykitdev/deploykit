@@ -6,6 +6,7 @@ import "./index.css";
 import { ToastProvider } from "./components/Toast";
 import { TooltipProvider } from "./components/Tooltip";
 import { DevBuildBanner } from "./DevBuildBanner";
+import { devicePath } from "./pages/afterLogIn";
 import { LogIn } from "./pages/LogIn";
 import { ActivityIcon, CatalogIcon, TerminalIcon } from "./components/icons";
 import { mockPages, mockSettings, type MockPage } from "./mocks/paths";
@@ -115,6 +116,7 @@ const routes: RouteObject[] = [
         },
       ]
     : []),
+  { path: devicePath, lazy: page(() => import("./pages/Device"), (m) => <m.Device />) },
   { path: "/login", element: <LogIn /> },
   { path: "/register", element: <Register /> },
   { path: "*", element: <NotFound /> },
