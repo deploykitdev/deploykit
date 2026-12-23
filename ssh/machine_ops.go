@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -25,27 +26,29 @@ type agentSession struct {
 }
 
 func (s *agentSession) serve(chans <-chan ssh.NewChannel, reqs <-chan *ssh.Request) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go s.keepalive(ctx)
-	go func() {
+	wg.Go(func() { s.keepalive(ctx) })
+	wg.Go(func() {
 		for r := range reqs {
 			if r.Type == reqAccepted {
 				s.a.accepted()
-				go s.events(ctx)
+				wg.Go(func() { s.events(ctx) })
 			}
 			r.Reply(r.Type == reqKeepalive || r.Type == reqAccepted, nil)
 		}
-	}()
-	go func() {
+	})
+	wg.Go(func() {
 		for nc := range chans {
 			if nc.ChannelType() != chanOp {
 				nc.Reject(ssh.UnknownChannelType, "unknown channel type")
 				continue
 			}
-			go s.op(ctx, nc)
+			wg.Go(func() { s.op(ctx, nc) })
 		}
-	}()
+	})
 	err := s.conn.Wait()
 	s.a.removeSession(s)
 	s.a.Logger.Info("session down", "via", s.via, "after", time.Since(s.started).Round(time.Millisecond), "err", err)

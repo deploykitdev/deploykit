@@ -46,6 +46,7 @@ type Agent struct {
 	mu        sync.Mutex
 	cfg       *config
 	sessions  map[*agentSession]struct{}
+	serving   sync.WaitGroup
 	changed   chan struct{}
 	listenErr error
 	directErr error
@@ -118,6 +119,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	cancel()
 	a.closeSessions()
 	wg.Wait()
+	a.endSessions()
 	return err
 }
 
@@ -147,7 +149,7 @@ func (a *Agent) check(ctx context.Context, url string) error {
 	if err := a.establish(conn, deploykit.CarrierDirect); err != nil {
 		return err
 	}
-	a.closeSessions()
+	a.endSessions()
 	return nil
 }
 
@@ -376,7 +378,7 @@ func (a *Agent) establish(conn net.Conn, via deploykit.Carrier) error {
 	a.signalLocked()
 	a.mu.Unlock()
 	a.Logger.Info("session up", "via", via)
-	go s.serve(chans, reqs)
+	a.serving.Go(func() { s.serve(chans, reqs) })
 	return nil
 }
 
@@ -417,6 +419,11 @@ func (a *Agent) closeSessions() {
 	for s := range a.sessions {
 		s.conn.Close()
 	}
+}
+
+func (a *Agent) endSessions() {
+	a.closeSessions()
+	a.serving.Wait()
 }
 
 func (a *Agent) signalLocked() {

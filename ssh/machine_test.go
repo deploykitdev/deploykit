@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,6 +144,39 @@ func TestAgent_IdleListenConnectionsDontStarveDeploykit(t *testing.T) {
 	srv.IPv4, srv.ListenPort = loopback, port
 	go d.dial(srv, deploykit.CarrierListen)
 	waitFor(t, "the listen session", func() bool { return d.status(org, srv.ID).Connected })
+}
+
+func TestAgent_RunReturnsOnlyOnceItsOpsHaveEnded(t *testing.T) {
+	t.Parallel()
+	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+	srv, join := d.newServer(t, nil)
+	a := newAgent(t, join, nil)
+	path := filepath.Join(t.TempDir(), "f")
+	writing, finish := make(chan struct{}), make(chan struct{})
+	a.machine.putErr = func(p string) error {
+		if p == path {
+			close(writing)
+			<-finish
+		}
+		return nil
+	}
+	stop := a.run(t)
+	waitFor(t, "a session", func() bool { return d.status(org, srv.ID).Connected })
+	go d.Put(context.Background(), org, srv.ID, &deploykit.Upload{Path: path, SHA256: sha256Hex(nil), Body: strings.NewReader("")})
+	<-writing
+
+	returned := make(chan struct{})
+	go func() {
+		stop()
+		close(returned)
+	}()
+	select {
+	case <-returned:
+		t.Error("the agent's Run returned while it was still writing a file")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(finish)
+	<-returned
 }
 
 func TestRestrictBridge_OnlyOwnerAndGroupMayConnect(t *testing.T) {

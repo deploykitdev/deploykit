@@ -61,7 +61,7 @@ func TestAgentService_Ops(t *testing.T) {
 	srv, join := d.newServer(t, nil)
 	a := newAgent(t, join, nil)
 	a.run(t)
-	waitFor(t, "a session", func() bool { return d.status(org, srv.ID).Connected })
+	waitFor(t, "the session to be recorded", func() bool { return !d.st.server(srv.ID).ConnectedAt.IsZero() })
 	ctx := context.Background()
 
 	got := d.st.server(srv.ID)
@@ -334,6 +334,7 @@ func TestAgentService_NewestSessionWins(t *testing.T) {
 	a := newAgent(t, join, func(c *config) { c.Listen = "127.0.0.1:" + strconv.Itoa(port) })
 	a.run(t)
 	waitFor(t, "a direct session", func() bool { return d.status(org, srv.ID).Via == deploykit.CarrierDirect })
+	waitFor(t, "the listen port", func() bool { return dialable(port) })
 	srv = d.st.server(srv.ID)
 	srv.IPv4, srv.ListenPort = loopback, port
 	go d.dial(srv, deploykit.CarrierListen)
@@ -665,6 +666,31 @@ func TestAgentService_TarpitServersDontStarveOthersDials(t *testing.T) {
 	waitFor(t, "the listen session", func() bool { return d.status(org, srv.ID).Connected })
 }
 
+func TestAgentService_RefusingAnUnreadingStreamIsQuick(t *testing.T) {
+	t.Parallel()
+	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+	const stranger = "198.51.100.8"
+	ctx := context.Background()
+	wsURL := "ws" + strings.TrimPrefix(d.url, "http") + connectPath
+	ws, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{testClientHeader: {stranger}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	t0 := time.Now()
+	if err := ws.Write(ctx, websocket.MessageBinary, []byte("not a preamble\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the stranger's handshake slot to be free", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.handshaking[stranger] == 0
+	})
+	if took := time.Since(t0); took > 3*time.Second {
+		t.Errorf("refusing a stream whose peer reads nothing took %s", took)
+	}
+}
+
 type pipeChannel struct {
 	ssh.Channel
 	net.Conn
@@ -810,7 +836,7 @@ func TestAgentService_ServerIsConnectedOnlyOnceItsPinsAreSettled(t *testing.T) {
 	}
 	st.mu.Unlock()
 	a.run(t)
-	waitFor(t, "a session", func() bool { return d.status(org, srv.ID).Connected })
+	waitFor(t, "the session to be recorded", func() bool { return !st.server(srv.ID).ConnectedAt.IsZero() })
 	st.mu.Lock()
 	got := pinsWhenConnected
 	st.mu.Unlock()
@@ -898,11 +924,12 @@ func TestAgent_DirectDialThatLandsDuringADialledSessionIsDropped(t *testing.T) {
 	srv, join := d.newServer(t, &deploykit.Server{ListenPort: port})
 
 	var once sync.Once
-	arrived, release := make(chan struct{}), make(chan struct{})
+	arrived, released := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(released) })
 	sent := make(chan string, 1)
 	held := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		once.Do(func() { close(arrived) })
-		<-release
+		<-released
 		ws, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
@@ -917,6 +944,7 @@ func TestAgent_DirectDialThatLandsDuringADialledSessionIsDropped(t *testing.T) {
 		}
 	}))
 	defer held.Close()
+	defer release()
 
 	a := newAgent(t, join, func(c *config) { c.URL, c.Listen = held.URL, "127.0.0.1:"+strconv.Itoa(port) })
 	a.run(t)
@@ -930,7 +958,7 @@ func TestAgent_DirectDialThatLandsDuringADialledSessionIsDropped(t *testing.T) {
 	dialled.IPv4 = loopback
 	go d.dial(dialled, deploykit.CarrierListen)
 	waitFor(t, "the dialled session", func() bool { return d.status(org, srv.ID).Connected })
-	close(release)
+	release()
 
 	select {
 	case b := <-sent:
