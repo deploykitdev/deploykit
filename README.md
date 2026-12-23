@@ -95,7 +95,7 @@ curl -fsSL https://raw.githubusercontent.com/deploykitdev/deploykit/main/cmd/dep
 
 The [script](cmd/deployctl/install.sh) checks the download against the release's checksums and puts it in `/usr/local/bin`, or in `DEPLOYCTL_DIR` if you set it. Run it again to update.
 
-Log in with your deploykit's address, and approve it in the dashboard with the code it shows:
+Log in with your deploykit's address, then open the link it shows and approve the login in the dashboard:
 
 ```sh
 deployctl login https://deploykit.example.com

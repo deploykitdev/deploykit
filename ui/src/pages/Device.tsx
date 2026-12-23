@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { api, ApiError, toApiError, type DeviceLogin, type User } from "../api";
 import { Alert } from "../components/Alert";
 import { AuthForm, AuthLayout } from "../components/AuthLayout";
@@ -63,6 +63,7 @@ export function DeviceView({ step, email = "", error, pending, onCode, onApprove
           >
             <KeyValueList
               items={[
+                { label: t("Code"), value: step.code, mono: true },
                 { label: t("Calls itself"), value: step.login.name },
                 { label: t("Address"), value: step.login.client, mono: true },
                 { label: t("Asked"), value: <Time date={new Date(step.login.createdAt)} /> },
@@ -70,7 +71,7 @@ export function DeviceView({ step, email = "", error, pending, onCode, onApprove
             />
             <Alert status="warning" title={t("Did you start this login yourself?")}>
               <MonoText>
-                {t("Approve it only if you just ran {command}. If someone sent you the code, refuse: they would get your access.", {
+                {t("Approve it only if you just ran {command} and it shows this code. If someone sent you the link or the code, refuse: they would get your access.", {
                   command: mono("deployctl login"),
                 })}
               </MonoText>
@@ -123,8 +124,14 @@ function CodeForm({ error, pending, onCode }: { error?: ApiError | null; pending
   );
 }
 
+async function findLogin(code: string): Promise<DeviceStep> {
+  return { kind: "decide", code, login: await api.findDeviceLogin(code) };
+}
+
 export function Device() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const linkedCode = params.get("code") ?? "";
   const [user, setUser] = useState<User | null>(null);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -134,18 +141,27 @@ export function Device() {
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .session()
-      .then((session) => !cancelled && setUser(session.user ?? null))
-      .catch((err) => {
-        if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401) navigate(logInForDevice, { replace: true });
-        else setLoadError(toApiError(err));
-      });
+    async function load() {
+      const session = await api.session();
+      if (linkedCode) {
+        try {
+          const linked = await findLogin(linkedCode);
+          if (!cancelled) setStep(linked);
+        } catch (err) {
+          if (!cancelled) setError(toApiError(err));
+        }
+      }
+      if (!cancelled) setUser(session.user ?? null);
+    }
+    load().catch((err) => {
+      if (cancelled) return;
+      if (err instanceof ApiError && err.status === 401) navigate(logInForDevice(linkedCode), { replace: true });
+      else setLoadError(toApiError(err));
+    });
     return () => {
       cancelled = true;
     };
-  }, [attempt, navigate]);
+  }, [attempt, linkedCode, navigate]);
 
   async function run(action: NonNullable<DeviceViewProps["pending"]>, task: () => Promise<DeviceStep>) {
     if (pending) return;
@@ -156,7 +172,7 @@ export function Device() {
     } catch (err) {
       const refusal = toApiError(err);
       if (refusal.status === 401) {
-        navigate(logInForDevice, { replace: true });
+        navigate(logInForDevice(linkedCode), { replace: true });
         return;
       }
       if (refusal.code === "not_found") setStep({ kind: "code" });
@@ -197,7 +213,7 @@ export function Device() {
         email={user.email}
         error={error}
         pending={pending}
-        onCode={(code) => run("continue", async () => ({ kind: "decide", code, login: await api.findDeviceLogin(code) }))}
+        onCode={(code) => run("continue", () => findLogin(code))}
         onApprove={() =>
           step.kind === "decide" &&
           run("approve", async () => {
@@ -213,7 +229,7 @@ export function Device() {
           })
         }
       />
-      <ConfirmGate email={user.email} logInPath={logInForDevice} />
+      <ConfirmGate email={user.email} logInPath={logInForDevice(linkedCode)} />
     </>
   );
 }

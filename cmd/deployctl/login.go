@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -81,6 +82,9 @@ func runLogin(ctx context.Context, args []string, getenv func(string) string, st
 }
 
 func chooseLoginPlace(c *config, urls []string, name string) (target, error) {
+	if len(urls) == 0 && len(c.Contexts) == 0 {
+		return target{}, errors.New("which deploykit? Give its address: deployctl login https://deploykit.example.com")
+	}
 	if len(urls) == 0 {
 		return savedTarget(c, name)
 	}
@@ -148,7 +152,7 @@ func approveInDashboard(ctx context.Context, l login, stdout io.Writer) (string,
 	if err != nil {
 		return "", err
 	}
-	fmt.Fprintf(stdout, "Open %s/device and enter this code:\n\n  %s\n\nWaiting for you to approve it there, for up to %d minutes. Press Ctrl-C to stop.\n", l.URL, printable(started.Code), int(started.Lifetime.Minutes()))
+	fmt.Fprintf(stdout, "Open this page, and check that it shows the code %s:\n\n  %s/device?code=%s\n\nWaiting for you to approve it there, for up to %d minutes. Press Ctrl-C to stop.\n", printable(started.Code), l.URL, url.QueryEscape(started.Code), int(started.Lifetime.Minutes()))
 
 	giveUp := time.After(started.Lifetime)
 	wait := started.PollInterval

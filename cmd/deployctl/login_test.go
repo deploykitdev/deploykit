@@ -145,7 +145,7 @@ func (b *lockedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-var codeShown = regexp.MustCompile(`\n  ([A-Z]{4}-[A-Z]{4})\n`)
+var codeShown = regexp.MustCompile(`/device\?code=([A-Z]{4}-[A-Z]{4})\n`)
 
 func (c *computer) mustLogInByApproval(tb testing.TB, d *fakeDeploykit, answer func(code string) error, args ...string) (string, error) {
 	tb.Helper()
@@ -172,7 +172,7 @@ func TestLogin_Approved(t *testing.T) {
 	d, c := startDeploykit(t, "jo@example.com"), newComputer(t)
 
 	out, err := c.mustLogInByApproval(t, d, d.approve(t))
-	if err != nil || !strings.Contains(out, "Open "+d.url+"/device and enter this code:") || !strings.HasSuffix(out, "\nLogged in as jo@example.com.\n") {
+	if err != nil || !strings.Contains(out, "\n  "+d.url+"/device?code=") || !strings.HasSuffix(out, "\nLogged in as jo@example.com.\n") {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
 	if strings.Contains(out, "context") {
@@ -189,6 +189,11 @@ func TestLogin_Approved(t *testing.T) {
 	c.mustRun(t, "Logged out of "+d.url+".\n", "logout")
 	d.mustTokenCount(t, 0)
 	c.mustFail(t, "you aren't logged in", "whoami")
+}
+
+func TestLogin_ErrNoAddress(t *testing.T) {
+	t.Parallel()
+	newComputer(t).mustFail(t, "which deploykit?", "login")
 }
 
 func TestLogin_Refused(t *testing.T) {
