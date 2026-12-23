@@ -65,7 +65,7 @@ type PublicHTTPError struct {
 }
 
 func (e PublicHTTPError) Error() string {
-	return fmt.Sprintf("plain HTTP to %s, a public address, would send your token in the clear", e.Addr)
+	return fmt.Sprintf("plain HTTP to the public address %s would expose your token", e.Addr)
 }
 
 type UnreachableError struct {

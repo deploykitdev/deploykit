@@ -14,18 +14,20 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
 )
 
 const (
-	maxTextWidth  = 80
-	liveMargin    = "  "
-	columnGap     = "  "
-	clearLine     = "\r\x1b[K"
-	lineUp        = "\x1b[A"
-	hideCursor    = "\x1b[?25l"
-	showCursor    = "\x1b[?25h"
-	spinnerPeriod = 100 * time.Millisecond
+	maxTextWidth    = 80
+	liveMargin      = "  "
+	columnGap       = "  "
+	clearLine       = "\r\x1b[K"
+	lineUp          = "\x1b[A"
+	hideCursor      = "\x1b[?25l"
+	showCursor      = "\x1b[?25h"
+	echoedInterrupt = "^C"
+	spinnerPeriod   = 100 * time.Millisecond
 )
 
 var (
@@ -193,7 +195,7 @@ func (t *terminal) wait(status func() string) (stop func()) {
 		t.block(status())
 		return func() {}
 	}
-	short := lipgloss.NewStyle().MaxWidth(t.width - len(t.margin) - 1)
+	room := t.width - len(t.margin) - len(echoedInterrupt) - 1
 	fmt.Fprint(t, "\n"+hideCursor)
 	done, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -202,7 +204,7 @@ func (t *terminal) wait(status func() string) (stop func()) {
 		defer tick.Stop()
 		for i := 0; ; i++ {
 			line := string(spinnerFrames[i%len(spinnerFrames)]) + " " + status()
-			fmt.Fprint(t, clearLine+t.margin+muted(short.Render(line)))
+			fmt.Fprint(t, clearLine+t.margin+muted(ansi.Truncate(line, room, "…")))
 			select {
 			case <-done:
 				return
