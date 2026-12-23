@@ -42,7 +42,7 @@ func runLogout(ctx context.Context, args []string, getenv func(string) string, s
 
 	done := []string{stdout.marked(good("✓"), "Logged out of "+saved.URL)}
 	if len(c.Contexts) > 1 && saved.context == c.Current {
-		done = append(done, "  Switch to another login", "  "+runLine("deployctl context use <name>"))
+		done = append(done, "  "+runLine("deployctl context use <name>")+muted("  to switch to another"))
 	}
 	stdout.block(done...)
 	if !saved.OwnsToken {

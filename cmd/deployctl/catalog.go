@@ -171,9 +171,16 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 	closeErr := app.Close()
 	progress.end()
 	if closeErr != nil {
-		return errors.Join(err, closeErr)
+		err = errors.Join(err, closeErr)
 	}
-	stopped := "Stopped " + t.Name + " and removed its data"
+	var left *docker.LeftoverError
+	if errors.As(err, &left) {
+		return &adviceError{problem: strings.TrimSuffix(err.Error(), left.Error()) + left.Problem, note: left.Remedy, command: left.Command}
+	}
+	if closeErr != nil {
+		return err
+	}
+	stopped := "Stopped " + t.Name + " and deleted its data"
 	var failedStart *docker.StartError
 	switch {
 	case err == nil:
@@ -182,7 +189,7 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 		stderr.success(stopped)
 		return errStopped
 	case errors.As(err, &failedStart):
-		return &adviceError{problem: err.Error(), aside: "Removed " + t.Name + " and its data"}
+		return &adviceError{problem: err.Error(), note: "fix what its logs show, or wait longer with --timeout", aside: "Deleted " + t.Name + " and its data"}
 	}
 	return err
 }

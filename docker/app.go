@@ -30,6 +30,14 @@ const (
 
 var errStartTimeout = errors.New("timed out")
 
+type LeftoverError struct {
+	Problem string
+	Remedy  string
+	Command string
+}
+
+func (e *LeftoverError) Error() string { return e.Problem + ". " + e.Remedy + ": " + e.Command }
+
 type StartError struct{ err error }
 
 func (e *StartError) Error() string { return e.err.Error() }
@@ -117,10 +125,14 @@ func (a *App) Close() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 	defer cancel()
-	a.Stage("Removing " + a.template.Name + " and its data")
+	a.Stage("Deleting " + a.template.Name + " and its data")
 	out, err := a.compose(ctx, "down", "--volumes", "--timeout", "5").CombinedOutput()
 	if err != nil {
-		err = fmt.Errorf("%s wasn't removed completely (%w):\n%s\nDelete what is left and its data with:\n  %s", a.template.Name, err, bytes.TrimSpace(out), a.removeCommand())
+		err = &LeftoverError{
+			Problem: fmt.Sprintf("%s wasn't deleted completely (%v)\n%s", a.template.Name, err, bytes.TrimSpace(out)),
+			Remedy:  "Delete what is left and its data",
+			Command: a.removeCommand(),
+		}
 	}
 	err = errors.Join(err, os.RemoveAll(a.dir))
 	a.dir = ""
@@ -142,7 +154,11 @@ func (a *App) refuseLeftovers(ctx context.Context) error {
 			return dockerError(err)
 		}
 		if len(bytes.TrimSpace(out)) > 0 {
-			return fmt.Errorf("%s is already running, or was left behind. Stop the other run, or delete what is left and its data with:\n  %s", a.template.Name, a.removeCommand())
+			return &LeftoverError{
+				Problem: a.template.Name + " is already running, or was left behind",
+				Remedy:  "Stop the other run, or delete what is left and its data",
+				Command: a.removeCommand(),
+			}
 		}
 	}
 	return nil

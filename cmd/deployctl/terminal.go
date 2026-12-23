@@ -142,7 +142,11 @@ func (t *terminal) fail(err error) {
 	if errors.As(err, &advice) {
 		problem = strings.TrimSuffix(problem, advice.advice())
 	}
-	lines := []string{t.marked(bad("✗"), strong(sentence(printableLines(problem))))}
+	headline, rest, _ := strings.Cut(sentence(printableLines(problem)), "\n")
+	lines := []string{t.marked(bad("✗"), strong(headline))}
+	if rest != "" {
+		lines = append(lines, "  "+t.wrap(rest, 2))
+	}
 	if len(advice.details) > 0 {
 		lines = append(lines, "", indent(t.table(advice.details)), "")
 	}
