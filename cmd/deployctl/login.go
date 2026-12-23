@@ -244,8 +244,8 @@ func readHidden(ctx context.Context, fd int) (string, error) {
 }
 
 func explainPublicHTTP(err error) error {
-	if errors.As(err, &http.PublicHTTPError{}) {
-		return &adviceError{problem: err.Error(), note: "use an https:// address, or log in with --insecure-http to allow it"}
+	if refused := (http.PublicHTTPError{}); errors.As(err, &refused) {
+		return &adviceError{problem: refused.Error(), note: "use an https:// address, or log in with --insecure-http to allow it"}
 	}
 	return err
 }

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"syscall"
@@ -144,8 +145,11 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	if errors.Is(err, http.ErrSchemeMismatch) || errors.As(err, &tls.RecordHeaderError{}) {
 		return fmt.Errorf("%s doesn't answer over HTTPS. If it only has plain HTTP, write the address with http://", c.url)
 	}
+	if failed := (*url.Error)(nil); errors.As(err, &failed) {
+		err = failed.Err
+	}
 	if err != nil {
-		return fmt.Errorf("can't reach deploykit: %w", err)
+		return fmt.Errorf("can't reach %s: %w", c.url, err)
 	}
 	defer resp.Body.Close()
 	respBody := io.LimitReader(resp.Body, maxClientResponseBytes)
