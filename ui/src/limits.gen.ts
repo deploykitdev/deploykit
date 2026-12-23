@@ -8,6 +8,7 @@ export const limits = {
   accessTokensMax: 50, // tokens
   avatarMaxMegabytes: 5, // MB
   connectionNameMax: 100, // characters
+  deviceLoginTokenDays: 90, // days
   passwordMin: 12, // characters
   serverNameMax: 63, // characters
   sessionConfirmMinutes: 15, // minutes

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { screenOrganization } from "../mocks/data";
 import { useParams, useSearchParams } from "react-router";
-import { ApiError, type AccessToken, type Session, type User } from "../api";
+import { ApiError, type AccessToken, type DeviceLogin, type Session, type User } from "../api";
 import { Appearance } from "../pages/account/Appearance";
 import { checkAvatar } from "../pages/account/checks";
 import type { Crop } from "../pages/account/crop";
@@ -11,6 +11,7 @@ import { SecurityView } from "../pages/account/Security";
 import { SessionsView } from "../pages/account/Sessions";
 import { TokensView } from "../pages/account/Tokens";
 import { ConfirmDialog } from "../pages/Confirm";
+import { DeviceView } from "../pages/Device";
 import { LogInView } from "../pages/LogIn";
 import { RegisterView } from "../pages/Register";
 import { ShellView } from "../pages/Shell";
@@ -127,6 +128,14 @@ const wrongPassword = new ApiError(400, "Check the fields below.", {
   fields: { password: [{ code: "invalid", message: "This isn't your current password." }] },
 });
 
+const deviceLogin: DeviceLogin = {
+  id: "devlogin_01m9v8b92xe71atb8rm422yxhq",
+  name: "deployctl on martas-macbook",
+  client: "203.0.113.24",
+  createdAt: new Date().toISOString(),
+  expiresAt: new Date().toISOString(),
+};
+
 // Whole pages in a given state, at /design/screen/<name> in development, for
 // screenshots and the design canvas. `values` fills the form as if typed.
 const screens: Record<string, { page: ReactNode; values?: Record<string, string> }> = {
@@ -161,6 +170,23 @@ const screens: Record<string, { page: ReactNode; values?: Record<string, string>
     values: { name: "Inês Duarte", email: "ines@northwind.dev", password: "a-long-enough-passphrase" },
   },
   "register-closed": { page: <RegisterView state={{ open: false, firstUser: false }} /> },
+  device: { page: <DeviceView step={{ kind: "code" }} /> },
+  "device-wrong-code": {
+    page: <DeviceView step={{ kind: "code" }} error={new ApiError(404, "That code isn't right, has expired or was already used.", { code: "not_found" })} />,
+    values: { code: "WDJB-MJHT" },
+  },
+  "device-approve": { page: <DeviceView step={{ kind: "decide", code: "WDJB-MJHT", login: deviceLogin }} email={user.email} /> },
+  "device-approve-refused": {
+    page: (
+      <DeviceView
+        step={{ kind: "decide", code: "WDJB-MJHT", login: deviceLogin }}
+        email={user.email}
+        error={new ApiError(409, "You have as many tokens as you can. Delete one first.", { code: "conflict" })}
+      />
+    ),
+  },
+  "device-approved": { page: <DeviceView step={{ kind: "approved" }} /> },
+  "device-refused": { page: <DeviceView step={{ kind: "refused" }} /> },
   profile: { page: profile(<ProfileView user={user} />) },
   "profile-errors": {
     page: profile(<ProfileView user={user} name={{ errors: { name: "Enter your name." } }} email={{ errors: { email: "Enter your email address." } }} />),

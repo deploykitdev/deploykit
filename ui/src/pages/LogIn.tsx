@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { api, ApiError } from "../api";
 import { AuthForm, AuthLayout } from "../components/AuthLayout";
 import { Field } from "../components/Field";
@@ -7,6 +7,7 @@ import { Input } from "../components/Input";
 import { Link } from "../components/Link";
 import { PasswordInput } from "../components/PasswordInput";
 import { t } from "../lang";
+import { afterLogIn } from "./afterLogIn";
 
 export type LogInErrors = { email?: string; password?: string };
 
@@ -53,6 +54,8 @@ export function LogInView({ error, errors = {}, pending, signupOpen, onSubmit }:
 
 export function LogIn() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const next = afterLogIn(params);
   const [error, setError] = useState<ApiError | null>(null);
   const [errors, setErrors] = useState<LogInErrors>({});
   const [pending, setPending] = useState(false);
@@ -62,7 +65,7 @@ export function LogIn() {
     let cancelled = false;
     api
       .session()
-      .then(() => !cancelled && navigate("/", { replace: true }))
+      .then(() => !cancelled && navigate(next, { replace: true }))
       .catch(() => {});
     api
       .signupState()
@@ -78,7 +81,7 @@ export function LogIn() {
     return () => {
       cancelled = true;
     };
-  }, [navigate]);
+  }, [navigate, next]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -96,7 +99,7 @@ export function LogIn() {
     setPending(true);
     try {
       await api.logIn(email, password);
-      navigate("/", { replace: true });
+      navigate(next, { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err : new ApiError(0, t("Something went wrong. Try again.")));
       // After wrong credentials the password is the likelier mistake: clear
