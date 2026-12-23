@@ -1,8 +1,9 @@
 package docker_test
 
 import (
-	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os/exec"
@@ -25,9 +26,9 @@ func TestApp(t *testing.T) {
 
 	t.Run("OK", func(t *testing.T) {
 		t.Parallel()
-		app, progress := newApp(t, newNotes("docker-test-ok"))
+		app, logs := newApp(t, newNotes("docker-test-ok"))
 		if err := app.Open(t.Context()); err != nil {
-			t.Fatalf("%v\n%s", err, progress)
+			t.Fatalf("%v\n%s", err, logs)
 		}
 		url := app.URL("web")
 		want := "Mine " + url + " " + app.Value("ADMIN_PASSWORD") + " ${TITLE}\nprice=$5 footer=unset\n"
@@ -54,12 +55,12 @@ func TestApp(t *testing.T) {
 		t.Parallel()
 		notes := newNotes("docker-test-fails")
 		notes.Containers[0].Command = []string{"sh", "-c", "echo it broke; exit 3"}
-		app, progress := newApp(t, notes)
+		app, logs := newApp(t, notes)
 		if err := app.Open(t.Context()); err == nil {
 			t.Error("a failed migration passed")
 		}
-		if !strings.Contains(progress.String(), "it broke") {
-			t.Errorf("the failed service's logs aren't shown:\n%s", progress)
+		if !strings.Contains(logs.String(), "[migrate] it broke\n") {
+			t.Errorf("the failed service's logs aren't shown:\n%s", logs)
 		}
 		if err := app.Close(); err != nil {
 			t.Fatal(err)
@@ -78,11 +79,11 @@ func TestApp(t *testing.T) {
 		const problem = "the domain web goes to port 9999 of web, and nothing answers on it"
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		app.Progress = writerFunc(func(p []byte) {
-			if bytes.Contains(p, []byte(problem)) {
+		app.Stage = func(stage string) {
+			if stage == "Waiting for web, port 9999 doesn't answer yet" {
 				cancel()
 			}
-		})
+		}
 		err := app.Open(ctx)
 		if err == nil || !strings.Contains(err.Error(), problem) {
 			t.Errorf("err=%v", err)
@@ -94,17 +95,11 @@ func TestApp(t *testing.T) {
 		app, _ := newApp(t, newNotes("docker-test-timeout"))
 		app.StartTimeout = time.Nanosecond
 		err := app.Open(t.Context())
-		if err == nil || !strings.Contains(err.Error(), "the app took too long to start") {
+		var failed *docker.StartError
+		if !errors.As(err, &failed) || !failed.TimedOut || err.Error() != "Notes didn't start: its services didn't get ready within 1ns" {
 			t.Errorf("err=%v", err)
 		}
 	})
-}
-
-type writerFunc func(p []byte)
-
-func (f writerFunc) Write(p []byte) (int, error) {
-	f(p)
-	return len(p), nil
 }
 
 func newNotes(slug string) *deploykit.Template {
@@ -158,17 +153,17 @@ func newNotes(slug string) *deploykit.Template {
 	}
 }
 
-func newApp(tb testing.TB, t *deploykit.Template) (*docker.App, *bytes.Buffer) {
+func newApp(tb testing.TB, t *deploykit.Template) (*docker.App, *strings.Builder) {
 	tb.Helper()
 	app := docker.NewApp(t, map[string]string{"TITLE": "Mine"})
-	var progress bytes.Buffer
-	app.Progress = &progress
+	var logs strings.Builder
+	app.Logs = func(services []string, s string) { fmt.Fprintln(&logs, services, s) }
 	tb.Cleanup(func() {
 		if err := app.Close(); err != nil {
 			tb.Error(err)
 		}
 	})
-	return app, &progress
+	return app, &logs
 }
 
 func get(tb testing.TB, url string) string {

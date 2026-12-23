@@ -28,11 +28,24 @@ const (
 	shownLogLines = "30"
 )
 
-var errStartTimeout = errors.New("the app took too long to start")
+type LeftoverError struct {
+	Problem string
+	Remedy  string
+	Command string
+}
+
+func (e *LeftoverError) Error() string { return e.Problem }
+
+type StartError struct {
+	error
+	TimedOut bool
+}
 
 type App struct {
 	StartTimeout time.Duration
-	Progress     io.Writer
+	Stage        func(string)
+	Warn         func(string)
+	Logs         func(services []string, logs string)
 
 	template *deploykit.Template
 	answers  map[string]string
@@ -42,7 +55,14 @@ type App struct {
 }
 
 func NewApp(t *deploykit.Template, answers map[string]string) *App {
-	return &App{StartTimeout: 5 * time.Minute, Progress: io.Discard, template: t, answers: answers}
+	return &App{
+		StartTimeout: 5 * time.Minute,
+		Stage:        func(string) {},
+		Warn:         func(string) {},
+		Logs:         func([]string, string) {},
+		template:     t,
+		answers:      answers,
+	}
 }
 
 func (a *App) Project() string { return projectPrefix + a.template.Slug }
@@ -54,13 +74,6 @@ func (a *App) Port(name string) string { return a.facts["ports."+name+".port"] }
 func (a *App) Value(variable string) string { return a.values[variable] }
 
 func (a *App) Open(ctx context.Context) error {
-	if err := a.open(ctx); err != nil {
-		return errors.Join(err, a.Close())
-	}
-	return nil
-}
-
-func (a *App) open(ctx context.Context) error {
 	if err := exec.CommandContext(ctx, "docker", "compose", "version").Run(); err != nil {
 		return errors.New("this needs Docker, and docker compose doesn't work on this computer")
 	}
@@ -79,14 +92,19 @@ func (a *App) open(ctx context.Context) error {
 	if err := writeProject(a.dir, a.template.Render(a.values), a.facts); err != nil {
 		return err
 	}
-	if err := a.show(ctx, "pull", "--policy", "missing"); err != nil {
+	a.Stage("Downloading images")
+	if err := a.do(ctx, "pull", "--policy", "missing"); err != nil {
 		return fmt.Errorf("the images couldn't be pulled: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeoutCause(ctx, a.StartTimeout, errStartTimeout)
+	ctx, cancel := context.WithTimeout(ctx, a.StartTimeout)
 	defer cancel()
-	if err := a.show(ctx, "up", "--detach"); err != nil {
-		return a.explain(ctx, fmt.Errorf("the app didn't start: %w", err))
+	a.Stage("Starting " + a.template.Name)
+	if err := a.do(ctx, "up", "--detach"); err != nil {
+		if ctx.Err() != nil {
+			err = errors.New("its services didn't get ready")
+		}
+		return a.explain(ctx, err)
 	}
 	if err := a.waitForServices(ctx); err != nil {
 		return a.explain(ctx, err)
@@ -105,10 +123,14 @@ func (a *App) Close() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 	defer cancel()
-	fmt.Fprintf(a.Progress, "Removing %s and its data.\n", a.template.Name)
+	a.Stage("Deleting " + a.template.Name + " and its data")
 	out, err := a.compose(ctx, "down", "--volumes", "--timeout", "5").CombinedOutput()
 	if err != nil {
-		err = fmt.Errorf("%s wasn't removed completely (%w):\n%s\nDelete what is left and its data with:\n  %s", a.template.Name, err, bytes.TrimSpace(out), a.removeCommand())
+		err = &LeftoverError{
+			Problem: fmt.Sprintf("%s wasn't deleted completely (%v)\n%s", a.template.Name, err, bytes.TrimSpace(out)),
+			Remedy:  "Delete what is left and its data",
+			Command: a.removeCommand(),
+		}
 	}
 	err = errors.Join(err, os.RemoveAll(a.dir))
 	a.dir = ""
@@ -130,7 +152,11 @@ func (a *App) refuseLeftovers(ctx context.Context) error {
 			return dockerError(err)
 		}
 		if len(bytes.TrimSpace(out)) > 0 {
-			return fmt.Errorf("%s is already running, or was left behind. Stop the other run, or delete what is left and its data with:\n  %s", a.template.Name, a.removeCommand())
+			return &LeftoverError{
+				Problem: a.template.Name + " is already running, or was left behind",
+				Remedy:  "Stop the other run with Ctrl-C, or delete what is left and its data",
+				Command: a.removeCommand(),
+			}
 		}
 	}
 	return nil
@@ -145,17 +171,20 @@ func dockerError(err error) error {
 }
 
 func (a *App) compose(ctx context.Context, args ...string) *exec.Cmd {
-	args = append([]string{"compose", "--project-name", a.Project(), "--file", filepath.Join(a.dir, projectFile)}, args...)
+	args = append([]string{"compose", "--progress", "quiet", "--project-name", a.Project(), "--file", filepath.Join(a.dir, projectFile)}, args...)
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 10 * time.Second
 	return cmd
 }
 
-func (a *App) show(ctx context.Context, args ...string) error {
-	cmd := a.compose(ctx, args...)
-	cmd.Stdout, cmd.Stderr = a.Progress, a.Progress
-	return cmd.Run()
+func (a *App) do(ctx context.Context, args ...string) error {
+	out, err := a.compose(ctx, args...).CombinedOutput()
+	said := slices.Compact(strings.Split(strings.TrimSpace(string(out)), "\n"))
+	if err == nil || said[0] == "" {
+		return err
+	}
+	return errors.New(strings.Join(said, "\n"))
 }
 
 type state struct {
@@ -194,6 +223,9 @@ func (a *App) waitForServices(ctx context.Context) error {
 	shown := ""
 	for {
 		states, err := a.states(ctx)
+		if ctx.Err() != nil && shown != "" {
+			return errors.New(shown + " didn't get ready")
+		}
 		if err != nil {
 			return err
 		}
@@ -207,10 +239,10 @@ func (a *App) waitForServices(ctx context.Context) error {
 		}
 		if names := strings.Join(waiting, ", "); names != shown {
 			shown = names
-			fmt.Fprintf(a.Progress, "Waiting for %s\n", names)
+			a.Stage("Waiting for " + names + " to start")
 		}
 		if err := sleep(ctx); err != nil {
-			return fmt.Errorf("%w: %s", err, shown)
+			return errors.New(shown + " didn't get ready")
 		}
 	}
 }
@@ -236,7 +268,7 @@ func unready(t *deploykit.Template, states []state) ([]string, error) {
 func (a *App) warnUnchecked(states []state) {
 	for _, s := range states {
 		if s.State == "running" && s.Health == "" {
-			fmt.Fprintf(a.Progress, "%s has no health check, so nothing tells when it is ready. Add a healthcheck to compose.yaml.\n", s.Service)
+			a.Warn(s.Service + " has no health check, so nothing tells when it is ready. Add a healthcheck to compose.yaml.")
 		}
 	}
 }
@@ -249,7 +281,7 @@ func (a *App) waitForDomain(ctx context.Context, d deploykit.TemplateDomain) err
 	}
 	shown := ""
 	for {
-		answer := "nothing answers on it"
+		answer, short := "nothing answers on it", "doesn't answer yet"
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			return err
@@ -259,15 +291,15 @@ func (a *App) waitForDomain(ctx context.Context, d deploykit.TemplateDomain) err
 			if res.StatusCode < 500 {
 				return nil
 			}
-			answer = "it answers with " + res.Status
+			answer, short = "it answers with "+res.Status, "answers with "+res.Status
 		}
 		problem := fmt.Sprintf("the domain %s goes to port %d of %s, and %s", d.Name, d.Port, d.Container, answer)
 		if problem != shown {
 			shown = problem
-			fmt.Fprintf(a.Progress, "Waiting: %s\n", problem)
+			a.Stage(fmt.Sprintf("Waiting for %s, port %d %s", d.Container, d.Port, short))
 		}
 		if err := sleep(ctx); err != nil {
-			return fmt.Errorf("%w: %s", err, problem)
+			return errors.New(problem)
 		}
 	}
 }
@@ -275,7 +307,7 @@ func (a *App) waitForDomain(ctx context.Context, d deploykit.TemplateDomain) err
 func sleep(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
-		return context.Cause(ctx)
+		return ctx.Err()
 	case <-time.After(pollInterval):
 		return nil
 	}
@@ -285,9 +317,11 @@ func (a *App) explain(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return err
 	}
-	if errors.Is(context.Cause(ctx), errStartTimeout) && !errors.Is(err, errStartTimeout) {
-		err = fmt.Errorf("%w (%w)", errStartTimeout, err)
+	timedOut := ctx.Err() != nil
+	if timedOut {
+		err = fmt.Errorf("%w within %s", err, strings.Replace(a.StartTimeout.String(), "m0s", "m", 1))
 	}
+	err = &StartError{fmt.Errorf("%s didn't start: %w", a.template.Name, err), timedOut}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	states, statesErr := a.states(ctx)
@@ -306,9 +340,13 @@ func (a *App) explain(ctx context.Context, err error) error {
 		crashed = running
 	}
 	if len(crashed) > 0 {
-		fmt.Fprintf(a.Progress, "\nThe last logs of %s:\n", strings.Join(crashed, ", "))
-		a.show(ctx, append([]string{"logs", "--no-color", "--tail", shownLogLines}, crashed...)...)
-		fmt.Fprintln(a.Progress)
+		args := []string{"logs", "--no-color", "--tail", shownLogLines}
+		if len(crashed) == 1 {
+			args = append(args, "--no-log-prefix")
+		}
+		if logs, _ := a.compose(ctx, append(args, crashed...)...).Output(); len(bytes.TrimSpace(logs)) > 0 {
+			a.Logs(crashed, string(bytes.TrimSpace(logs)))
+		}
 	}
 	return err
 }

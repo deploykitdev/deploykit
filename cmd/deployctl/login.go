@@ -2,9 +2,9 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net/url"
@@ -20,18 +20,17 @@ import (
 
 const defaultContext = "default"
 
-func runLogin(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("deployctl login", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	contextFlag := fs.String("context", "", "`name` to save this login under, to keep several (the first is called default)")
-	withToken := fs.Bool("with-token", false, "read a token made in the dashboard, typed or from standard input, instead of approving this login there")
-	insecureHTTP := fs.Bool("insecure-http", false, "allow plain HTTP to a public address, where anyone on the way can read your token")
-	urls, err := parseArgs(fs, args)
+func runLogin(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr *terminal) error {
+	fs := newFlags("login", "[url]", "Log in to a deploykit. You approve the login in its dashboard.")
+	contextFlag := fs.String("context", "", "Save this login under a `name`, to keep several")
+	withToken := fs.Bool("with-token", false, "Read a token made in the dashboard, typed or piped in")
+	insecureHTTP := fs.Bool("insecure-http", false, "Allow plain HTTP to a public address, exposing your token")
+	urls, err := fs.parse(args, stdout)
 	if err != nil {
 		return err
 	}
 	if len(urls) > 1 {
-		return errors.New("usage: deployctl login [flags] [url]")
+		return fs.errUsage("give one address")
 	}
 	if err := refuseEnvLogin(getenv); err != nil {
 		return err
@@ -55,27 +54,31 @@ func runLogin(ctx context.Context, args []string, getenv func(string) string, st
 		next.OwnsToken = true
 	}
 	if err != nil {
-		return explainPublicHTTP(err)
+		return err
 	}
 
 	user, err := next.client().FindCurrentUser(ctx)
+	err = explainUnreachable(err)
 	if err == nil {
 		err = saveLogin(getenv, place.context, next)
 	}
 	if err != nil {
 		if next.OwnsToken {
-			err = errors.Join(err, endToken(ctx, next))
+			if endErr := endToken(ctx, next); endErr != nil {
+				err = errors.Join(err, endErr)
+			}
 		}
-		return explainPublicHTTP(err)
+		return err
 	}
 
-	fmt.Fprintf(stdout, "Logged in as %s.\n", printable(user.Email))
+	done := "Logged in as " + strong(printable(user.Email))
 	if place.context != defaultContext || len(c.Contexts) > 1 {
-		fmt.Fprintf(stdout, "Now using context %s.\n", place.context)
+		done += ", now using context " + strong(place.context)
 	}
+	stdout.success(done)
 	if previous.OwnsToken && previous.Token != next.Token {
 		if err := endToken(ctx, previous); err != nil {
-			fmt.Fprintln(stderr, printableLines("The login this replaces is still valid: "+err.Error()))
+			stderr.warn(printableLines("The login this replaces is still valid: " + err.Error()))
 		}
 	}
 	return nil
@@ -83,7 +86,7 @@ func runLogin(ctx context.Context, args []string, getenv func(string) string, st
 
 func chooseLoginPlace(c *config, urls []string, name string) (target, error) {
 	if len(urls) == 0 && len(c.Contexts) == 0 {
-		return target{}, errors.New("which deploykit? Give its address: deployctl login https://deploykit.example.com")
+		return target{}, &adviceError{problem: "which deploykit?", note: "give its address", command: "deployctl login <url>"}
 	}
 	if len(urls) == 0 {
 		return savedTarget(c, name)
@@ -119,15 +122,15 @@ func contextFor(c *config, url string) (string, error) {
 	case 1:
 		return names[0], nil
 	case 0:
-		return "", fmt.Errorf("you are logged in to another deploykit already. Name this one to keep both: deployctl login %s --context <name>", url)
+		return "", &adviceError{problem: "you're already logged in to " + c.Contexts[cmp.Or(c.Current, c.names()[0])].URL, note: "name this one to keep both", command: "deployctl login " + url + " --context <name>"}
 	default:
-		return "", fmt.Errorf("several contexts are at %s: choose one with --context, from %s", url, strings.Join(names, ", "))
+		return "", &adviceError{problem: "several contexts are at " + url, note: "choose one with --context, from " + strings.Join(names, ", ")}
 	}
 }
 
 func checkSameURL(c *config, name, url string) error {
 	if saved, ok := c.Contexts[name]; ok && saved.URL != url {
-		return fmt.Errorf("context %s is at %s: choose another name, or run deployctl logout --context %s first", name, saved.URL, name)
+		return &adviceError{problem: fmt.Sprintf("context %s is at %s", name, saved.URL), note: "choose another name, or log out of it first", command: "deployctl logout --context " + name}
 	}
 	return nil
 }
@@ -143,23 +146,29 @@ func saveLogin(getenv func(string) string, name string, l login) error {
 	})
 }
 
-func approveInDashboard(ctx context.Context, l login, stdout io.Writer) (string, error) {
+func approveInDashboard(ctx context.Context, l login, stdout *terminal) (string, error) {
 	client := l.client()
 	started, err := client.StartDeviceLogin(ctx, deviceName())
 	if http.APIErrorCode(err) == deploykit.ENOTFOUND {
-		return "", errors.New("this deploykit is too old to approve a login in its dashboard: update it, or use --with-token")
+		return "", &adviceError{problem: "this deploykit is too old to approve a login in its dashboard", note: "update it, or use --with-token"}
 	}
 	if err != nil {
-		return "", err
+		return "", explainUnreachable(err)
 	}
-	fmt.Fprintf(stdout, "Open this page, and check that it shows the code %s:\n\n  %s/device?code=%s\n\nWaiting for you to approve it there, for up to %d minutes. Press Ctrl-C to stop.\n", printable(started.Code), l.URL, url.QueryEscape(started.Code), int(started.Lifetime.Minutes()))
+	stdout.block("Open this page to approve the login", strong(l.URL+"/device?code="+url.QueryEscape(started.Code)))
+	stdout.block("Check that it shows  " + strong(printable(started.Code)))
+	deadline := time.Now().Add(started.Lifetime)
+	stopWaiting := stdout.wait(func() string {
+		return "Waiting for your approval, " + clock(time.Until(deadline)) + " left"
+	}, stopHint)
+	defer stopWaiting()
 
 	giveUp := time.After(started.Lifetime)
 	wait := started.PollInterval
 	for {
 		select {
 		case <-ctx.Done():
-			return "", errors.New("stopped before the login was approved")
+			return "", plainError("login stopped")
 		case <-giveUp:
 			return "", errors.Join(errors.New("the login wasn't approved in time"), err)
 		case <-time.After(wait):
@@ -192,13 +201,13 @@ func deviceName() string {
 	return string(name[:min(len(name), deploykit.MaxAccessTokenNameLen)])
 }
 
-func readToken(ctx context.Context, stdin io.Reader, stderr io.Writer) (string, error) {
+func readToken(ctx context.Context, stdin io.Reader, stderr *terminal) (string, error) {
 	var line string
 	var err error
 	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		fmt.Fprint(stderr, "Token: ")
+		stderr.prompt("Paste your token, it stays hidden:")
 		line, err = readHidden(ctx, int(f.Fd()))
-		fmt.Fprintln(stderr)
+		stderr.lines("")
 	} else {
 		line, err = bufio.NewReader(io.LimitReader(stdin, 4<<10)).ReadString('\n')
 		if errors.Is(err, io.EOF) {
@@ -210,7 +219,7 @@ func readToken(ctx context.Context, stdin io.Reader, stderr io.Writer) (string, 
 	}
 	token := strings.TrimSpace(line)
 	if !deploykit.IsAccessTokenSecret(token) {
-		return "", errors.New("that isn't a deploykit token: make one in the dashboard, under your account's API tokens")
+		return "", &adviceError{problem: "that isn't a deploykit token", note: "make one in the dashboard, under API tokens"}
 	}
 	return token, nil
 }
@@ -233,13 +242,23 @@ func readHidden(ctx context.Context, fd int) (string, error) {
 	case t := <-done:
 		return string(t.line), t.err
 	case <-ctx.Done():
-		return "", errors.Join(errors.New("stopped"), term.Restore(fd, before))
+		if err := term.Restore(fd, before); err != nil {
+			return "", err
+		}
+		return "", plainError("login stopped")
 	}
 }
 
-func explainPublicHTTP(err error) error {
-	if errors.As(err, &http.PublicHTTPError{}) {
-		return fmt.Errorf("%w. Use an https:// address, or log in with --insecure-http to allow it", err)
+func explainUnreachable(err error) error {
+	var unreachable *http.UnreachableError
+	if !errors.As(err, &unreachable) {
+		return err
 	}
-	return err
+	if errors.Is(err, context.Canceled) {
+		return plainError("stopped")
+	}
+	if refused := (http.PublicHTTPError{}); errors.As(err, &refused) {
+		return &adviceError{problem: refused.Error(), note: "use an https:// address, or log in with --insecure-http to allow it"}
+	}
+	return &adviceError{problem: unreachable.Error(), note: "check the address, and that deploykit is running"}
 }

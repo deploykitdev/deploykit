@@ -25,7 +25,7 @@ func TestCatalogCheck(t *testing.T) {
 	t.Run("OK", func(t *testing.T) {
 		t.Parallel()
 		out, err := runCommand(t, "catalog", "check", "--dir", testCatalog)
-		if err != nil || out != "notes: ok\n" {
+		if err != nil || out != "✓ notes\n" {
 			t.Fatalf("output=%q, err=%v", out, err)
 		}
 	})
@@ -36,7 +36,7 @@ func TestCatalogCheck(t *testing.T) {
 		if err == nil {
 			t.Fatal("a broken app passed")
 		}
-		for _, want := range []string{"notes:\n", "  services.web.image: ", "  services.web.volumes: "} {
+		for _, want := range []string{"✗ notes\n", " services.web.image\n", " services.web.volumes\n"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("output lacks %q:\n%s", want, out)
 			}
@@ -45,7 +45,7 @@ func TestCatalogCheck(t *testing.T) {
 
 	t.Run("ErrAppUnknown", func(t *testing.T) {
 		t.Parallel()
-		if out, err := runCommand(t, "catalog", "check", "nope", "--dir", testCatalog); err == nil || out != "nope: The catalog has no app with this name.\n" {
+		if out, err := runCommand(t, "catalog", "check", "nope", "--dir", testCatalog); err == nil || !strings.Contains(out, "The catalog has no app with this name.\n") {
 			t.Fatalf("err=%v, output:\n%s", err, out)
 		}
 	})
@@ -66,7 +66,7 @@ func TestCatalogRun(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
-		for _, want := range []string{"Notes 1.0.0 is running.", "  web  http://localhost:", "Log in\n  Use this password.\n", "  ADMIN_PASSWORD: "} {
+		for _, want := range []string{"✓ Notes 1.0.0 is running\n", "web  http://localhost:", "Log in\nUse this password.\n", "ADMIN_PASSWORD  "} {
 			if !strings.Contains(out, want) {
 				t.Errorf("output lacks %q:\n%s", want, out)
 			}
@@ -75,19 +75,38 @@ func TestCatalogRun(t *testing.T) {
 
 	t.Run("ErrAnswers", func(t *testing.T) {
 		t.Parallel()
-		out, err := runCommand(t, "catalog", "run", "--dir", testCatalog, "notes", "--set", "COLOR=pink")
+		_, err := runCommand(t, "catalog", "run", "--dir", testCatalog, "notes", "--set", "COLOR=pink")
 		if err == nil {
 			t.Fatal("an app started without its answers")
 		}
-		if want := "  TITLE (Title): Enter a value.\n  COLOR (Color: red, blue): Choose one of the options.\n"; out != want {
-			t.Errorf("output=%q, want %q", out, want)
+		want := `✗ Some answers for Notes are missing or wrong
+
+  TITLE  Enter a value.
+  COLOR  Choose one of the options.
+         red, blue
+
+  Answer with --set NAME=value
+`
+		if got := shown(err); got != want {
+			t.Errorf("shown=\n%s\nwant\n%s", got, want)
+		}
+	})
+
+	t.Run("ErrAnswerUnknown", func(t *testing.T) {
+		t.Parallel()
+		_, err := runCommand(t, "catalog", "run", "--dir", testCatalog, "notes", "--set", "TITLE=Mine", "--set", "COLOUR=red")
+		if err == nil {
+			t.Fatal("an answer to no question was accepted")
+		}
+		if got := shown(err); !strings.Contains(got, "  COLOUR  ") || strings.Contains(got, "--set") {
+			t.Errorf("shown=\n%s", got)
 		}
 	})
 
 	t.Run("ErrAppBroken", func(t *testing.T) {
 		t.Parallel()
 		out, err := runCommand(t, "catalog", "run", "--dir", brokenCatalog(t), "notes")
-		if err == nil || !strings.Contains(out, "  services.web.image: ") {
+		if err == nil || !strings.Contains(out, " services.web.image\n") {
 			t.Fatalf("err=%v, output:\n%s", err, out)
 		}
 	})
@@ -96,7 +115,7 @@ func TestCatalogRun(t *testing.T) {
 		t.Parallel()
 		for _, apps := range [][]string{nil, {"notes", "notes"}} {
 			_, err := runCommand(t, append([]string{"catalog", "run", "--dir", testCatalog}, apps...)...)
-			if err == nil || !strings.HasPrefix(err.Error(), "usage: ") {
+			if err == nil || !strings.Contains(shown(err), "deployctl catalog run <app>") {
 				t.Errorf("%d apps: err=%v", len(apps), err)
 			}
 		}
@@ -119,4 +138,10 @@ func brokenCatalog(tb testing.TB) string {
 		tb.Fatal(err)
 	}
 	return dir
+}
+
+func shown(err error) string {
+	var b bytes.Buffer
+	newTerminal(&b, func(string) string { return "" }).fail(err)
+	return b.String()
 }

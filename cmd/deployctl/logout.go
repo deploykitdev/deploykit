@@ -4,14 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	"slices"
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/http"
 )
 
-func runLogout(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
-	contextFlag, err := parseContextFlag("deployctl logout", args, stderr)
+func runLogout(ctx context.Context, args []string, getenv func(string) string, stdout *terminal) error {
+	contextFlag, err := parseContextFlag("logout", "Log out, and forget the login on this computer.", args, stdout)
 	if err != nil {
 		return err
 	}
@@ -41,12 +41,20 @@ func runLogout(ctx context.Context, args []string, getenv func(string) string, s
 		return errors.Join(err, ended)
 	}
 
-	fmt.Fprintf(stdout, "Logged out of %s.\n", saved.URL)
-	if !saved.OwnsToken {
-		fmt.Fprintln(stdout, "The token still works, since you made it yourself. If nothing else uses it, delete it in the dashboard, under your account's API tokens.")
-	}
+	place := saved.URL
 	if len(c.Contexts) > 1 {
-		fmt.Fprintln(stdout, "See your other contexts with: deployctl context")
+		place = strong(saved.context) + " at " + saved.URL
+	}
+	stdout.success("Logged out of " + place)
+	if len(c.Contexts) > 1 && saved.context == c.Current {
+		next := "<name>"
+		if others := slices.DeleteFunc(c.names(), func(name string) bool { return name == saved.context }); len(others) == 1 {
+			next = others[0]
+		}
+		stdout.lines("  Switch to another login", "  "+runLine("deployctl context use "+next))
+	}
+	if !saved.OwnsToken {
+		stdout.block(stdout.text("The token still works, since you made it yourself. If nothing else uses it, delete it in the dashboard, under API tokens."))
 	}
 	return ended
 }
@@ -56,5 +64,5 @@ func endToken(ctx context.Context, l login) error {
 	if err == nil || http.APIErrorCode(err) == deploykit.EUNAUTHORIZED {
 		return nil
 	}
-	return fmt.Errorf("couldn't end its token, so delete it in the dashboard, under your account's API tokens: %w", err)
+	return fmt.Errorf("couldn't end its token, so delete it in the dashboard, under API tokens: %w", err)
 }

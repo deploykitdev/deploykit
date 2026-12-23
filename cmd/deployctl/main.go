@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"syscall"
 	"unicode"
@@ -17,40 +18,64 @@ import (
 
 var version = "dev"
 
-const usage = `usage: deployctl <command>
+type command struct{ name, arguments, about string }
 
-  login [url]              log in to a deploykit
-  logout                   log out of it
-  whoami                   show who you are logged in as, and where
-  context                  list the deploykits you are logged in to
-  context use <name>       switch to another one
-  catalog check [app...]   check that apps follow the catalog's format
-  catalog run <app>        run an app on this computer, to try it
-  version                  print deployctl's version`
+var catalogCommands = []command{
+	{"catalog check", "[app...]", "Check apps against the catalog's format"},
+	{"catalog run", "<app>", "Try an app on this computer"},
+}
+
+var commandGroups = [][]command{
+	{
+		{"login", "[url]", "Log in to a deploykit"},
+		{"logout", "", "Log out of the current deploykit"},
+		{"whoami", "", "Show who you are logged in as, and where"},
+	},
+	{
+		{"context", "", "List your logins"},
+		{"context use", "<name>", "Switch to another login"},
+	},
+	catalogCommands,
+	{
+		{"version", "", "Print the version"},
+	},
+}
 
 func main() {
 	err := run(context.Background(), os.Args, os.Getenv, os.Stdin, os.Stdout, os.Stderr)
 	if err == nil || errors.Is(err, flag.ErrHelp) {
 		return
 	}
-	fmt.Fprintln(os.Stderr, printableLines(errorText(err)))
+	t := newTerminal(os.Stderr, os.Getenv)
+	t.fail(err)
+	t.end()
 	os.Exit(1)
 }
 
-func run(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) error {
+func run(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, outw, errw io.Writer) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 
+	stdout, stderr := newTerminal(outw, getenv), newTerminal(errw, getenv)
+	err := dispatch(ctx, args, getenv, stdin, stdout, stderr)
+	if (err == nil || errors.Is(err, flag.ErrHelp)) && (stdout.started || stderr.started) {
+		stdout.end()
+	}
+	return err
+}
+
+func dispatch(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr *terminal) error {
 	if len(args) < 2 {
-		return errors.New(usage)
+		printHelp(stdout, "deployctl", commandGroups...)
+		return nil
 	}
 	switch args[1] {
 	case "login":
 		return runLogin(ctx, args[2:], getenv, stdin, stdout, stderr)
 	case "logout":
-		return runLogout(ctx, args[2:], getenv, stdout, stderr)
+		return runLogout(ctx, args[2:], getenv, stdout)
 	case "whoami":
-		return runWhoami(ctx, args[2:], getenv, stdout, stderr)
+		return runWhoami(ctx, args[2:], getenv, stdout)
 	case "context":
 		return runContext(args[2:], getenv, stdout, stderr)
 	case "catalog":
@@ -59,10 +84,25 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		fmt.Fprintln(stdout, version)
 		return nil
 	case "help", "-h", "--help":
-		fmt.Fprintln(stdout, usage)
+		printHelp(stdout, "deployctl", commandGroups...)
 		return nil
 	}
-	return fmt.Errorf("unknown command %q\n%s", args[1], usage)
+	return &adviceError{problem: fmt.Sprintf("there is no command %q", args[1]), command: "deployctl help"}
+}
+
+func printHelp(t *terminal, name string, groups ...[]command) {
+	t.block(synopsis(strong(name), "<command>"))
+	var rows []row
+	for i, group := range groups {
+		if i > 0 {
+			rows = append(rows, row{})
+		}
+		for _, c := range group {
+			rows = append(rows, row{synopsis(c.name, c.arguments), c.about})
+		}
+	}
+	t.block(t.table(rows))
+	t.block(muted("Add --help to a command for its flags."))
 }
 
 func errorText(err error) string {
@@ -81,11 +121,13 @@ func printableLines(s string) string {
 	return keepRunes(s, func(r rune) bool { return r == '\n' || r == '\t' || unicode.IsPrint(r) })
 }
 
+var styleSequence = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+
 func keepRunes(s string, keep func(rune) bool) string {
 	return strings.Map(func(r rune) rune {
 		if keep(r) {
 			return r
 		}
 		return -1
-	}, s)
+	}, styleSequence.ReplaceAllString(s, ""))
 }

@@ -3,10 +3,9 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,25 +14,29 @@ import (
 	"github.com/deploykitdev/deploykit/docker"
 )
 
-const dirUsage = "`directory` of the catalog, which holds catalog.yaml"
+const dirUsage = "Catalog `directory`, the one with catalog.yaml in it"
 
-func runCatalog(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	if len(args) > 0 {
-		switch args[0] {
-		case "check":
-			return runCatalogCheck(args[1:], stdout, stderr)
-		case "run":
-			return runCatalogRun(ctx, args[1:], stdout, stderr)
-		}
+func runCatalog(ctx context.Context, args []string, stdout, stderr *terminal) error {
+	if len(args) == 0 {
+		printHelp(stdout, "deployctl catalog", catalogCommands)
+		return nil
 	}
-	return errors.New("usage: deployctl catalog <check|run> [flags] [app...]")
+	switch args[0] {
+	case "help", "-h", "--help":
+		printHelp(stdout, "deployctl catalog", catalogCommands)
+		return nil
+	case "check":
+		return runCatalogCheck(args[1:], stdout)
+	case "run":
+		return runCatalogRun(ctx, args[1:], stdout, stderr)
+	}
+	return &adviceError{problem: fmt.Sprintf("there is no command %q", "catalog "+args[0]), command: "deployctl catalog help"}
 }
 
-func runCatalogCheck(args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("deployctl catalog check", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func runCatalogCheck(args []string, stdout *terminal) error {
+	fs := newFlags("catalog check", "[app...]", "Check that apps follow the catalog's format. Without a name, all of them.")
 	dir := fs.String("dir", ".", dirUsage)
-	slugs, err := parseArgs(fs, args)
+	slugs, err := fs.parse(args, stdout)
 	if err != nil {
 		return err
 	}
@@ -49,17 +52,22 @@ func runCatalogCheck(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 
-	failed := 0
+	var passed, failed []string
 	for _, slug := range slugs {
 		if _, err := c.FindTemplate(slug); err != nil {
-			failed++
-			printProblems(stdout, slug, err)
+			failed = append(failed, describeProblems(stdout, slug, err))
 			continue
 		}
-		fmt.Fprintf(stdout, "%s: ok\n", slug)
+		passed = append(passed, muted("✓ "+slug))
 	}
-	if failed > 0 {
-		return fmt.Errorf("%d of %d apps failed the check", failed, len(slugs))
+	if len(passed) > 0 {
+		stdout.block(passed...)
+	}
+	for _, problems := range failed {
+		stdout.block(problems)
+	}
+	if len(failed) > 0 {
+		return plainError(fmt.Sprintf("%d of %d apps failed the check", len(failed), len(slugs)))
 	}
 	return nil
 }
@@ -77,26 +85,25 @@ func openCatalog(dir string) (*catalog.Catalog, func() error, error) {
 	return c, root.Close, nil
 }
 
-func printProblems(w io.Writer, slug string, err error) {
+func describeProblems(t *terminal, slug string, err error) string {
+	lines := []string{bad("✗") + " " + strong(slug)}
 	fields := deploykit.ErrorFields(err)
 	if len(fields) == 0 {
-		fmt.Fprintf(w, "%s: %s\n", slug, errorText(err))
-		return
+		lines = append(lines, "  "+t.wrap(errorText(err), 2))
 	}
-	fmt.Fprintf(w, "%s:\n", slug)
 	for _, f := range fields {
-		fmt.Fprintf(w, "  %s: %s\n", f.Field, f.Message())
+		lines = append(lines, "", "  "+muted(f.Field), "  "+t.wrap(f.Message(), 2))
 	}
+	return strings.Join(lines, "\n")
 }
 
-func runCatalogRun(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+func runCatalogRun(ctx context.Context, args []string, stdout, stderr *terminal) error {
 	answers := map[string]string{}
-	fs := flag.NewFlagSet("deployctl catalog run", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlags("catalog run", "<app>", "Run an app on this computer as deploykit would, to try it.")
 	dir := fs.String("dir", ".", dirUsage)
-	test := fs.Bool("test", false, "stop once the app has started and its domains answer")
-	timeout := fs.Duration("timeout", 5*time.Minute, "how long the app may take to start, after its images are here")
-	fs.Func("set", "`NAME=value` to answer one of the app's questions, once for each", func(s string) error {
+	test := fs.Bool("test", false, "Stop once the app has started and its domains answer")
+	timeout := fs.Duration("timeout", 5*time.Minute, "How long the app may take to start, images aside")
+	fs.Func("set", "Answer one of the app's questions, as `NAME=value`", func(s string) error {
 		name, value, ok := strings.Cut(s, "=")
 		if !ok || name == "" {
 			return errors.New("write it as NAME=value")
@@ -104,12 +111,12 @@ func runCatalogRun(ctx context.Context, args []string, stdout, stderr io.Writer)
 		answers[name] = value
 		return nil
 	})
-	slugs, err := parseArgs(fs, args)
+	slugs, err := fs.parse(args, stdout)
 	if err != nil {
 		return err
 	}
 	if len(slugs) != 1 {
-		return errors.New("usage: deployctl catalog run [flags] <app>")
+		return fs.errUsage("name one app")
 	}
 	slug := slugs[0]
 
@@ -120,93 +127,140 @@ func runCatalogRun(ctx context.Context, args []string, stdout, stderr io.Writer)
 	defer closeCatalog()
 	template, err := c.FindTemplate(slug)
 	if err != nil {
-		printProblems(stdout, slug, err)
-		return fmt.Errorf("%s failed the check, so it wasn't started", slug)
+		stdout.block(describeProblems(stdout, slug, err))
+		return plainError("the app wasn't started")
 	}
 	if answers, err = template.CompleteAnswers(answers); err != nil {
-		printAnswerProblems(stdout, template, err)
-		return fmt.Errorf("%s wasn't started, since it needs other answers. Give each with --set NAME=value", slug)
+		return errAnswers(template, err)
 	}
 
 	app := docker.NewApp(template, answers)
 	app.StartTimeout = *timeout
-	app.Progress = stderr
-	err = showApp(ctx, app, template, *test, stdout)
-	return errors.Join(err, app.Close())
+	return showApp(ctx, app, template, *test, stdout, stderr)
 }
 
-func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test bool, stdout io.Writer) error {
-	if err := app.Open(ctx); err != nil {
-		if ctx.Err() != nil {
-			return errors.New("stopped before the app had started")
+func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test bool, stdout, stderr *terminal) error {
+	var warnings []string
+	progress := &stages{t: stderr, hint: stopHint}
+	app.Stage = progress.show
+	app.Warn = func(s string) { warnings = append(warnings, s) }
+	showedLogs := false
+	app.Logs = func(services []string, logs string) {
+		showedLogs = true
+		progress.end()
+		stderr.block(muted("Last logs of "+strings.Join(services, ", ")), indent(printableLines(logs)))
+	}
+
+	err := app.Open(ctx)
+	progress.end()
+	for _, w := range warnings {
+		stderr.warn(w)
+	}
+	if err == nil {
+		printRunning(stdout, app, t)
+		if !test {
+			stdout.block(stdout.table([]row{
+				{muted("Logs"), "docker compose -p " + app.Project() + " logs -f"},
+				{muted("Ctrl-C"), "stops " + t.Name + " and deletes its data"},
+			}))
+			<-ctx.Done()
+			stdout.clearInterrupt()
 		}
+	}
+
+	stoppedEarly := err != nil && ctx.Err() != nil
+	progress.hint = ""
+	closeErr := app.Close()
+	progress.end()
+	if closeErr != nil {
+		err = errors.Join(err, closeErr)
+	}
+	var left *docker.LeftoverError
+	if errors.As(err, &left) {
+		return &adviceError{problem: err.Error(), note: left.Remedy, command: left.Command}
+	}
+	if closeErr != nil {
 		return err
 	}
-	printRunning(stdout, app, t)
-	if test {
-		return nil
+	stopped := "Stopped " + t.Name + " and deleted its data"
+	var failedStart *docker.StartError
+	switch {
+	case err == nil:
+		stdout.success(stopped)
+	case stoppedEarly:
+		stderr.success(stopped)
+		return errStopped
+	case errors.As(err, &failedStart):
+		var remedies []string
+		if showedLogs {
+			remedies = append(remedies, "fix what its logs show")
+		}
+		if failedStart.TimedOut {
+			remedies = append(remedies, "wait longer with --timeout")
+		}
+		return &adviceError{problem: err.Error(), note: strings.Join(remedies, ", or "), aside: "Deleted " + t.Name + " and its data"}
 	}
-	fmt.Fprintf(stdout, "\nIts logs: docker compose -p %s logs -f\nPress Ctrl-C to stop it and delete its data.\n", app.Project())
-	<-ctx.Done()
-	fmt.Fprintln(stdout)
-	return nil
+	return err
 }
 
-func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
-	var names []string
-	for {
-		if err := fs.Parse(args); err != nil {
-			return nil, err
-		}
-		if fs.NArg() == 0 {
-			return names, nil
-		}
-		names = append(names, fs.Arg(0))
-		args = fs.Args()[1:]
-	}
-}
-
-func printAnswerProblems(w io.Writer, t *deploykit.Template, err error) {
+func errAnswers(t *deploykit.Template, err error) error {
+	advice := &adviceError{problem: "some answers for " + t.Name + " are missing or wrong"}
 	for _, f := range deploykit.ErrorFields(err) {
-		fmt.Fprintf(w, "  %s%s: %s\n", f.Field, describeQuestion(t, f.Field), f.Message())
+		told := f.Message()
+		if i := slices.IndexFunc(t.Variables, func(x deploykit.TemplateVariable) bool { return x.Name == f.Field && x.Ask != nil }); i >= 0 {
+			told += "\n" + describeQuestion(f.Field, t.Variables[i].Ask)
+			advice.note = "answer with --set NAME=value"
+		}
+		advice.details = append(advice.details, row{f.Field, strings.TrimSpace(told)})
 	}
+	return advice
 }
 
-func describeQuestion(t *deploykit.Template, name string) string {
-	for _, x := range t.Variables {
-		if x.Name != name || x.Ask == nil {
-			continue
-		}
-		var values []string
-		for _, o := range x.Ask.Options {
-			values = append(values, o.Value)
-		}
-		if len(values) == 0 {
-			return fmt.Sprintf(" (%s)", x.Ask.Label)
-		}
-		return fmt.Sprintf(" (%s: %s)", x.Ask.Label, strings.Join(values, ", "))
+func describeQuestion(name string, ask *deploykit.TemplateQuestion) string {
+	var hint string
+	if !strings.EqualFold(ask.Label, name) {
+		hint = ask.Label
 	}
-	return ""
+	if len(ask.Options) == 0 {
+		return hint
+	}
+	var values []string
+	for _, o := range ask.Options {
+		values = append(values, o.Value)
+	}
+	if hint != "" {
+		hint += ": "
+	}
+	return hint + strings.Join(values, ", ")
 }
 
-func printRunning(w io.Writer, app *docker.App, t *deploykit.Template) {
-	fmt.Fprintf(w, "\n%s %s is running.\n\n", t.Name, t.Version)
+func printRunning(w *terminal, app *docker.App, t *deploykit.Template) {
+	w.success(strong(t.Name) + " " + t.Version + " is running")
+	var rows []row
 	for _, d := range t.Domains {
-		fmt.Fprintf(w, "  %s  %s\n", d.Name, app.URL(d.Name))
+		rows = append(rows, row{muted(d.Name), strong(app.URL(d.Name))})
 	}
 	for _, p := range t.Ports {
-		fmt.Fprintf(w, "  %s  localhost:%s (%s)\n", p.Name, app.Port(p.Name), p.Protocol)
+		rows = append(rows, row{muted(p.Name), strong("localhost:"+app.Port(p.Name)) + " " + muted(string(p.Protocol))})
 	}
+	if len(rows) > 0 {
+		w.block(w.table(rows))
+	}
+	onlyDomain := len(t.Domains) == 1
 	for _, s := range t.Next {
-		fmt.Fprintf(w, "\n%s\n", s.Title)
+		w.block(strong(s.Title))
 		if s.Text != "" {
-			fmt.Fprintf(w, "  %s\n", s.Text)
+			w.lines(w.text(s.Text))
 		}
-		if s.Open != "" {
-			fmt.Fprintf(w, "  %s\n", app.URL(s.Open))
+		if s.Open != "" && !onlyDomain {
+			w.lines(app.URL(s.Open))
 		}
+		var values []row
 		for _, name := range s.Show {
-			fmt.Fprintf(w, "  %s: %s\n", name, app.Value(name))
+			values = append(values, row{muted(name), app.Value(name)})
+		}
+		if len(values) > 0 {
+			w.lines(w.table(values))
 		}
 	}
 }

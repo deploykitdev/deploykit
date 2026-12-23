@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	nethttp "net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -118,7 +120,7 @@ func (c *computer) mustRun(tb testing.TB, want string, args ...string) {
 
 func (c *computer) mustFail(tb testing.TB, want string, args ...string) {
 	tb.Helper()
-	if _, err := c.run(tb, args...); err == nil || !strings.Contains(err.Error(), want) {
+	if _, err := c.run(tb, args...); err == nil || !strings.Contains(shown(err), want) {
 		tb.Fatalf("deployctl %s: err=%v, want %q", strings.Join(args, " "), err, want)
 	}
 }
@@ -172,7 +174,7 @@ func TestLogin_Approved(t *testing.T) {
 	d, c := startDeploykit(t, "jo@example.com"), newComputer(t)
 
 	out, err := c.mustLogInByApproval(t, d, d.approve(t))
-	if err != nil || !strings.Contains(out, "\n  "+d.url+"/device?code=") || !strings.HasSuffix(out, "\nLogged in as jo@example.com.\n") {
+	if err != nil || !strings.Contains(out, "\n"+d.url+"/device?code=") || !strings.HasSuffix(out, "\n✓ Logged in as jo@example.com\n") {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
 	if strings.Contains(out, "context") {
@@ -186,14 +188,14 @@ func TestLogin_Approved(t *testing.T) {
 	}
 	d.mustTokenCount(t, 1)
 
-	c.mustRun(t, "Logged out of "+d.url+".\n", "logout")
+	c.mustRun(t, "✓ Logged out of "+d.url+"\n", "logout")
 	d.mustTokenCount(t, 0)
-	c.mustFail(t, "you aren't logged in", "whoami")
+	c.mustFail(t, "You aren't logged in", "whoami")
 }
 
 func TestLogin_ErrNoAddress(t *testing.T) {
 	t.Parallel()
-	newComputer(t).mustFail(t, "which deploykit?", "login")
+	newComputer(t).mustFail(t, "Which deploykit?", "login")
 }
 
 func TestLogin_Refused(t *testing.T) {
@@ -206,6 +208,34 @@ func TestLogin_Refused(t *testing.T) {
 	}
 	if _, err := os.Stat(c.configFile()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a refused login was saved: %v", err)
+	}
+}
+
+func TestLogin_ErrTokenLeftBehind(t *testing.T) {
+	t.Parallel()
+	d, c := startDeploykit(t, "jo@example.com"), newComputer(t)
+	target, err := url.Parse(d.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	srv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		if r.Header.Get("Authorization") != "" {
+			panic(nethttp.ErrAbortHandler)
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	_, err = c.mustLogInByApproval(t, &fakeDeploykit{url: srv.URL}, d.approve(t))
+	if err == nil {
+		t.Fatal("logged in without a user")
+	}
+	d.mustTokenCount(t, 1)
+	for _, want := range []string{"✗ Can't reach " + srv.URL, "delete it in the dashboard, under API tokens", "Check the address"} {
+		if got := shown(err); strings.Count(got, want) != 1 {
+			t.Errorf("%q isn't there once:\n%s", want, got)
+		}
 	}
 }
 
@@ -260,42 +290,44 @@ func TestLogin_WithToken(t *testing.T) {
 		if err := http.NewClient(d.url, token).DeleteCurrentAccessToken(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		c.mustFail(t, "has ended or expired. Run: deployctl login", "whoami")
-		c.mustFail(t, "Run: deployctl login --context default", "whoami", "--context", "default")
+		c.mustFail(t, "has ended or expired\n  Run  deployctl login\n", "whoami")
+		c.mustFail(t, "Run  deployctl login --context default", "whoami", "--context", "default")
 	})
 }
 
 func TestContexts(t *testing.T) {
 	t.Parallel()
 	home, work, c := startDeploykit(t, "jo@home.lan"), startDeploykit(t, "jo@work.com"), newComputer(t)
-	c.mustRun(t, "You aren't logged in. Run: deployctl login <url>\n", "context")
+	c.mustRun(t, "You aren't logged in\nRun  deployctl login <url>\n", "context")
 
 	c.mustLogInWithToken(t, home.mustToken(t), home.url)
 	c.mustFail(t, "deployctl login "+work.url+" --context <name>", "login", "--with-token", work.url)
-	c.mustFail(t, "context default is at "+home.url, "login", "--with-token", work.url, "--context", "default")
+	c.mustFail(t, "Run  deployctl context use default\n", "context", "default")
+	c.mustFail(t, "Context default is at "+home.url, "login", "--with-token", work.url, "--context", "default")
 	c.mustFail(t, "can't be a context's name", "login", "--with-token", work.url, "--context", "../work")
 	c.mustLogInWithToken(t, work.mustToken(t), work.url, "--context", "work")
 
-	c.mustRun(t, fmt.Sprintf("  default  %s\n* work     %s\n", home.url, work.url), "context")
+	c.mustRun(t, fmt.Sprintf("  default  %s\n● work     %s\n", home.url, work.url), "context")
 	c.mustRun(t, "jo@work.com at "+work.url+", context work\n", "whoami")
 	c.mustRun(t, "jo@home.lan at "+home.url+"\n", "whoami", "--context", "default")
 
 	inTerminal := c.with("DEPLOYCTL_CONTEXT", "default")
 	inTerminal.mustRun(t, "jo@home.lan at "+home.url+"\n", "whoami")
 	inTerminal.mustRun(t, "jo@work.com at "+work.url+", context work\n", "whoami", "--context", "work")
-	inTerminal.mustRun(t, fmt.Sprintf("* default  %s\n  work     %s\n", home.url, work.url), "context")
+	inTerminal.mustRun(t, fmt.Sprintf("● default  %s\n  work     %s\n", home.url, work.url), "context")
 
-	c.mustRun(t, "Now using context default, at "+home.url+".\n", "context", "use", "default")
+	c.mustRun(t, "✓ Now using context default at "+home.url+"\n", "context", "use", "default")
 	c.mustRun(t, "jo@home.lan at "+home.url+"\n", "whoami")
-	c.mustFail(t, `there is no context "nope", only default, work`, "context", "use", "nope")
+	c.mustFail(t, `There is no context "nope", only default, work`, "context", "use", "nope")
 
 	c.mustLogInWithToken(t, work.mustToken(t), work.url)
 	c.mustRun(t, "jo@work.com at "+work.url+", context work\n", "whoami")
 
-	if _, err := c.run(t, "logout"); err != nil {
-		t.Fatal(err)
+	want := "✓ Logged out of work at " + work.url + "\n  Switch to another login\n  Run  deployctl context use default\n"
+	if out, err := c.run(t, "logout"); err != nil || !strings.HasPrefix(out, want) {
+		t.Fatalf("err=%v\n%s\nwant\n%s", err, out, want)
 	}
-	c.mustFail(t, "no context is in use", "whoami")
+	c.mustFail(t, "No context is in use", "whoami")
 	c.mustRun(t, "jo@home.lan at "+home.url+"\n", "whoami", "--context", "default")
 }
 
@@ -307,11 +339,11 @@ func TestEnvLogin(t *testing.T) {
 	ci.mustRun(t, "jo@example.com at "+d.url+"\n", "whoami")
 	ci.mustFail(t, `context "work" can't be used too`, "whoami", "--context", "work")
 	ci.with("DEPLOYCTL_CONTEXT", "work").mustFail(t, `context "work" can't be used too`, "whoami")
-	ci.with("DEPLOYCTL_URL", "").mustFail(t, "set DEPLOYCTL_URL and DEPLOYCTL_TOKEN together", "whoami")
-	ci.with("DEPLOYCTL_TOKEN", "").mustFail(t, "set DEPLOYCTL_URL and DEPLOYCTL_TOKEN together", "whoami")
-	ci.mustFail(t, "unset both first", "login", d.url)
-	ci.mustFail(t, "unset both first", "logout")
-	ci.mustFail(t, "unset both first", "context", "use", "default")
+	ci.with("DEPLOYCTL_URL", "").mustFail(t, "Only one of DEPLOYCTL_URL and DEPLOYCTL_TOKEN is set\n", "whoami")
+	ci.with("DEPLOYCTL_TOKEN", "").mustFail(t, "Only one of DEPLOYCTL_URL and DEPLOYCTL_TOKEN is set\n", "whoami")
+	ci.mustFail(t, "Unset both first", "login", d.url)
+	ci.mustFail(t, "Unset both first", "logout")
+	ci.mustFail(t, "Unset both first", "context", "use", "default")
 
 	c := newComputer(t)
 	c.with("DEPLOYCTL_URL", d.url).with("DEPLOYCTL_TOKEN", d.mustToken(t)).mustRun(t, "", "context")
@@ -365,7 +397,7 @@ func TestClient(t *testing.T) {
 		t.Parallel()
 		token, _ := deploykit.NewAccessTokenSecret()
 		ci := (&computer{}).with("DEPLOYCTL_URL", "http://192.0.2.1").with("DEPLOYCTL_TOKEN", token)
-		ci.mustFail(t, "192.0.2.1 is a public address", "whoami")
+		ci.mustFail(t, "✗ Plain HTTP to the public address 192.0.2.1 would expose your token\n  Use an https:// address\n", "whoami")
 	})
 
 	t.Run("ErrOnlyPlainHTTP", func(t *testing.T) {
@@ -409,7 +441,10 @@ func TestNormalizeURL(t *testing.T) {
 func TestPrintableLines(t *testing.T) {
 	t.Parallel()
 
-	if got, want := printableLines("Hi \x1b[2Jthere\u202e\n\tZoë\r"), "Hi [2Jthere\n\tZoë"; got != want {
+	if got, want := printableLines("caf\x90 ouvert\n\x1b]0;title\n\x1b[31\nFATAL"), "caf\ufffd ouvert\n]0;title\n[31\nFATAL"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if got, want := printableLines("Hi \x1b[31mthere\x1b[0m\a\u202e\n\tZoë Dvořáková, ě\r"), "Hi there\n\tZoë Dvořáková, ě"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }

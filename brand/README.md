@@ -481,3 +481,16 @@ The shapes screens repeat, built from the components above.
 - **Auth pages:** log in, registration, the first run and approving a device's login, through `AuthLayout` and `AuthForm`. Two halves split by a `--line` hairline. The left half is `--surface`: a 400px column, left-aligned, holding the 44px tile, the 24/32 600 title, an optional 14px `--muted` subtitle, then the form. Its fields and submit button are the 40px sizes, the button full width, and a note under the form offers the other page ("New here? Create an account"). The column's top sits at `max(64px, 50vh − 260px)` on every page, so the logo and title never move between them. The right half, from `lg`, is `--inset` and holds the app wall from the same top line: 14 tiles in a 5×3 grid, real catalog logos with your own app last as one wide tile (its two-letter tile, its name in mono and its branch), then a 16/24 600 caption and a 14px `--muted` line, left-aligned under the grid. At 1440 the caption's last line sits level with the log-in note. The deploykit tile stays the only brand blue; the refusal of an attempt is an Alert above the fields, except an email that already has an account, which is the Email field's error with "Log in" underlined in it.
 - **Approving a device's login:** an auth page in two steps, outside the shell. First the Code field, mono, which a link carrying the code skips. Then "Approve this login?", whose subtitle says what the device will be able to do: a `KeyValueList` of the code, to compare with the terminal, the name it calls itself, its address and when it asked, a warning Alert for a link or code someone else sent, Approve as the primary and Refuse, secondary, under it at the same size. The page ends on what was decided, with no way back.
 - **LinkRow:** a card of places to go. 44px rows, 20px sides: a 16px `--muted` icon, a 13px `--fg` label, a 14px `--muted` chevron, `--line` between rows. The whole row is the link: `--row-hover` on hover, the 2px focus ring.
+
+## Terminal
+
+`deployctl` speaks the same language with less: the terminal's own colours, bold and faint. No hex colours, boxes, logos or emoji, so it fits any theme.
+
+- **Colour is one symbol.** Green `✓` for done, red `✗` for failed, amber `!` for a warning. The words beside it are never coloured.
+- **Bold is what the person came for,** once or twice a screen: the address to open, the code to compare, the app's name, an error's first line.
+- **Faint is what they can skip:** labels, placeholders such as `<name>`, apps that passed, the waiting line. A warning about losing data is never faint.
+- **One margin.** Two spaces on the left, a blank line around each block, text wrapped at 80 columns. An address or command is never broken.
+- **An error is up to three lines:** what is wrong, what to do about it, then `Run` and a command to copy. What was cleaned up follows, faint. No full stop at the end of a line that stands alone.
+- **Waiting is one faint line** with a spinner, the time and how to stop, replaced by its result. Another program's output shows only when it holds the cause of a failure.
+- **Stopping on purpose isn't a failure,** so Ctrl-C never gets a cross.
+- **Problems last,** nearest the prompt: apps that passed, then those that failed, then the count.

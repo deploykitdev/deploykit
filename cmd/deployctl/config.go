@@ -71,7 +71,7 @@ func readConfig(getenv func(string) string) (*config, error) {
 		return nil, err
 	}
 	if info.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("other users of this computer can open %s, which holds your tokens. Run: chmod 600 %q", path, path)
+		return nil, &adviceError{problem: fmt.Sprintf("other users of this computer can open %s, which holds your tokens", path), command: fmt.Sprintf("chmod 600 %q", path)}
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -135,7 +135,7 @@ func findTarget(getenv func(string) string, contextFlag string) (target, error) 
 	name := chosenContext(getenv, contextFlag)
 	if ok {
 		if name != "" {
-			return target{}, fmt.Errorf("DEPLOYCTL_URL and DEPLOYCTL_TOKEN are set, so context %q can't be used too: unset them or leave the context out", name)
+			return target{}, &adviceError{problem: fmt.Sprintf("DEPLOYCTL_URL and DEPLOYCTL_TOKEN are set, so context %q can't be used too", name), note: "unset them, or leave the context out"}
 		}
 		return target{login: fromEnv}, nil
 	}
@@ -148,13 +148,13 @@ func findTarget(getenv func(string) string, contextFlag string) (target, error) 
 
 func savedTarget(c *config, name string) (target, error) {
 	if len(c.Contexts) == 0 {
-		return target{}, errors.New("you aren't logged in. Run: deployctl login <url>")
+		return target{}, &adviceError{problem: "you aren't logged in", command: "deployctl login <url>"}
 	}
 	if name == "" {
 		name = c.Current
 	}
 	if name == "" {
-		return target{}, errors.New("no context is in use. Choose one with: deployctl context use <name>")
+		return target{}, &adviceError{problem: "no context is in use", command: "deployctl context use <name>"}
 	}
 	saved, ok := c.Contexts[name]
 	if !ok {
@@ -180,7 +180,7 @@ func envLogin(getenv func(string) string) (l login, ok bool, err error) {
 		return login{}, false, nil
 	}
 	if rawURL == "" || token == "" {
-		return login{}, false, errors.New("set DEPLOYCTL_URL and DEPLOYCTL_TOKEN together, or neither: a token is only sent to the address it belongs to")
+		return login{}, false, &adviceError{problem: "only one of DEPLOYCTL_URL and DEPLOYCTL_TOKEN is set", note: "set both or neither, since a token is only sent to the address it belongs to"}
 	}
 	u, err := normalizeURL(rawURL)
 	if err != nil {
@@ -194,7 +194,7 @@ func envLogin(getenv func(string) string) (l login, ok bool, err error) {
 
 func refuseEnvLogin(getenv func(string) string) error {
 	if getenv("DEPLOYCTL_URL") != "" || getenv("DEPLOYCTL_TOKEN") != "" {
-		return errors.New("DEPLOYCTL_URL or DEPLOYCTL_TOKEN is set, which takes the place of a saved login: unset both first")
+		return &adviceError{problem: "DEPLOYCTL_URL or DEPLOYCTL_TOKEN is set, which takes the place of a saved login", note: "unset both first"}
 	}
 	return nil
 }
@@ -221,7 +221,7 @@ var contextName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
 
 func checkContextName(name string) error {
 	if !contextName.MatchString(name) {
-		return fmt.Errorf("%q can't be a context's name: use lowercase letters, digits, dots, dashes and underscores", name)
+		return &adviceError{problem: fmt.Sprintf("%q can't be a context's name", name), note: "use lowercase letters, digits, dots, dashes and underscores"}
 	}
 	return nil
 }
