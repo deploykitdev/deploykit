@@ -205,17 +205,13 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 
 func errAnswers(t *deploykit.Template, err error) error {
 	advice := &adviceError{problem: "some answers for " + t.Name + " are missing or wrong"}
-	var add string
 	for _, f := range deploykit.ErrorFields(err) {
 		told := f.Message()
 		if i := slices.IndexFunc(t.Variables, func(x deploykit.TemplateVariable) bool { return x.Name == f.Field && x.Ask != nil }); i >= 0 {
 			told += "\n" + describeQuestion(f.Field, t.Variables[i].Ask)
-			add += " --set " + f.Field + "=<value>"
+			advice.note = "answer with --set NAME=value"
 		}
 		advice.details = append(advice.details, row{f.Field, strings.TrimSpace(told)})
-	}
-	if add != "" {
-		advice.note = "add to your command:" + add
 	}
 	return advice
 }

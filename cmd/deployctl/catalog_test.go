@@ -85,7 +85,7 @@ func TestCatalogRun(t *testing.T) {
   COLOR  Choose one of the options.
          red, blue
 
-  Add to your command: --set TITLE=<value> --set COLOR=<value>
+  Answer with --set NAME=value
 `
 		if got := shown(err); got != want {
 			t.Errorf("shown=\n%s\nwant\n%s", got, want)

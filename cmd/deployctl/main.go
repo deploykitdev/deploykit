@@ -8,11 +8,10 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"syscall"
 	"unicode"
-
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/deploykitdev/deploykit"
 )
@@ -122,11 +121,13 @@ func printableLines(s string) string {
 	return keepRunes(s, func(r rune) bool { return r == '\n' || r == '\t' || unicode.IsPrint(r) })
 }
 
+var styleSequence = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+
 func keepRunes(s string, keep func(rune) bool) string {
 	return strings.Map(func(r rune) rune {
 		if keep(r) {
 			return r
 		}
 		return -1
-	}, ansi.Strip(s))
+	}, styleSequence.ReplaceAllString(s, ""))
 }

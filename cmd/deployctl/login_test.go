@@ -441,6 +441,9 @@ func TestNormalizeURL(t *testing.T) {
 func TestPrintableLines(t *testing.T) {
 	t.Parallel()
 
+	if got, want := printableLines("caf\x90 ouvert\n\x1b]0;title\n\x1b[31\nFATAL"), "caf\ufffd ouvert\n]0;title\n[31\nFATAL"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
 	if got, want := printableLines("Hi \x1b[31mthere\x1b[0m\a\u202e\n\tZoë Dvořáková, ě\r"), "Hi there\n\tZoë Dvořáková, ě"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
