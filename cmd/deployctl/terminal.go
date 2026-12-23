@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -38,7 +39,12 @@ var (
 )
 
 func styled(s lipgloss.Style) func(string) string {
-	return func(text string) string { return s.Render(text) }
+	return func(text string) string {
+		if text == "" {
+			return ""
+		}
+		return s.Render(text)
+	}
 }
 
 type terminal struct {
@@ -91,9 +97,6 @@ func (t *terminal) end() {
 func (t *terminal) text(s string) string { return t.wrap(s, 0) }
 
 func (t *terminal) wrap(s string, indent int) string {
-	if t.width == 0 {
-		return s
-	}
 	room := t.width - len(t.margin) - indent
 	var b strings.Builder
 	for i, line := range strings.Split(s, "\n") {
@@ -105,7 +108,7 @@ func (t *terminal) wrap(s string, indent int) string {
 			width := lipgloss.Width(word)
 			switch {
 			case j == 0:
-			case used+1+width > room:
+			case t.width > 0 && used+1+width > room:
 				b.WriteString("\n" + strings.Repeat(" ", indent))
 				used = 0
 			default:
@@ -133,11 +136,14 @@ func (t *terminal) fail(err error) {
 	advice := &adviceError{}
 	problem := errorText(err)
 	if errors.As(err, &advice) {
-		problem = strings.TrimSuffix(problem, advice.suffix())
+		problem = strings.TrimSuffix(problem, advice.advice())
 	}
 	lines := []string{t.marked(bad("✗"), sentence(printableLines(problem)))}
 	if len(advice.details) > 0 {
 		lines = append(lines, "", indent(t.table(advice.details)), "")
+	}
+	if advice.note != "" {
+		lines = append(lines, "  "+t.wrap(sentence(printableLines(advice.note)), 2))
 	}
 	if advice.command != "" {
 		lines = append(lines, "  "+runLine(printable(advice.command)))
@@ -147,7 +153,11 @@ func (t *terminal) fail(err error) {
 
 func indent(s string) string { return "  " + strings.ReplaceAll(s, "\n", "\n  ") }
 
-func runLine(command string) string { return muted("Run") + columnGap + command }
+var placeholder = regexp.MustCompile(`<[^>]+>`)
+
+func runLine(command string) string {
+	return muted("Run") + columnGap + placeholder.ReplaceAllStringFunc(command, muted)
+}
 
 func sentence(s string) string {
 	r, size := utf8.DecodeRuneInString(s)
@@ -210,6 +220,7 @@ func (t *terminal) clearInterrupt() {
 
 type stages struct {
 	t    *terminal
+	hint string
 	stop func()
 
 	mu    sync.Mutex
@@ -233,7 +244,7 @@ func (s *stages) show(name string) {
 func (s *stages) status() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.name + ", " + clock(time.Since(s.since))
+	return s.name + ", " + clock(time.Since(s.since)) + s.hint
 }
 
 func (s *stages) end() {
@@ -255,9 +266,19 @@ func (e plainError) Error() string { return string(e) }
 type adviceError struct {
 	problem string
 	details []row
+	note    string
 	command string
 }
 
-func (e *adviceError) Error() string { return e.problem + e.suffix() }
+func (e *adviceError) Error() string { return e.problem + e.advice() }
 
-func (e *adviceError) suffix() string { return ". Run: " + e.command }
+func (e *adviceError) advice() string {
+	var s string
+	if e.note != "" {
+		s = ". " + sentence(e.note)
+	}
+	if e.command != "" {
+		s += ". Run: " + e.command
+	}
+	return s
+}

@@ -82,7 +82,8 @@ func TestCatalogRun(t *testing.T) {
 		want := `✗ Notes needs these answers
 
   TITLE  Enter a value.
-  COLOR  Choose one of the options. red, blue
+  COLOR  Choose one of the options.
+         red, blue
 
   Run  deployctl catalog run notes --set TITLE=<value> --set COLOR=<value>
 `

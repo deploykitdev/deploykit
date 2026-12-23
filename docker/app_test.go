@@ -1,8 +1,8 @@
 package docker_test
 
 import (
-	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os/exec"
@@ -58,7 +58,7 @@ func TestApp(t *testing.T) {
 		if err := app.Open(t.Context()); err == nil {
 			t.Error("a failed migration passed")
 		}
-		if !strings.Contains(logs.String(), "it broke") {
+		if !strings.Contains(logs.String(), "[migrate] it broke\n") {
 			t.Errorf("the failed service's logs aren't shown:\n%s", logs)
 		}
 		if err := app.Close(); err != nil {
@@ -94,7 +94,7 @@ func TestApp(t *testing.T) {
 		app, _ := newApp(t, newNotes("docker-test-timeout"))
 		app.StartTimeout = time.Nanosecond
 		err := app.Open(t.Context())
-		if err == nil || !strings.Contains(err.Error(), "the app took too long to start") {
+		if err == nil || !strings.Contains(err.Error(), "Notes didn't start within 1ns") {
 			t.Errorf("err=%v", err)
 		}
 	})
@@ -151,11 +151,11 @@ func newNotes(slug string) *deploykit.Template {
 	}
 }
 
-func newApp(tb testing.TB, t *deploykit.Template) (*docker.App, *bytes.Buffer) {
+func newApp(tb testing.TB, t *deploykit.Template) (*docker.App, *strings.Builder) {
 	tb.Helper()
 	app := docker.NewApp(t, map[string]string{"TITLE": "Mine"})
-	var logs bytes.Buffer
-	app.Logs = &logs
+	var logs strings.Builder
+	app.Logs = func(services []string, s string) { fmt.Fprintln(&logs, services, s) }
 	tb.Cleanup(func() {
 		if err := app.Close(); err != nil {
 			tb.Error(err)

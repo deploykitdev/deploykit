@@ -28,13 +28,18 @@ const (
 	shownLogLines = "30"
 )
 
-var errStartTimeout = errors.New("the app took too long to start")
+var errStartTimeout = errors.New("timed out")
+
+type StartError struct{ err error }
+
+func (e *StartError) Error() string { return e.err.Error() }
+func (e *StartError) Unwrap() error { return e.err }
 
 type App struct {
 	StartTimeout time.Duration
 	Stage        func(string)
 	Warn         func(string)
-	Logs         io.Writer
+	Logs         func(services []string, logs string)
 
 	template *deploykit.Template
 	answers  map[string]string
@@ -48,7 +53,7 @@ func NewApp(t *deploykit.Template, answers map[string]string) *App {
 		StartTimeout: 5 * time.Minute,
 		Stage:        func(string) {},
 		Warn:         func(string) {},
-		Logs:         io.Discard,
+		Logs:         func([]string, string) {},
 		template:     t,
 		answers:      answers,
 	}
@@ -90,7 +95,7 @@ func (a *App) Open(ctx context.Context) error {
 	defer cancel()
 	a.Stage("Starting " + a.template.Name)
 	if err := a.do(ctx, "up", "--detach"); err != nil {
-		return a.explain(ctx, fmt.Errorf("the app didn't start: %w", err))
+		return a.explain(ctx, err)
 	}
 	if err := a.waitForServices(ctx); err != nil {
 		return a.explain(ctx, err)
@@ -214,10 +219,10 @@ func (a *App) waitForServices(ctx context.Context) error {
 		}
 		if names := strings.Join(waiting, ", "); names != shown {
 			shown = names
-			a.Stage("Waiting for " + names)
+			a.Stage("Waiting for " + names + " to start")
 		}
 		if err := sleep(ctx); err != nil {
-			return fmt.Errorf("%w, still waiting for %s", err, shown)
+			return errors.New("still waiting for " + shown)
 		}
 	}
 }
@@ -274,7 +279,7 @@ func (a *App) waitForDomain(ctx context.Context, d deploykit.TemplateDomain) err
 			a.Stage(fmt.Sprintf("Waiting for %s, port %d %s", d.Container, d.Port, short))
 		}
 		if err := sleep(ctx); err != nil {
-			return fmt.Errorf("%w: %s", err, problem)
+			return errors.New(problem)
 		}
 	}
 }
@@ -292,9 +297,11 @@ func (a *App) explain(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return err
 	}
-	if errors.Is(context.Cause(ctx), errStartTimeout) && !errors.Is(err, errStartTimeout) {
-		err = fmt.Errorf("%w (%w)", errStartTimeout, err)
+	failed := a.template.Name + " didn't start"
+	if errors.Is(context.Cause(ctx), errStartTimeout) {
+		failed += " within " + shortDuration(a.StartTimeout)
 	}
+	err = &StartError{fmt.Errorf("%s: %w", failed, err)}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	states, statesErr := a.states(ctx)
@@ -313,11 +320,23 @@ func (a *App) explain(ctx context.Context, err error) error {
 		crashed = running
 	}
 	if len(crashed) > 0 {
-		cmd := a.compose(ctx, append([]string{"logs", "--no-color", "--tail", shownLogLines}, crashed...)...)
-		cmd.Stdout = a.Logs
-		cmd.Run()
+		args := []string{"logs", "--no-color", "--tail", shownLogLines}
+		if len(crashed) == 1 {
+			args = append(args, "--no-log-prefix")
+		}
+		if logs, _ := a.compose(ctx, append(args, crashed...)...).Output(); len(bytes.TrimSpace(logs)) > 0 {
+			a.Logs(crashed, string(bytes.TrimSpace(logs)))
+		}
 	}
 	return err
+}
+
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	return s
 }
 
 func findPorts(t *deploykit.Template) (map[string]string, error) {

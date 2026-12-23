@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -142,19 +141,21 @@ func runCatalogRun(ctx context.Context, args []string, stdout, stderr *terminal)
 
 func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test bool, stdout, stderr *terminal) error {
 	var warnings []string
-	var logs bytes.Buffer
-	progress := &stages{t: stderr}
+	progress := &stages{t: stderr, hint: ". Ctrl-C to stop."}
 	app.Stage = progress.show
 	app.Warn = func(s string) { warnings = append(warnings, s) }
-	app.Logs = &logs
+	app.Logs = func(services []string, logs string) {
+		progress.end()
+		stderr.block(muted("Last logs of " + strings.Join(services, ", ")))
+		stderr.block(printableLines(logs))
+	}
 
 	err := app.Open(ctx)
 	progress.end()
 	for _, w := range warnings {
 		stderr.warn(w)
 	}
-	switch {
-	case err == nil:
+	if err == nil {
 		printRunning(stdout, app, t)
 		if !test {
 			stdout.block(muted("Logs") + columnGap + "docker compose -p " + app.Project() + " logs -f")
@@ -162,19 +163,24 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 			<-ctx.Done()
 			stdout.clearInterrupt()
 		}
-	case ctx.Err() != nil:
-		err = plainError("stopped before " + t.Name + " had started")
-	case logs.Len() > 0:
-		stderr.block(muted(printableLines(strings.TrimSpace(logs.String()))))
 	}
 
+	stoppedEarly := err != nil && ctx.Err() != nil
+	progress.hint = ""
 	closeErr := app.Close()
 	progress.end()
-	if err == nil && closeErr == nil {
-		stdout.success(t.Name + " and its data are removed")
-	}
 	if closeErr != nil {
-		err = errors.Join(err, closeErr)
+		return errors.Join(err, closeErr)
+	}
+	removed := t.Name + " and its data are removed"
+	var failedStart *docker.StartError
+	switch {
+	case err == nil:
+		stdout.success(removed)
+	case stoppedEarly:
+		return plainError("stopped. " + removed)
+	case errors.As(err, &failedStart):
+		return &adviceError{problem: err.Error(), note: removed}
 	}
 	return err
 }
@@ -182,7 +188,7 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 func errAnswers(t *deploykit.Template, err error) error {
 	advice := &adviceError{problem: t.Name + " needs these answers", command: "deployctl catalog run " + t.Slug}
 	for _, f := range deploykit.ErrorFields(err) {
-		advice.details = append(advice.details, row{f.Field, f.Message() + muted(describeQuestion(t, f.Field))})
+		advice.details = append(advice.details, row{f.Field, strings.TrimSpace(f.Message() + "\n" + muted(describeQuestion(t, f.Field)))})
 		advice.command += " --set " + f.Field + "=<value>"
 	}
 	return advice
@@ -196,7 +202,7 @@ func describeQuestion(t *deploykit.Template, name string) string {
 	var hint string
 	ask := t.Variables[i].Ask
 	if !strings.EqualFold(ask.Label, name) {
-		hint = " " + ask.Label
+		hint = ask.Label
 	}
 	if len(ask.Options) == 0 {
 		return hint
@@ -206,9 +212,9 @@ func describeQuestion(t *deploykit.Template, name string) string {
 		values = append(values, o.Value)
 	}
 	if hint != "" {
-		hint += ":"
+		hint += ": "
 	}
-	return hint + " " + strings.Join(values, ", ")
+	return hint + strings.Join(values, ", ")
 }
 
 func printRunning(w *terminal, app *docker.App, t *deploykit.Template) {

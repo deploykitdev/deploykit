@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,8 +23,8 @@ const defaultContext = "default"
 func runLogin(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr *terminal) error {
 	fs := newFlags("login", "[url]", "Log in to a deploykit. You approve the login in its dashboard.")
 	contextFlag := fs.String("context", "", "Save this login under a `name`, to keep several")
-	withToken := fs.Bool("with-token", false, "Read a token, typed or piped in, instead of approving")
-	insecureHTTP := fs.Bool("insecure-http", false, "Allow plain HTTP to a public address, which others can read")
+	withToken := fs.Bool("with-token", false, "Read a token made in the dashboard, typed or piped in")
+	insecureHTTP := fs.Bool("insecure-http", false, "Allow public plain HTTP, where others can read your token")
 	urls, err := fs.parse(args, stdout)
 	if err != nil {
 		return err
@@ -82,7 +83,7 @@ func runLogin(ctx context.Context, args []string, getenv func(string) string, st
 
 func chooseLoginPlace(c *config, urls []string, name string) (target, error) {
 	if len(urls) == 0 && len(c.Contexts) == 0 {
-		return target{}, &adviceError{problem: "which deploykit? Give its address", command: "deployctl login https://deploykit.example.com"}
+		return target{}, &adviceError{problem: "which deploykit?", note: "give its address", command: "deployctl login <url>"}
 	}
 	if len(urls) == 0 {
 		return savedTarget(c, name)
@@ -118,7 +119,7 @@ func contextFor(c *config, url string) (string, error) {
 	case 1:
 		return names[0], nil
 	case 0:
-		return "", &adviceError{problem: "you are logged in to another deploykit already. Name this one to keep both", command: "deployctl login " + url + " --context <name>"}
+		return "", &adviceError{problem: "you are already logged in to " + c.Contexts[cmp.Or(c.Current, c.names()[0])].URL, note: "name this one to keep both", command: "deployctl login " + url + " --context <name>"}
 	default:
 		return "", fmt.Errorf("several contexts are at %s: choose one with --context, from %s", url, strings.Join(names, ", "))
 	}
@@ -126,7 +127,7 @@ func contextFor(c *config, url string) (string, error) {
 
 func checkSameURL(c *config, name, url string) error {
 	if saved, ok := c.Contexts[name]; ok && saved.URL != url {
-		return &adviceError{problem: fmt.Sprintf("context %s is at %s. Choose another name, or log out of it first", name, saved.URL), command: "deployctl logout --context " + name}
+		return &adviceError{problem: fmt.Sprintf("context %s is at %s", name, saved.URL), note: "choose another name, or log out of it first", command: "deployctl logout --context " + name}
 	}
 	return nil
 }
@@ -146,12 +147,12 @@ func approveInDashboard(ctx context.Context, l login, stdout *terminal) (string,
 	client := l.client()
 	started, err := client.StartDeviceLogin(ctx, deviceName())
 	if http.APIErrorCode(err) == deploykit.ENOTFOUND {
-		return "", errors.New("this deploykit is too old to approve a login in its dashboard: update it, or use --with-token")
+		return "", &adviceError{problem: "this deploykit is too old to approve a login in its dashboard", note: "update it, or use --with-token"}
 	}
 	if err != nil {
 		return "", err
 	}
-	stdout.block("Open this page to approve the login:", l.URL+"/device?code="+url.QueryEscape(started.Code))
+	stdout.block("Open this page to approve the login", strong(l.URL+"/device?code="+url.QueryEscape(started.Code)))
 	stdout.block("Check that it shows  " + strong(printable(started.Code)))
 	deadline := time.Now().Add(started.Lifetime)
 	stopWaiting := stdout.wait(func() string {
@@ -201,7 +202,7 @@ func readToken(ctx context.Context, stdin io.Reader, stderr *terminal) (string, 
 	var line string
 	var err error
 	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		fmt.Fprint(stderr, "\n"+stderr.margin+"Token  ")
+		fmt.Fprint(stderr, "\n"+stderr.margin+"Paste your token, it stays hidden: ")
 		line, err = readHidden(ctx, int(f.Fd()))
 		fmt.Fprintln(stderr)
 	} else {
@@ -215,7 +216,7 @@ func readToken(ctx context.Context, stdin io.Reader, stderr *terminal) (string, 
 	}
 	token := strings.TrimSpace(line)
 	if !deploykit.IsAccessTokenSecret(token) {
-		return "", errors.New("that isn't a deploykit token. Make one in the dashboard, under API tokens")
+		return "", &adviceError{problem: "that isn't a deploykit token", note: "make one in the dashboard, under API tokens"}
 	}
 	return token, nil
 }
@@ -244,7 +245,7 @@ func readHidden(ctx context.Context, fd int) (string, error) {
 
 func explainPublicHTTP(err error) error {
 	if errors.As(err, &http.PublicHTTPError{}) {
-		return fmt.Errorf("%w. Use an https:// address, or log in with --insecure-http to allow it", err)
+		return &adviceError{problem: err.Error(), note: "use an https:// address, or log in with --insecure-http to allow it"}
 	}
 	return err
 }
