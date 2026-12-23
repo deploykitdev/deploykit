@@ -1,0 +1,29 @@
+manifest: 1
+
+name: Chatwoot
+tagline: Customer support chat, email and social inboxes in one place.
+category: communication
+version: 4.19.1
+license: MIT
+links:
+  source: https://github.com/chatwoot/chatwoot
+
+recommended_memory: 4GB
+
+domains:
+  web: { service: rails, port: 3000 }
+
+needs:
+  db: { postgres: 16, extensions: [vector, pg_stat_statements], about: "Conversations, contacts and accounts" }
+
+variables:
+  FRONTEND_URL: { from: domains.web.url }
+  SECRET_KEY_BASE: { generate: hex, bytes: 64 }
+  DB_HOST: { from: needs.db.host }
+  DB_PORT: { from: needs.db.port }
+  DB_NAME: { from: needs.db.name }
+  DB_USER: { from: needs.db.user }
+  DB_PASSWORD: { from: needs.db.password }
+
+services:
+  redis: { kind: redis }

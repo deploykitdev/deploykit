@@ -1,0 +1,16 @@
+services:
+  minio:
+    image: pgsty/silo:RELEASE.2026-10-15T00-00-00Z
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_SERVER_URL: ${API_URL}
+      MINIO_BROWSER_REDIRECT_URL: ${CONSOLE_URL}
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: ${ROOT_PASSWORD}
+    volumes:
+      - data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+
+volumes:
+  data:

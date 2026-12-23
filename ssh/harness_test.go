@@ -1,0 +1,524 @@
+package ssh
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"log/slog"
+	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/deploykitdev/deploykit"
+)
+
+var loopback = netip.MustParseAddr("127.0.0.1")
+
+var (
+	org   = deploykit.NewID[deploykit.Organization](&deploykit.IDGenerator{}, time.Now())
+	other = deploykit.NewID[deploykit.Organization](&deploykit.IDGenerator{}, time.Now())
+)
+
+const testClientHeader = "X-Test-Client"
+
+type testDeploykit struct {
+	*AgentService
+	st   *store
+	url  string
+	stop func()
+}
+
+func newDeploykit(t *testing.T, st *store, keys deploykit.Keyring) *testDeploykit {
+	return newDeploykitAt(t, st, keys, "127.0.0.1:"+strconv.Itoa(freePort(t)))
+}
+
+func newDeploykitAt(t *testing.T, st *store, keys deploykit.Keyring, addr string) *testDeploykit {
+	t.Helper()
+	s := NewAgentService(keys, st, st, st, st)
+	s.Keepalive = time.Second
+	s.DialAfter = time.Hour
+	s.Logger = testLogger(t)
+	s.Builds = testBuilds()
+	s.Version = "1.0.0"
+	s.Client = func(r *http.Request) string {
+		if c := r.Header.Get(testClientHeader); c != "" {
+			return c
+		}
+		return client(r.RemoteAddr)
+	}
+	var l net.Listener
+	var err error
+	for range 50 {
+		if l, err = net.Listen("tcp", addr); err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(s.Handler())
+	srv.Listener = l
+	srv.Start()
+	s.URL = srv.URL
+	if err := s.Open(); err != nil {
+		srv.Close()
+		t.Fatal(err)
+	}
+	d := &testDeploykit{AgentService: s, st: st, url: srv.URL}
+	var once sync.Once
+	d.stop = func() {
+		once.Do(func() {
+			srv.CloseClientConnections()
+			srv.Close()
+			s.Close()
+		})
+	}
+	t.Cleanup(d.stop)
+	return d
+}
+
+func testBuilds() map[string]*io.SectionReader {
+	build := "build " + runtime.GOARCH
+	return map[string]*io.SectionReader{runtime.GOARCH: io.NewSectionReader(strings.NewReader(build), 0, int64(len(build)))}
+}
+
+func (d *testDeploykit) addr() string { return strings.TrimPrefix(d.url, "http://") }
+
+func testLogger(t *testing.T) *slog.Logger {
+	if testing.Verbose() {
+		return slog.New(slog.NewTextHandler(os.Stderr, nil)).With("test", t.Name())
+	}
+	return slog.New(slog.DiscardHandler)
+}
+
+func (d *testDeploykit) newServer(t *testing.T, srv *deploykit.Server) (*deploykit.Server, string) {
+	t.Helper()
+	if srv == nil {
+		srv = &deploykit.Server{}
+	}
+	srv.Name = "s" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if err := d.CreateServer(context.Background(), org, srv); err != nil {
+		t.Fatal(err)
+	}
+	in, err := d.Install(srv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv, in.Join
+}
+
+type testAgent struct {
+	*Agent
+	paths   Paths
+	machine *fakeMachine
+	jobs    *fakeJobs
+	updater *fakeUpdater
+	metrics *fakeMetrics
+}
+
+func newAgent(t *testing.T, join string, edit func(*config)) *testAgent {
+	t.Helper()
+	dir := t.TempDir()
+	return newAgentAt(t, Paths{
+		Config:         filepath.Join(dir, "config.json"),
+		Key:            filepath.Join(dir, "agent_key"),
+		AuthorizedKeys: filepath.Join(dir, "authorized_keys"),
+		SSHCarrier:     filepath.Join(dir, "ssh-carrier"),
+		Bin:            "/usr/local/bin/deploykit-agent",
+	}, join, edit)
+}
+
+func newAgentAt(t *testing.T, p Paths, join string, edit func(*config)) *testAgent {
+	t.Helper()
+	a := agentOn(t, p, &fakeMachine{}, newFakeJobs(), &fakeUpdater{})
+	if err := a.Setup(context.Background(), join); err != nil {
+		t.Fatal(err)
+	}
+	if edit != nil {
+		cfg, err := loadConfig(p.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		edit(cfg)
+		if err := a.saveConfig(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return a
+}
+
+func agentOn(t *testing.T, p Paths, m *fakeMachine, j *fakeJobs, u *fakeUpdater) *testAgent {
+	metrics := &fakeMetrics{}
+	a := NewAgent(p, "0.0.1-test", m, j, u, metrics)
+	a.Logger = testLogger(t)
+	a.HandshakeTimeout = 5 * time.Second
+	return &testAgent{Agent: a, paths: p, machine: m, jobs: j, updater: u, metrics: metrics}
+}
+
+func (a *testAgent) run(t *testing.T) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		a.Run(ctx)
+		close(done)
+	}()
+	var once sync.Once
+	stop = func() { once.Do(func() { cancel(); <-done }) }
+	t.Cleanup(stop)
+	return stop
+}
+
+func (a *testAgent) pins(t *testing.T) []string {
+	t.Helper()
+	cfg, err := loadConfig(a.paths.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pinIDs(cfg.Pins)
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if cond() {
+			return
+		}
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	for range testPorts {
+		port := firstTestPort + (os.Getpid()+int(portsTried.Add(1)))%testPorts
+		if l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port)); err == nil {
+			l.Close()
+			return port
+		}
+	}
+	t.Fatal("no free port")
+	return 0
+}
+
+// The kernel gives outgoing connections ports from 32768 on Linux and
+// 49152 on macOS (net.ipv4.ip_local_port_range, net.inet.ip.portrange.first).
+const (
+	firstTestPort = 20000
+	testPorts     = 12000
+)
+
+var portsTried atomic.Int64
+
+func dialable(port int) bool {
+	c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if err == nil {
+		c.Close()
+	}
+	return err == nil
+}
+
+// shortDir is a temporary directory with a path short enough for a unix
+// socket on macOS.
+func shortDir(t *testing.T) string {
+	dir, err := os.MkdirTemp("", "dk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+type fakeMachine struct {
+	mu    sync.Mutex
+	execs [][]string
+
+	putErr func(path string) error
+}
+
+func (m *fakeMachine) Info(context.Context) (*deploykit.AgentInfo, error) {
+	return &deploykit.AgentInfo{Hostname: "test", OS: "Test OS", Kernel: "1.0", Arch: runtime.GOARCH}, nil
+}
+
+func (m *fakeMachine) Exec(ctx context.Context, argv []string, stdout, stderr io.Writer) (int, error) {
+	m.mu.Lock()
+	m.execs = append(m.execs, argv)
+	m.mu.Unlock()
+	if len(argv) == 0 {
+		return 0, deploykit.Errorf(deploykit.EINVALID, "Give a command to run.")
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		return 0, err
+	}
+	return cmd.ProcessState.ExitCode(), nil
+}
+
+func (m *fakeMachine) execCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.execs)
+}
+
+func (m *fakeMachine) Put(_ context.Context, u *deploykit.Upload) error {
+	if m.putErr != nil {
+		if err := m.putErr(u.Path); err != nil {
+			return err
+		}
+	}
+	b, err := io.ReadAll(io.LimitReader(u.Body, u.Size+1))
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(b)
+	if int64(len(b)) != u.Size || hex.EncodeToString(sum[:]) != u.SHA256 {
+		return deploykit.Errorf(deploykit.EINVALID, "The file doesn't match its size and SHA-256.")
+	}
+	mode := u.Mode
+	if mode == 0 {
+		mode = 0o644
+	}
+	tmp := u.Path + ".tmp"
+	if err := os.WriteFile(tmp, b, mode); err != nil {
+		return err
+	}
+	return os.Rename(tmp, u.Path)
+}
+
+type fakeJobs struct {
+	mu      sync.Mutex
+	jobs    map[deploykit.JobID]*fakeJob
+	changed chan struct{}
+	starts  int
+}
+
+type fakeJob struct {
+	argv   []string
+	output bytes.Buffer
+	status deploykit.JobStatus
+}
+
+func newFakeJobs() *fakeJobs {
+	return &fakeJobs{jobs: map[deploykit.JobID]*fakeJob{}, changed: make(chan struct{})}
+}
+
+func (f *fakeJobs) StartJob(_ context.Context, id deploykit.JobID, argv []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.jobs[id]; ok {
+		return nil
+	}
+	f.starts++
+	f.jobs[id] = &fakeJob{argv: argv, status: deploykit.JobStatus{State: deploykit.JobRunning, StartedAt: time.Now()}}
+	f.signal()
+	return nil
+}
+
+func (f *fakeJobs) signal() {
+	close(f.changed)
+	f.changed = make(chan struct{})
+}
+
+func (f *fakeJobs) write(id deploykit.JobID, s string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.jobs[id].output.WriteString(s)
+	f.signal()
+}
+
+func (f *fakeJobs) omit(id deploykit.JobID, n int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.jobs[id].status.OutputOmitted = n
+}
+
+func (f *fakeJobs) finish(id deploykit.JobID, code int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	j := f.jobs[id]
+	j.status.State = deploykit.JobSucceeded
+	if code != 0 {
+		j.status.State = deploykit.JobFailed
+	}
+	j.status.ExitCode, j.status.EndedAt = &code, time.Now()
+	f.signal()
+}
+
+func (f *fakeJobs) has(id deploykit.JobID) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.jobs[id]
+	return ok
+}
+
+func (f *fakeJobs) startCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.starts
+}
+
+func (f *fakeJobs) AttachJob(ctx context.Context, id deploykit.JobID, offset int64, follow bool, w io.Writer) (*deploykit.JobStatus, error) {
+	for {
+		f.mu.Lock()
+		j, ok := f.jobs[id]
+		if !ok {
+			f.mu.Unlock()
+			return nil, deploykit.Errorf(deploykit.ENOTFOUND, "The server has no record of the job.")
+		}
+		out, st, ch := bytes.Clone(j.output.Bytes()), j.status, f.changed
+		f.mu.Unlock()
+		if offset < int64(len(out)) {
+			n, err := w.Write(out[offset:])
+			offset += int64(n)
+			if err != nil {
+				return nil, err
+			}
+		}
+		st.Offset = offset
+		if !follow || st.State.Done() {
+			return &st, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-ch:
+		}
+	}
+}
+
+func (f *fakeJobs) CancelJob(_ context.Context, id deploykit.JobID) (*deploykit.JobStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	j, ok := f.jobs[id]
+	if !ok {
+		return nil, deploykit.Errorf(deploykit.ENOTFOUND, "The server has no record of the job.")
+	}
+	if !j.status.State.Done() {
+		j.status.State, j.status.EndedAt = deploykit.JobCancelled, time.Now()
+	}
+	f.signal()
+	st := j.status
+	return &st, nil
+}
+
+func (f *fakeJobs) FindJobs(context.Context) ([]deploykit.JobID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Collect(maps.Keys(f.jobs)), nil
+}
+
+func (f *fakeJobs) DeleteJob(_ context.Context, id deploykit.JobID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if j, ok := f.jobs[id]; ok && !j.status.State.Done() {
+		return deploykit.Errorf(deploykit.ECONFLICT, "The job is still running.")
+	}
+	delete(f.jobs, id)
+	return nil
+}
+
+type fakeUpdater struct {
+	mu        sync.Mutex
+	versions  []string
+	builds    [][]byte
+	confirmed int
+	err       error
+}
+
+func (u *fakeUpdater) Upgrade(_ context.Context, version string, build *deploykit.AgentBuild, _ time.Duration) error {
+	b, err := io.ReadAll(io.LimitReader(build.Body, build.Size))
+	if err != nil {
+		return err
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.err != nil {
+		return u.err
+	}
+	u.versions = append(u.versions, version)
+	u.builds = append(u.builds, b)
+	return nil
+}
+
+func (u *fakeUpdater) Confirm() error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.confirmed++
+	return nil
+}
+
+func (u *fakeUpdater) confirmations() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.confirmed
+}
+
+type fakeMetrics struct {
+	mu      sync.Mutex
+	live    []*deploykit.ServerMetrics
+	minutes []*deploykit.ServerMetrics
+	reads   int
+}
+
+func (m *fakeMetrics) record(minutes ...time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, at := range minutes {
+		m.minutes = append(m.minutes, fullMetrics(at))
+	}
+}
+
+func fullMetrics(at time.Time) *deploykit.ServerMetrics {
+	const most = 1 << 60
+	return &deploykit.ServerMetrics{
+		Time: at, Samples: 30, Cores: 128, CPU: 0.1234, CPUPeak: 0.9876,
+		MemoryUsed: most + 1, MemoryPeak: most + 2, MemoryTotal: most + 3,
+		DiskUsed: most + 4, DiskTotal: most + 5,
+		NetworkInPerSecond: most + 6, NetworkInPerSecondPeak: most + 7, NetworkOutPerSecond: most + 8, NetworkOutPerSecondPeak: most + 9,
+	}
+}
+
+func (m *fakeMetrics) LiveMetrics(after time.Time) []*deploykit.ServerMetrics {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	last := slices.IndexFunc(m.live, func(s *deploykit.ServerMetrics) bool { return s.Time.Equal(after) })
+	return slices.Clone(m.live[last+1:])
+}
+
+func (m *fakeMetrics) FinishedMetricMinutes(after, until time.Time, limit int) []*deploykit.ServerMetrics {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reads++
+	var found []*deploykit.ServerMetrics
+	for _, minute := range m.minutes {
+		if minute.Time.After(after) && !minute.Time.After(until) && len(found) < limit {
+			found = append(found, minute)
+		}
+	}
+	return found
+}
+
+func (m *fakeMetrics) readCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.reads
+}

@@ -1,0 +1,31 @@
+manifest: 1
+
+name: Outline
+tagline: A fast wiki and knowledge base for your team.
+category: developer-tools
+version: 1.13.0
+license: BUSL-1.1
+links:
+  source: https://github.com/outline/outline
+
+recommended_memory: 1GB
+
+domains:
+  web: { service: outline, port: 3000 }
+
+needs:
+  db: { postgres: 16, about: "Documents, people and permissions" }
+
+variables:
+  URL: { from: domains.web.url }
+  DATABASE_URL: { from: needs.db.url }
+  SECRET_KEY: { generate: hex, bytes: 32 }
+  UTILS_SECRET: { generate: hex, bytes: 32 }
+  OIDC_CLIENT_ID: { ask: { label: Client ID, group: Log in with OpenID Connect, optional: true } }
+  OIDC_CLIENT_SECRET: { ask: { label: Client secret, type: password, group: Log in with OpenID Connect, optional: true } }
+  OIDC_AUTH_URI: { ask: { label: Authorization URL, group: Log in with OpenID Connect, optional: true } }
+  OIDC_TOKEN_URI: { ask: { label: Token URL, group: Log in with OpenID Connect, optional: true } }
+  OIDC_USERINFO_URI: { ask: { label: User info URL, group: Log in with OpenID Connect, optional: true } }
+
+services:
+  redis: { kind: redis }

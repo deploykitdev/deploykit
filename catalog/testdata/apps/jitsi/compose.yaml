@@ -1,0 +1,56 @@
+services:
+  web:
+    image: ghcr.io/jitsi/web:stable-11509
+    environment:
+      XMPP_SERVER: prosody
+      PUBLIC_URL: ${URL}
+      JICOFO_AUTH_PASSWORD: ${JICOFO_PASSWORD}
+      JVB_AUTH_PASSWORD: ${JVB_PASSWORD}
+      XMPP_BOSH_URL_BASE: http://prosody:5280
+      DISABLE_HTTPS: "1"
+      ENABLE_LETSENCRYPT: "0"
+      ENABLE_HTTP_REDIRECT: "0"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000"]
+    depends_on:
+      prosody: { condition: service_healthy }
+
+  prosody:
+    image: ghcr.io/jitsi/prosody:stable-11509
+    environment:
+      XMPP_SERVER: prosody
+      PUBLIC_URL: ${URL}
+      JICOFO_AUTH_PASSWORD: ${JICOFO_PASSWORD}
+      JVB_AUTH_PASSWORD: ${JVB_PASSWORD}
+    volumes:
+      - prosody:/config
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:5280/http-bind"]
+
+  jicofo:
+    image: ghcr.io/jitsi/jicofo:stable-11509
+    environment:
+      XMPP_SERVER: prosody
+      PUBLIC_URL: ${URL}
+      JICOFO_AUTH_PASSWORD: ${JICOFO_PASSWORD}
+      JVB_AUTH_PASSWORD: ${JVB_PASSWORD}
+      JICOFO_ENABLE_HEALTH_CHECKS: "1"
+    depends_on:
+      prosody: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8888/about/health"]
+
+  jvb:
+    image: ghcr.io/jitsi/jvb:stable-11509
+    environment:
+      XMPP_SERVER: prosody
+      PUBLIC_URL: ${URL}
+      JICOFO_AUTH_PASSWORD: ${JICOFO_PASSWORD}
+      JVB_AUTH_PASSWORD: ${JVB_PASSWORD}
+    depends_on:
+      prosody: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/about/health"]
+
+volumes:
+  prosody:

@@ -1,0 +1,28 @@
+manifest: 1
+
+name: Ghost
+tagline: Publishing and newsletters for independent writers.
+category: cms
+version: 6.85.0
+license: MIT
+links:
+  source: https://github.com/TryGhost/Ghost
+
+recommended_memory: 1GB
+
+domains:
+  web: { service: ghost, port: 2368 }
+
+needs:
+  db: { mysql: 8.4, about: "Posts, members and settings" }
+
+variables:
+  URL: { from: domains.web.url }
+  DB_HOST: { from: needs.db.host }
+  DB_PORT: { from: needs.db.port }
+  DB_NAME: { from: needs.db.name }
+  DB_USER: { from: needs.db.user }
+  DB_PASSWORD: { from: needs.db.password }
+
+next:
+  - { title: Create your account, text: Open /ghost to make the owner's account., open: web }

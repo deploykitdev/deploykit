@@ -1,0 +1,40 @@
+x-nextcloud: &nextcloud
+  image: nextcloud:35.0.3-apache
+  volumes:
+    - html:/var/www/html
+  environment:
+    POSTGRES_HOST: ${DB_HOST}:${DB_PORT}
+    POSTGRES_DB: ${DB_NAME}
+    POSTGRES_USER: ${DB_USER}
+    POSTGRES_PASSWORD: ${DB_PASSWORD}
+    REDIS_HOST: redis
+    NEXTCLOUD_TRUSTED_DOMAINS: ${HOST}
+    NEXTCLOUD_ADMIN_USER: admin
+    NEXTCLOUD_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    OVERWRITEPROTOCOL: ${SCHEME}
+    OVERWRITECLIURL: ${URL}
+
+services:
+  nextcloud:
+    <<: *nextcloud
+    depends_on:
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -H 'Host: localhost' http://127.0.0.1/status.php | grep -q '\"installed\":true'"]
+      start_period: 3m
+
+  cron:
+    <<: *nextcloud
+    entrypoint: ["/cron.sh"]
+    depends_on:
+      nextcloud: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q crond /proc/1/cmdline"]
+
+  redis:
+    image: redis:7.4-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+
+volumes:
+  html:

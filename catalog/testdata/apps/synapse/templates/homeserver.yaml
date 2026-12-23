@@ -1,0 +1,26 @@
+server_name: "${SERVER_NAME}"
+public_baseurl: "${URL}/"
+listeners:
+  - port: 8008
+    type: http
+    tls: false
+    x_forwarded: true
+    bind_addresses: ["0.0.0.0"]
+    resources:
+      - names: [client, federation]
+database:
+  name: psycopg2
+  args:
+    host: "${DB_HOST}"
+    port: ${DB_PORT}
+    dbname: "${DB_NAME}"
+    user: "${DB_USER}"
+    password: "${DB_PASSWORD}"
+media_store_path: /data/media_store
+signing_key_path: /data/signing.key
+registration_shared_secret: "${REGISTRATION_SECRET}"
+macaroon_secret_key: "${MACAROON_SECRET}"
+form_secret: "${FORM_SECRET}"
+report_stats: false
+trusted_key_servers:
+  - server_name: matrix.org

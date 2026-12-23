@@ -1,0 +1,116 @@
+package ssh
+
+import (
+	"context"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/deploykitdev/deploykit"
+)
+
+func minutesFrom(start time.Time, n int) []time.Time {
+	minutes := make([]time.Time, n)
+	for i := range minutes {
+		minutes[i] = start.Add(time.Duration(i) * time.Minute)
+	}
+	return minutes
+}
+
+func newMetricDeploykit(t *testing.T) (*testDeploykit, *deploykit.Server, *testAgent) {
+	t.Helper()
+	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+	d.MetricInterval = 20 * time.Millisecond
+	srv, join := d.newServer(t, nil)
+	return d, srv, newAgent(t, join, nil)
+}
+
+func TestAgentService_CollectsMetrics(t *testing.T) {
+	t.Parallel()
+	d, srv, a := newMetricDeploykit(t)
+	now := time.Now().UTC().Truncate(time.Minute)
+	stored := func(want ...time.Time) func() bool {
+		return func() bool { return slices.EqualFunc(d.st.minuteTimes(srv.ID), want, time.Time.Equal) }
+	}
+
+	outage := minutesFrom(now.Add(-24*time.Hour), 2*maxMetricMinutes+7)
+	a.metrics.record(outage...)
+	stop := a.run(t)
+	waitFor(t, "a long outage's minutes, over several pages", stored(outage...))
+	d.st.mu.Lock()
+	first := d.st.minutes[srv.ID][0]
+	d.st.mu.Unlock()
+	if want := fullMetrics(outage[0]); !reflect.DeepEqual(first, want) {
+		t.Errorf("stored %+v, want %+v", first, want)
+	}
+
+	next := now.Add(-2 * time.Minute)
+	a.metrics.record(next)
+	waitFor(t, "the next minute, on the same session", stored(append(outage, next)...))
+
+	stop()
+	waitFor(t, "the session's end", func() bool { return !d.status(org, srv.ID).Connected })
+	missed := now.Add(-time.Minute)
+	a.metrics.record(missed)
+	b := agentOn(t, a.paths, &fakeMachine{}, newFakeJobs(), &fakeUpdater{})
+	b.metrics.record(append(slices.Clone(outage), next, missed)...)
+	b.run(t)
+	waitFor(t, "the minute missed while disconnected, once", stored(append(outage, next, missed)...))
+}
+
+func TestAgentService_CollectsNoMinuteOutOfRange(t *testing.T) {
+	t.Parallel()
+	d, srv, a := newMetricDeploykit(t)
+	now := time.Now().UTC().Truncate(time.Minute)
+	good := now.Add(-time.Minute)
+	a.metrics.record(now.Add(-8*24*time.Hour), good, now.Add(2*time.Hour))
+	a.run(t)
+	waitFor(t, "several collections", func() bool { return a.metrics.readCount() > 5 })
+	if got := d.st.minuteTimes(srv.ID); len(got) != 1 || !got[0].Equal(good) {
+		t.Fatalf("stored %v, want %s alone: not the one older than a week, nor the future one", got, good)
+	}
+}
+
+func TestAgentService_RefusesMinutesOutOfTurn(t *testing.T) {
+	t.Parallel()
+	d, srv, a := newMetricDeploykit(t)
+	now := time.Now().UTC().Truncate(time.Minute)
+	a.metrics.record(now.Add(-2*time.Minute), now.Add(-2*time.Minute))
+	a.run(t)
+	waitFor(t, "several collections", func() bool { return a.metrics.readCount() > 5 })
+	if got := d.st.minuteTimes(srv.ID); len(got) != 0 {
+		t.Fatalf("stored %v from an agent that repeats a minute, want none", got)
+	}
+}
+
+func TestAgentService_LiveMetrics(t *testing.T) {
+	t.Parallel()
+	d, srv, a := newMetricDeploykit(t)
+	ctx := context.Background()
+	if _, err := d.LiveMetrics(ctx, org, srv.ID, time.Time{}); deploykit.ErrorCode(err) != deploykit.ECONFLICT {
+		t.Fatalf("disconnected: %v, want ECONFLICT", err)
+	}
+	for i := range deploykit.LiveMetricSamples {
+		a.metrics.live = append(a.metrics.live, fullMetrics(time.Now().UTC().Round(0).Add(time.Duration(i)*2*time.Second)))
+	}
+	a.run(t)
+	waitFor(t, "a session", func() bool { return d.status(org, srv.ID).Connected })
+
+	live, err := d.LiveMetrics(ctx, org, srv.ID, time.Time{})
+	if err != nil || !reflect.DeepEqual(live.Samples, a.metrics.live) {
+		t.Fatalf("live: %d samples, %v; want the agent's %d as they were", len(live.Samples), err, len(a.metrics.live))
+	}
+	last := a.metrics.live[len(a.metrics.live)-2:]
+	if next, err := d.LiveMetrics(ctx, org, srv.ID, last[0].Time); err != nil || !reflect.DeepEqual(next.Samples, last[1:]) {
+		t.Errorf("after the one before last: %v, %v; want the last", next, err)
+	}
+	if live.ClockOffset.Abs() > 5*time.Second {
+		t.Errorf("ClockOffset=%s on the same clock", live.ClockOffset)
+	}
+	for _, orgID := range []deploykit.OrganizationID{other, {}} {
+		if _, err := d.LiveMetrics(ctx, orgID, srv.ID, time.Time{}); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
+			t.Errorf("org %q: %v, want ENOTFOUND", orgID, err)
+		}
+	}
+}

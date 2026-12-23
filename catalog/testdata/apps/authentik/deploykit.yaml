@@ -1,0 +1,30 @@
+manifest: 1
+
+name: authentik
+tagline: Single sign-on for all your apps.
+category: security
+version: 2026.8.5
+license: MIT
+links:
+  source: https://github.com/goauthentik/authentik
+
+recommended_memory: 2GB
+
+domains:
+  web: { service: server, port: 9000 }
+
+needs:
+  db: { postgres: 16, about: "People, groups and apps" }
+
+variables:
+  SECRET_KEY: { generate: base64, bytes: 60 }
+  ADMIN_EMAIL: { ask: { label: Admin email, type: email, once: true } }
+  ADMIN_PASSWORD: { generate: password }
+  DB_HOST: { from: needs.db.host }
+  DB_PORT: { from: needs.db.port }
+  DB_NAME: { from: needs.db.name }
+  DB_USER: { from: needs.db.user }
+  DB_PASSWORD: { from: needs.db.password }
+
+next:
+  - { title: Log in, text: The user is akadmin., open: web, show: [ADMIN_PASSWORD] }

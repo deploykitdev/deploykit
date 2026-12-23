@@ -1,0 +1,12 @@
+services:
+  mc:
+    image: itzg/minecraft-server:2026.11.0
+    environment:
+      EULA: ${EULA}
+      MOTD: ${MOTD}
+      MAX_PLAYERS: ${MAX_PLAYERS}
+    volumes:
+      - data:/data
+
+volumes:
+  data:

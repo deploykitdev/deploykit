@@ -1,0 +1,26 @@
+x-authentik: &authentik
+  image: ghcr.io/goauthentik/server:2026.8.5
+  shm_size: 512mb
+  volumes:
+    - data:/data
+  environment:
+    AUTHENTIK_POSTGRESQL__HOST: ${DB_HOST}
+    AUTHENTIK_POSTGRESQL__PORT: ${DB_PORT}
+    AUTHENTIK_POSTGRESQL__NAME: ${DB_NAME}
+    AUTHENTIK_POSTGRESQL__USER: ${DB_USER}
+    AUTHENTIK_POSTGRESQL__PASSWORD: ${DB_PASSWORD}
+    AUTHENTIK_SECRET_KEY: ${SECRET_KEY}
+    AUTHENTIK_BOOTSTRAP_EMAIL: ${ADMIN_EMAIL}
+    AUTHENTIK_BOOTSTRAP_PASSWORD: ${ADMIN_PASSWORD}
+
+services:
+  server:
+    <<: *authentik
+    command: ["server"]
+
+  worker:
+    <<: *authentik
+    command: ["worker"]
+
+volumes:
+  data:

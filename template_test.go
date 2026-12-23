@@ -1,0 +1,118 @@
+package deploykit_test
+
+import (
+	"encoding/base64"
+	"encoding/hex"
+	"maps"
+	"regexp"
+	"testing"
+
+	"github.com/deploykitdev/deploykit"
+)
+
+func TestTemplate_Render(t *testing.T) {
+	t.Parallel()
+	template := &deploykit.Template{
+		Containers: []deploykit.TemplateContainer{{
+			Name: "web",
+			Environment: []deploykit.TemplateEnv{
+				{Name: "URL", Value: new("${SCHEME}://${host}/")},
+				{Name: "PRICE", Value: new("$$5 $${host}")},
+				{Name: "ANSWERED"},
+				{Name: "UNANSWERED"},
+			},
+		}},
+		Files: []deploykit.TemplateFile{
+			{Path: "templates/app.conf", Content: []byte("host ${host} uri $uri cost $$5 literal $${host}")},
+			{Path: "files/app.conf", Content: []byte("${host}")},
+		},
+	}
+	got := template.Render(map[string]string{"SCHEME": "https", "host": "$$a${SCHEME}", "ANSWERED": "$$yes"})
+
+	environment := map[string]string{}
+	for _, e := range got.Containers[0].Environment {
+		environment[e.Name] = *e.Value
+	}
+	want := map[string]string{"URL": "https://$$a${SCHEME}/", "PRICE": "$5 ${host}", "ANSWERED": "$$yes"}
+	if !maps.Equal(environment, want) {
+		t.Errorf("environment=%q, want %q", environment, want)
+	}
+	if got, want := string(got.Files[0].Content), "host $$a${SCHEME} uri $uri cost $$5 literal ${host}"; got != want {
+		t.Errorf("template=%q, want %q", got, want)
+	}
+	if got := string(got.Files[1].Content); got != "${host}" {
+		t.Errorf("a file outside templates was rendered: %q", got)
+	}
+	if *template.Containers[0].Environment[0].Value != "${SCHEME}://${host}/" || len(template.Containers[0].Environment) != 4 {
+		t.Error("the original changed")
+	}
+}
+
+func TestTemplate_CompleteAnswers(t *testing.T) {
+	t.Parallel()
+	template := &deploykit.Template{Variables: []deploykit.TemplateVariable{
+		{Name: "TITLE", Ask: &deploykit.TemplateQuestion{}},
+		{Name: "COLOR", Ask: &deploykit.TemplateQuestion{Default: "blue", Options: []deploykit.TemplateOption{{Value: "red"}, {Value: "blue"}}}},
+		{Name: "FOOTER", Ask: &deploykit.TemplateQuestion{Optional: true}},
+		{Name: "URL", From: "domains.web.url"},
+	}}
+
+	t.Run("OK", func(t *testing.T) {
+		t.Parallel()
+		got, err := template.CompleteAnswers(map[string]string{"TITLE": "Mine", "FOOTER": ""})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := map[string]string{"TITLE": "Mine", "COLOR": "blue"}; !maps.Equal(got, want) {
+			t.Fatalf("answers=%v, want %v", got, want)
+		}
+	})
+
+	t.Run("ErrInvalid", func(t *testing.T) {
+		t.Parallel()
+		_, err := template.CompleteAnswers(map[string]string{"COLOR": "pink", "URL": "x"})
+		if code := deploykit.ErrorCode(err); code != deploykit.EINVALID {
+			t.Fatalf("code=%q, want %q", code, deploykit.EINVALID)
+		}
+		got := map[string]string{}
+		for _, f := range deploykit.ErrorFields(err) {
+			got[f.Field] = f.Code
+		}
+		want := map[string]string{"TITLE": deploykit.FieldRequired, "COLOR": deploykit.FieldInvalid, "URL": deploykit.FieldInvalid}
+		if !maps.Equal(got, want) {
+			t.Fatalf("fields=%v, want %v", got, want)
+		}
+	})
+}
+
+func TestTemplate_NewValues(t *testing.T) {
+	t.Parallel()
+	template := &deploykit.Template{Variables: []deploykit.TemplateVariable{
+		{Name: "URL", From: "domains.web.url"},
+		{Name: "SECRET", Generate: &deploykit.TemplateSecret{Kind: deploykit.SecretHex, Bytes: 16}},
+		{Name: "TITLE", Ask: &deploykit.TemplateQuestion{}},
+		{Name: "FOOTER", Ask: &deploykit.TemplateQuestion{Optional: true}},
+	}}
+	got := template.NewValues(map[string]string{"domains.web.url": "https://a.example"}, map[string]string{"TITLE": "Mine"})
+	if len(got["SECRET"]) != 32 {
+		t.Errorf("SECRET=%q", got["SECRET"])
+	}
+	want := map[string]string{"URL": "https://a.example", "TITLE": "Mine", "SECRET": got["SECRET"]}
+	if !maps.Equal(got, want) {
+		t.Errorf("values=%v, want %v", got, want)
+	}
+}
+
+func TestTemplateSecret_New(t *testing.T) {
+	t.Parallel()
+	password := &deploykit.TemplateSecret{Kind: deploykit.SecretPassword}
+	if a, b := password.New(), password.New(); a == b || !regexp.MustCompile(`^[A-Za-z0-9]{20,}$`).MatchString(a) {
+		t.Errorf("passwords %q and %q", a, b)
+	}
+	if b, err := hex.DecodeString((&deploykit.TemplateSecret{Kind: deploykit.SecretHex, Bytes: 32}).New()); err != nil || len(b) != 32 {
+		t.Errorf("hex of %d bytes, err=%v", len(b), err)
+	}
+	if b, err := base64.StdEncoding.DecodeString((&deploykit.TemplateSecret{Kind: deploykit.SecretBase64, Bytes: 48}).New()); err != nil || len(b) != 48 {
+		t.Errorf("base64 of %d bytes, err=%v", len(b), err)
+	}
+}

@@ -1,0 +1,122 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const testCatalog = "testdata/catalog"
+
+func runCommand(tb testing.TB, args ...string) (string, error) {
+	tb.Helper()
+	var stdout bytes.Buffer
+	err := run(tb.Context(), append([]string{"deployctl"}, args...), &stdout, io.Discard)
+	return stdout.String(), err
+}
+
+func TestCatalogCheck(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OK", func(t *testing.T) {
+		t.Parallel()
+		out, err := runCommand(t, "catalog", "check", "--dir", testCatalog)
+		if err != nil || out != "notes: ok\n" {
+			t.Fatalf("output=%q, err=%v", out, err)
+		}
+	})
+
+	t.Run("ErrListsEveryProblem", func(t *testing.T) {
+		t.Parallel()
+		out, err := runCommand(t, "catalog", "check", "--dir", brokenCatalog(t))
+		if err == nil {
+			t.Fatal("a broken app passed")
+		}
+		for _, want := range []string{"notes:\n", "  services.web.image: ", "  services.web.volumes: "} {
+			if !strings.Contains(out, want) {
+				t.Errorf("output lacks %q:\n%s", want, out)
+			}
+		}
+	})
+
+	t.Run("ErrAppUnknown", func(t *testing.T) {
+		t.Parallel()
+		if out, err := runCommand(t, "catalog", "check", "nope", "--dir", testCatalog); err == nil || out != "nope: The catalog has no app with this name.\n" {
+			t.Fatalf("err=%v, output:\n%s", err, out)
+		}
+	})
+}
+
+func TestCatalogRun(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OK", func(t *testing.T) {
+		t.Parallel()
+		if testing.Short() {
+			t.Skip("starts containers")
+		}
+		if err := exec.Command("docker", "compose", "ls").Run(); err != nil {
+			t.Skip("Docker isn't running")
+		}
+		out, err := runCommand(t, "catalog", "run", "--dir", testCatalog, "notes", "--set", "TITLE=Mine", "--test")
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		for _, want := range []string{"Notes 1.0.0 is running.", "  web  http://localhost:", "Log in\n  Use this password.\n", "  ADMIN_PASSWORD: "} {
+			if !strings.Contains(out, want) {
+				t.Errorf("output lacks %q:\n%s", want, out)
+			}
+		}
+	})
+
+	t.Run("ErrAnswers", func(t *testing.T) {
+		t.Parallel()
+		out, err := runCommand(t, "catalog", "run", "--dir", testCatalog, "notes", "--set", "COLOR=pink")
+		if err == nil {
+			t.Fatal("an app started without its answers")
+		}
+		if want := "  TITLE (Title): Enter a value.\n  COLOR (Color: red, blue): Choose one of the options.\n"; out != want {
+			t.Errorf("output=%q, want %q", out, want)
+		}
+	})
+
+	t.Run("ErrAppBroken", func(t *testing.T) {
+		t.Parallel()
+		out, err := runCommand(t, "catalog", "run", "--dir", brokenCatalog(t), "notes")
+		if err == nil || !strings.Contains(out, "  services.web.image: ") {
+			t.Fatalf("err=%v, output:\n%s", err, out)
+		}
+	})
+
+	t.Run("ErrUsage", func(t *testing.T) {
+		t.Parallel()
+		for _, apps := range [][]string{nil, {"notes", "notes"}} {
+			_, err := runCommand(t, append([]string{"catalog", "run", "--dir", testCatalog}, apps...)...)
+			if err == nil || !strings.HasPrefix(err.Error(), "usage: ") {
+				t.Errorf("%d apps: err=%v", len(apps), err)
+			}
+		}
+	})
+}
+
+func brokenCatalog(tb testing.TB) string {
+	tb.Helper()
+	dir := tb.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(testCatalog)); err != nil {
+		tb.Fatal(err)
+	}
+	path := filepath.Join(dir, "apps/notes/compose.yaml")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	broken := strings.NewReplacer("busybox:1.37", "busybox:latest", "./templates/index.html:", "/var/run/docker.sock:").Replace(string(b))
+	if err := os.WriteFile(path, []byte(broken), 0o600); err != nil {
+		tb.Fatal(err)
+	}
+	return dir
+}

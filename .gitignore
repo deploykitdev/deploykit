@@ -1,0 +1,6 @@
+deploykit_data/
+docs/
+.deploykit-dev/
+/deploykit
+/agentd
+/deployctl

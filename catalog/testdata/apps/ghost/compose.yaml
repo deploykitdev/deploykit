@@ -1,0 +1,19 @@
+services:
+  ghost:
+    image: ghost:6.85.0
+    environment:
+      url: ${URL}
+      database__client: mysql
+      database__connection__host: ${DB_HOST}
+      database__connection__port: ${DB_PORT}
+      database__connection__database: ${DB_NAME}
+      database__connection__user: ${DB_USER}
+      database__connection__password: ${DB_PASSWORD}
+    volumes:
+      - content:/var/lib/ghost/content
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:2368/ghost/api/admin/site/',{headers:{'X-Forwarded-Proto':'https'}}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      start_period: 2m
+
+volumes:
+  content:

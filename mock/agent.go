@@ -1,0 +1,69 @@
+package mock
+
+import (
+	"context"
+	"io"
+	"time"
+
+	"github.com/deploykitdev/deploykit"
+)
+
+var _ deploykit.AgentService = (*AgentService)(nil)
+
+type AgentService struct {
+	CreateServerFn func(ctx context.Context, orgID deploykit.OrganizationID, server *deploykit.Server) error
+	ReissueJoinFn  func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.Server, error)
+	InstallFn      func(server *deploykit.Server, fallbackURL string) (*deploykit.AgentInstall, error)
+	DisconnectFn   func(orgID deploykit.OrganizationID, id deploykit.ServerID)
+	InfoFn         func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.AgentInfo, error)
+	LiveMetricsFn  func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, after time.Time) (*deploykit.LiveMetrics, error)
+	ExecFn         func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, argv []string, stdout, stderr io.Writer) (int, error)
+	PutFn          func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, upload *deploykit.Upload) error
+	StartJobFn     func(ctx context.Context, orgID deploykit.OrganizationID, job *deploykit.Job) error
+	CancelJobFn    func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.JobID) (*deploykit.Job, error)
+	UpgradeFn      func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error
+}
+
+func (s *AgentService) CreateServer(ctx context.Context, orgID deploykit.OrganizationID, server *deploykit.Server) error {
+	return s.CreateServerFn(ctx, orgID, server)
+}
+
+func (s *AgentService) ReissueJoin(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.Server, error) {
+	return s.ReissueJoinFn(ctx, orgID, id)
+}
+
+func (s *AgentService) Install(server *deploykit.Server, fallbackURL string) (*deploykit.AgentInstall, error) {
+	return s.InstallFn(server, fallbackURL)
+}
+
+func (s *AgentService) Disconnect(orgID deploykit.OrganizationID, id deploykit.ServerID) {
+	s.DisconnectFn(orgID, id)
+}
+
+func (s *AgentService) Info(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.AgentInfo, error) {
+	return s.InfoFn(ctx, orgID, id)
+}
+
+func (s *AgentService) LiveMetrics(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, after time.Time) (*deploykit.LiveMetrics, error) {
+	return s.LiveMetricsFn(ctx, orgID, id, after)
+}
+
+func (s *AgentService) Exec(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, argv []string, stdout, stderr io.Writer) (int, error) {
+	return s.ExecFn(ctx, orgID, id, argv, stdout, stderr)
+}
+
+func (s *AgentService) Put(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, upload *deploykit.Upload) error {
+	return s.PutFn(ctx, orgID, id, upload)
+}
+
+func (s *AgentService) StartJob(ctx context.Context, orgID deploykit.OrganizationID, job *deploykit.Job) error {
+	return s.StartJobFn(ctx, orgID, job)
+}
+
+func (s *AgentService) CancelJob(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.JobID) (*deploykit.Job, error) {
+	return s.CancelJobFn(ctx, orgID, id)
+}
+
+func (s *AgentService) Upgrade(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error {
+	return s.UpgradeFn(ctx, orgID, id)
+}

@@ -1,0 +1,170 @@
+//go:build unix
+
+package linux_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/deploykitdev/deploykit"
+	"github.com/deploykitdev/deploykit/linux"
+)
+
+func TestMachine_Exec(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OK", func(t *testing.T) {
+		t.Parallel()
+		var out, errOut bytes.Buffer
+		code, err := linux.NewMachine().Exec(context.Background(), []string{"sh", "-c", "echo hi; echo oops >&2; exit 3"}, &out, &errOut)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if code != 3 || out.String() != "hi\n" || errOut.String() != "oops\n" {
+			t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errOut.String())
+		}
+	})
+
+	t.Run("MinusOneWhenASignalEndsIt", func(t *testing.T) {
+		t.Parallel()
+		code, err := linux.NewMachine().Exec(context.Background(), []string{"sh", "-c", "kill -KILL $$"}, io.Discard, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if code != -1 {
+			t.Fatalf("exit %d, want -1", code)
+		}
+	})
+
+	t.Run("CancelKillsTheGroup", func(t *testing.T) {
+		t.Parallel()
+		pidFile := filepath.Join(t.TempDir(), "pid")
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		script := "sleep 30 & echo $! > " + pidFile + "; wait"
+		if _, err := linux.NewMachine().Exec(ctx, []string{"sh", "-c", script}, io.Discard, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(pidFile)
+		pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+		if pid == 0 {
+			t.Fatal("no pid")
+		}
+		for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the command's child %d outlived the cancel", pid)
+			}
+		}
+	})
+
+	t.Run("ReturnsWhenAChildKeepsItsOutput", func(t *testing.T) {
+		t.Parallel()
+		m := linux.NewMachine()
+		m.WaitDelay = 200 * time.Millisecond
+		pr, pw := io.Pipe()
+		go io.Copy(io.Discard, pr)
+		defer pw.Close()
+		done := make(chan error, 1)
+		go func() {
+			_, err := m.Exec(context.Background(), []string{"sh", "-c", "sleep 30 & echo hi"}, pw, io.Discard)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Exec waits for a child that keeps its output open")
+		}
+	})
+
+	t.Run("ErrNotStarted", func(t *testing.T) {
+		t.Parallel()
+		_, err := linux.NewMachine().Exec(context.Background(), []string{"/nonexistent/command"}, io.Discard, io.Discard)
+		if code := deploykit.ErrorCode(err); code != deploykit.EINVALID {
+			t.Fatalf("code=%q, want %q", code, deploykit.EINVALID)
+		}
+	})
+}
+
+func TestMachine_Put(t *testing.T) {
+	t.Parallel()
+
+	upload := func(path string, b []byte) *deploykit.Upload {
+		sum := sha256.Sum256(b)
+		return &deploykit.Upload{Path: path, Mode: 0o600, Size: int64(len(b)), SHA256: hex.EncodeToString(sum[:]), Body: bytes.NewReader(b)}
+	}
+
+	t.Run("OK", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "f")
+		if err := linux.NewMachine().Put(context.Background(), upload(path, []byte("hello"))); err != nil {
+			t.Fatal(err)
+		}
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := fi.Mode().Perm(), os.FileMode(0o600); got != want {
+			t.Fatalf("mode %v, want %v", got, want)
+		}
+	})
+
+	t.Run("ErrMismatchLeavesTheOldFile", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "f")
+		os.WriteFile(path, []byte("old"), 0o644)
+		for name, u := range map[string]*deploykit.Upload{
+			"hash":  {Path: path, Size: 3, SHA256: strings.Repeat("0", 64), Body: strings.NewReader("new")},
+			"short": {Path: path, Size: 4, SHA256: upload(path, []byte("new!")).SHA256, Body: strings.NewReader("new")},
+			"long":  {Path: path, Size: 2, SHA256: upload(path, []byte("ne")).SHA256, Body: strings.NewReader("new")},
+		} {
+			if err := linux.NewMachine().Put(context.Background(), u); deploykit.ErrorCode(err) != deploykit.EINVALID {
+				t.Errorf("%s: %v, want EINVALID", name, err)
+			}
+		}
+		if b, _ := os.ReadFile(path); string(b) != "old" {
+			t.Errorf("file holds %q, want the old content", b)
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+			t.Errorf("%d files left, want the old one alone", len(entries))
+		}
+	})
+
+	t.Run("ErrRelativePath", func(t *testing.T) {
+		t.Parallel()
+		err := linux.NewMachine().Put(context.Background(), upload("f", []byte("x")))
+		if code := deploykit.ErrorCode(err); code != deploykit.EINVALID {
+			t.Fatalf("code=%q, want %q", code, deploykit.EINVALID)
+		}
+	})
+}
+
+func TestMachine_Info(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	m := linux.NewMachine()
+	m.OSRelease = filepath.Join(dir, "os-release")
+	m.KernelRelease = filepath.Join(dir, "osrelease")
+	os.WriteFile(m.OSRelease, []byte("NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04.5 LTS\"\n"), 0o644)
+	os.WriteFile(m.KernelRelease, []byte("6.8.0-51-generic\n"), 0o644)
+	info, err := m.Info(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.OS != "Ubuntu 24.04.5 LTS" || info.Kernel != "6.8.0-51-generic" || info.Hostname == "" || info.Arch == "" {
+		t.Fatalf("info %+v", info)
+	}
+}

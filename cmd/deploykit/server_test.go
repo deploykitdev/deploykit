@@ -1,0 +1,444 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/deploykitdev/deploykit"
+	"github.com/deploykitdev/deploykit/internal/scripttest"
+	"github.com/deploykitdev/deploykit/sqlite"
+)
+
+func TestProviderIndex(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name   string
+		getenv func(string) string
+		want   []string
+	}{
+		{"Install", noEnv, []string{"hetzner"}},
+		{"Dev", multipassEnv(mustFakeMultipass(t)), []string{"hetzner", "multipass"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			o := startOrganizationWith(t, tt.getenv)
+			var body struct {
+				Providers []deploykit.ProviderInfo `json:"providers"`
+			}
+			mustDecode(t, mustDo(t, mustLogIn(t, o.url, "cy@example.com", password), http.MethodGet, o.url+"/api/providers", ""), &body)
+			var got []string
+			for _, p := range body.Providers {
+				got = append(got, p.Name)
+			}
+			if strings.Join(got, ",") != strings.Join(tt.want, ",") {
+				t.Fatalf("providers=%v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestServerLifecycle(t *testing.T) {
+	t.Parallel()
+
+	o := startOrganizationWith(t, multipassEnv(mustFakeMultipass(t)))
+	admin := mustLogIn(t, o.url, "ana@example.com", password)
+	base := o.url + "/api/organizations/" + o.org.ID.String()
+
+	resp := mustDo(t, admin, http.MethodPost, base+"/connections", `{"provider":"multipass","name":" Laptop "}`)
+	body := mustBody(t, resp)
+	if resp.StatusCode != http.StatusCreated || strings.Contains(body, "credentials") {
+		t.Fatalf("status=%d: %s", resp.StatusCode, body)
+	}
+	conn := mustConnection(t, o, "Laptop")
+
+	var opts deploykit.ServerOptions
+	mustDecode(t, mustDo(t, admin, http.MethodGet, base+"/connections/"+conn.ID.String()+"/server-options", ""), &opts)
+	if len(opts.Regions) != 1 || opts.Regions[0].ID != "local" || len(opts.Sizes) == 0 {
+		t.Fatalf("options=%+v", opts)
+	}
+
+	var server serverBody
+	resp = mustDo(t, admin, http.MethodPost, base+"/servers", `{"connectionId":"`+conn.ID.String()+`","name":"web-1","region":"local","size":"small"}`)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status=%d: %s", resp.StatusCode, mustBody(t, resp))
+	}
+	mustDecode(t, resp, &server)
+	if server.Status != deploykit.ServerCreating || server.ConnectionID != conn.ID {
+		t.Fatalf("server=%+v", server)
+	}
+	serverURL := base + "/servers/" + server.ID.String()
+
+	server = awaitServer(t, admin, serverURL, func(s serverBody) bool { return s.Status == deploykit.ServerRunning })
+	if server.CloudID != "srv-"+strings.TrimPrefix(server.ID.String(), "srv_") || server.IPv4.String() != "192.168.64.5" {
+		t.Fatalf("server=%+v", server)
+	}
+
+	mustError(t, mustDo(t, admin, http.MethodDelete, base+"/connections/"+conn.ID.String(), ""), http.StatusConflict, "Delete the servers made with this connection first.")
+
+	resp = mustDo(t, admin, http.MethodDelete, serverURL, "")
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("status=%d: %s", resp.StatusCode, mustBody(t, resp))
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for mustDo(t, admin, http.MethodGet, serverURL, "").StatusCode != http.StatusNotFound {
+		if time.Now().After(deadline) {
+			t.Fatal("server wasn't deleted")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	if resp := mustDo(t, admin, http.MethodDelete, base+"/connections/"+conn.ID.String(), ""); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status=%d: %s", resp.StatusCode, mustBody(t, resp))
+	}
+}
+
+// A failed server whose provider can no longer reach it is removed from
+// deploykit without a call to the provider, which frees its connection.
+func TestServerForget(t *testing.T) {
+	t.Parallel()
+
+	o := startOrganizationWith(t, multipassEnv(mustFakeMultipass(t)))
+	admin := mustLogIn(t, o.url, "ana@example.com", password)
+	base := o.url + "/api/organizations/" + o.org.ID.String()
+
+	mustDo(t, admin, http.MethodPost, base+"/connections", `{"provider":"multipass","name":"Laptop"}`)
+	conn := mustConnection(t, o, "Laptop")
+	var server serverBody
+	mustDecode(t, mustDo(t, admin, http.MethodPost, base+"/servers", `{"connectionId":"`+conn.ID.String()+`","name":"web-1","region":"local","size":"small"}`), &server)
+	serverURL := base + "/servers/" + server.ID.String()
+	awaitServer(t, admin, serverURL, func(s serverBody) bool { return s.Status == deploykit.ServerRunning })
+
+	mustError(t, mustDo(t, admin, http.MethodPost, serverURL+"/forget", ""), http.StatusConflict, "Only a failed server can be removed from deploykit.")
+
+	failed := deploykit.ServerFailed
+	if _, err := sqlite.NewServerService(o.db).UpdateServer(context.Background(), o.org.ID, server.ID, deploykit.ServerUpdate{
+		Status:  &failed,
+		Problem: deploykit.Errorf(deploykit.EINVALID, "Hetzner refused this token."),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if resp := mustDo(t, admin, http.MethodPost, serverURL+"/forget", ""); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status=%d: %s", resp.StatusCode, mustBody(t, resp))
+	}
+	mustError(t, mustDo(t, admin, http.MethodGet, serverURL, ""), http.StatusNotFound, "Server not found.")
+	if resp := mustDo(t, admin, http.MethodDelete, base+"/connections/"+conn.ID.String(), ""); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status=%d: %s", resp.StatusCode, mustBody(t, resp))
+	}
+}
+
+func TestServerCreate(t *testing.T) {
+	t.Parallel()
+
+	o := startOrganizationWith(t, multipassEnv(mustFakeMultipass(t)))
+	admin := mustLogIn(t, o.url, "ana@example.com", password)
+	base := o.url + "/api/organizations/" + o.org.ID.String()
+	mustDo(t, admin, http.MethodPost, base+"/connections", `{"provider":"multipass","name":"Laptop"}`)
+	conn := mustConnection(t, o, "Laptop")
+
+	t.Run("ErrInvalid", func(t *testing.T) {
+		e := mustError(t, mustDo(t, admin, http.MethodPost, base+"/servers", `{"connectionId":"`+conn.ID.String()+`","name":"Web 1","region":"","size":""}`), http.StatusBadRequest, "Check the fields below.")
+		mustFieldErrors(t, e, map[string][]string{"name": {deploykit.FieldInvalid}, "region": {deploykit.FieldRequired}, "size": {deploykit.FieldRequired}})
+	})
+
+	t.Run("ErrNotOffered", func(t *testing.T) {
+		e := mustError(t, mustDo(t, admin, http.MethodPost, base+"/servers", `{"connectionId":"`+conn.ID.String()+`","name":"web-1","region":"fsn1","size":"small"}`), http.StatusBadRequest, "Check the fields below.")
+		mustFieldErrors(t, e, map[string][]string{"region": {deploykit.FieldInvalid}})
+		e = mustError(t, mustDo(t, admin, http.MethodPost, base+"/servers", `{"connectionId":"`+conn.ID.String()+`","name":"web-1","region":"local","size":"huge"}`), http.StatusBadRequest, "Check the fields below.")
+		mustFieldErrors(t, e, map[string][]string{"size": {deploykit.FieldInvalid}})
+	})
+
+	t.Run("ErrOtherOrganization", func(t *testing.T) {
+		outsider := mustLogIn(t, o.url, "eve@example.com", password)
+		mustDo(t, outsider, http.MethodPost, o.url+"/api/organizations/"+o.outsider.OrganizationID.String()+"/connections", `{"provider":"multipass","name":"Eve's"}`)
+		eves, _, err := sqlite.NewConnectionService(o.db, nil).FindConnections(context.Background(), o.outsider.OrganizationID, deploykit.ConnectionFilter{})
+		if err != nil || len(eves) != 1 {
+			t.Fatalf("connections=%v, %v", eves, err)
+		}
+		resp := mustDo(t, admin, http.MethodPost, base+"/servers", `{"connectionId":"`+eves[0].ID.String()+`","name":"web-1","region":"local","size":"small"}`)
+		mustError(t, resp, http.StatusNotFound, "Connection not found.")
+		mustError(t, mustDo(t, admin, http.MethodGet, base+"/connections/"+eves[0].ID.String()+"/server-options", ""), http.StatusNotFound, "Connection not found.")
+	})
+
+	t.Run("ErrNameTaken", func(t *testing.T) {
+		body := `{"connectionId":"` + conn.ID.String() + `","name":"db-1","region":"local","size":"small"}`
+		if resp := mustDo(t, admin, http.MethodPost, base+"/servers", body); resp.StatusCode != http.StatusCreated {
+			t.Fatalf("status=%d: %s", resp.StatusCode, mustBody(t, resp))
+		}
+		e := mustError(t, mustDo(t, admin, http.MethodPost, base+"/servers", body), http.StatusConflict, "Another server in this organization has this name.")
+		mustFieldErrors(t, e, map[string][]string{"name": {deploykit.FieldTaken}})
+	})
+}
+
+func TestConnectionCreate_ErrInvalid(t *testing.T) {
+	t.Parallel()
+
+	o := startOrganization(t)
+	admin := mustLogIn(t, o.url, "ana@example.com", password)
+	base := o.url + "/api/organizations/" + o.org.ID.String()
+
+	e := mustError(t, mustDo(t, admin, http.MethodPost, base+"/connections", `{"provider":"hetzner","name":""}`), http.StatusBadRequest, "Check the fields below.")
+	mustFieldErrors(t, e, map[string][]string{"name": {deploykit.FieldRequired}, "credentials.token": {deploykit.FieldRequired}})
+
+	// Multipass is off outside the dev loop, so it is as unknown as any.
+	e = mustError(t, mustDo(t, admin, http.MethodPost, base+"/connections", `{"provider":"multipass","name":"Laptop"}`), http.StatusBadRequest, "Check the fields below.")
+	mustFieldErrors(t, e, map[string][]string{"provider": {deploykit.FieldInvalid}})
+}
+
+type serverBody struct {
+	deploykit.Server
+	Connected bool                    `json:"connected"`
+	Carriers  []carrierBody           `json:"carriers"`
+	Problem   *apiError               `json:"problem"`
+	Install   *deploykit.AgentInstall `json:"install"`
+}
+
+type carrierBody struct {
+	Carrier   deploykit.Carrier `json:"carrier"`
+	Available bool              `json:"available"`
+	Problem   *apiError         `json:"problem"`
+}
+
+func awaitServer(tb testing.TB, client *http.Client, url string, done func(serverBody) bool) serverBody {
+	tb.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var s serverBody
+		mustDecode(tb, mustDo(tb, client, http.MethodGet, url, ""), &s)
+		if done(s) {
+			return s
+		}
+		if time.Now().After(deadline) {
+			tb.Fatalf("server is still %s: %+v", s.Status, s)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func mustConnection(tb testing.TB, o *organization, name string) *deploykit.Connection {
+	tb.Helper()
+	// Listing needs no credentials, so no sealer.
+	list, _, err := sqlite.NewConnectionService(o.db, nil).FindConnections(context.Background(), o.org.ID, deploykit.ConnectionFilter{})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	for _, c := range list {
+		if c.Name == name {
+			return c
+		}
+	}
+	tb.Fatalf("no connection named %q in %v", name, list)
+	return nil
+}
+
+func multipassEnv(path string) func(string) string {
+	return func(key string) string {
+		if key == "DEPLOYKIT_DEV_MULTIPASS" {
+			return path
+		}
+		return ""
+	}
+}
+
+func mustFakeMultipass(tb testing.TB) string {
+	tb.Helper()
+	dir := tb.TempDir()
+	state := filepath.Join(dir, "instances")
+	if err := os.Mkdir(state, 0o700); err != nil {
+		tb.Fatal(err)
+	}
+	path := filepath.Join(dir, "multipass")
+	script := `#!/bin/sh
+STATE='` + state + `'
+case "$1" in
+version)
+	echo '{"multipass": "1.16.1+mac", "multipassd": "1.16.1+mac"}' ;;
+launch)
+	name=""
+	while [ $# -gt 0 ]; do
+		[ "$1" = "--name" ] && name="$2"
+		shift
+	done
+	if [ -e "$STATE/$name" ]; then
+		echo "launch failed: instance \"$name\" already exists" >&2
+		exit 2
+	fi
+	touch "$STATE/$name" ;;
+info)
+	if [ ! -e "$STATE/$2" ]; then
+		printf 'info failed: The following errors occurred:\ninstance "%s" does not exist\n' "$2" >&2
+		exit 2
+	fi
+	printf '{"errors": [], "info": {"%s": {"state": "Running", "ipv4": ["192.168.64.5"]}}}\n' "$2" ;;
+delete)
+	if [ ! -e "$STATE/$3" ]; then
+		printf 'delete failed: The following errors occurred:\ninstance "%s" does not exist\n' "$3" >&2
+		exit 2
+	fi
+	rm "$STATE/$3" ;;
+*)
+	echo "unexpected: $*" >&2
+	exit 1 ;;
+esac
+`
+	scripttest.MustWrite(tb, path, script)
+	return path
+}
+
+func TestServerBring(t *testing.T) {
+	t.Parallel()
+
+	o := startOrganization(t)
+	admin := mustLogIn(t, o.url, "ana@example.com", password)
+	member := mustLogIn(t, o.url, "cy@example.com", password)
+	base := o.url + "/api/organizations/" + o.org.ID.String()
+
+	t.Run("OK", func(t *testing.T) {
+		resp := mustDo(t, admin, http.MethodPost, base+"/servers", `{"name":"db-1","address":"192.0.2.10","listenPort":8722}`)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("status=%d: %s", resp.StatusCode, mustBody(t, resp))
+		}
+		var created serverBody
+		mustDecode(t, resp, &created)
+		if created.Status != deploykit.ServerRunning || !created.ConnectionID.IsZero() || created.Connected {
+			t.Fatalf("server=%+v, want running, brought and not connected", created)
+		}
+		if created.IPv4 != netip.MustParseAddr("192.0.2.10") || created.SSHPort != 22 || created.ListenPort != 8722 || created.JoinExpiresAt.IsZero() {
+			t.Fatalf("IPv4=%v SSHPort=%d ListenPort=%d JoinExpiresAt=%v", created.IPv4, created.SSHPort, created.ListenPort, created.JoinExpiresAt)
+		}
+		if created.Carriers == nil {
+			t.Fatal("carriers missing, want an empty list")
+		}
+		in := created.Install
+		if in == nil || in.Join == "" || !strings.HasPrefix(in.CloudInit, "#cloud-config\n") || in.OfflineOneLiner == "" {
+			t.Fatalf("install=%+v", in)
+		}
+		if !strings.HasPrefix(in.OneLiner, "curl -fsSL "+o.url+"/agent/v1/install.sh | sudo sh -s -- --join '"+in.Join+"'") {
+			t.Fatalf("oneLiner=%q", in.OneLiner)
+		}
+		serverURL := base + "/servers/" + created.ID.String()
+
+		for _, client := range []*http.Client{admin, member} {
+			body := mustBody(t, mustDo(t, client, http.MethodGet, serverURL, ""))
+			if strings.Contains(body, in.Join) || strings.Contains(body, `"install"`) {
+				t.Fatalf("GET shows the install: %s", body)
+			}
+			if !strings.Contains(body, `"connected":false`) {
+				t.Fatalf("GET lacks connected: %s", body)
+			}
+		}
+		mustError(t, mustDo(t, member, http.MethodPost, serverURL+"/join", ""), http.StatusForbidden, "Only owners and admins can install and upgrade agents.")
+
+		var reissued serverBody
+		resp = mustDo(t, admin, http.MethodPost, serverURL+"/join", "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status=%d: %s", resp.StatusCode, mustBody(t, resp))
+		}
+		mustDecode(t, resp, &reissued)
+		if reissued.ID != created.ID || reissued.Install == nil || reissued.Install.Join == "" || reissued.Install.Join == in.Join {
+			t.Fatalf("reissued=%+v, want a new join for %v", reissued, created.ID)
+		}
+
+		mustError(t, mustDo(t, admin, http.MethodPost, serverURL+"/upgrade", ""), http.StatusConflict, "The server's agent isn't connected.")
+		mustError(t, mustDo(t, member, http.MethodGet, serverURL+"/agent", ""), http.StatusConflict, "The server's agent isn't connected.")
+
+		resp = mustDo(t, newClient(t), http.MethodGet, o.url+"/agent/v1/install.sh", "")
+		if body := mustBody(t, resp); resp.StatusCode != http.StatusOK || !strings.HasPrefix(body, "#!/bin/sh") {
+			t.Fatalf("install.sh: status=%d: %.40s", resp.StatusCode, body)
+		}
+	})
+
+	t.Run("Ports", func(t *testing.T) {
+		for _, tt := range []struct {
+			body        string
+			ipv6        string
+			ssh, listen int
+		}{
+			{`{"name":"no-address"}`, "", 0, 0},
+			{`{"name":"v6","address":"2001:db8::10"}`, "2001:db8::10", 22, 0},
+			{`{"name":"no-ssh","address":"192.0.2.11","sshPort":0}`, "", 0, 0},
+			{`{"name":"own-ssh","address":"192.0.2.12","sshPort":2222}`, "", 2222, 0},
+		} {
+			resp := mustDo(t, admin, http.MethodPost, base+"/servers", tt.body)
+			if resp.StatusCode != http.StatusCreated {
+				t.Fatalf("%s: status=%d: %s", tt.body, resp.StatusCode, mustBody(t, resp))
+			}
+			var s serverBody
+			mustDecode(t, resp, &s)
+			if s.SSHPort != tt.ssh || s.ListenPort != tt.listen || (tt.ipv6 != "" && s.IPv6 != netip.MustParseAddr(tt.ipv6)) {
+				t.Fatalf("%s: SSHPort=%d ListenPort=%d IPv6=%v", tt.body, s.SSHPort, s.ListenPort, s.IPv6)
+			}
+		}
+	})
+
+	t.Run("ErrInvalid", func(t *testing.T) {
+		e := mustError(t, mustDo(t, admin, http.MethodPost, base+"/servers", `{"name":"Web 1","address":"192.0.2.300","listenPort":70000}`), http.StatusBadRequest, "Check the fields below.")
+		mustFieldErrors(t, e, map[string][]string{"address": {deploykit.FieldInvalid}, "name": {deploykit.FieldInvalid}, "listenPort": {deploykit.FieldInvalid}})
+		e = mustError(t, mustDo(t, admin, http.MethodPost, base+"/servers", `{"name":"web-1","address":"fe80::1%en0"}`), http.StatusBadRequest, "Check the fields below.")
+		mustFieldErrors(t, e, map[string][]string{"address": {deploykit.FieldInvalid}})
+	})
+
+	t.Run("ErrMember", func(t *testing.T) {
+		mustError(t, mustDo(t, member, http.MethodPost, base+"/servers", `{"name":"web-9"}`), http.StatusForbidden, "Only owners and admins can make and delete servers.")
+	})
+
+	t.Run("Delete", func(t *testing.T) {
+		var s serverBody
+		mustDecode(t, mustDo(t, admin, http.MethodPost, base+"/servers", `{"name":"db-2"}`), &s)
+		serverURL := base + "/servers/" + s.ID.String()
+		if resp := mustDo(t, admin, http.MethodDelete, serverURL, ""); resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("status=%d: %s", resp.StatusCode, mustBody(t, resp))
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for mustDo(t, admin, http.MethodGet, serverURL, "").StatusCode != http.StatusNotFound {
+			if time.Now().After(deadline) {
+				t.Fatal("server wasn't forgotten")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+}
+
+func TestServer_BeforeAgents(t *testing.T) {
+	t.Parallel()
+
+	o := startOrganizationWith(t, multipassEnv(mustFakeMultipass(t)))
+	admin := mustLogIn(t, o.url, "ana@example.com", password)
+	base := o.url + "/api/organizations/" + o.org.ID.String()
+	mustDo(t, admin, http.MethodPost, base+"/connections", `{"provider":"multipass","name":"Laptop"}`)
+	conn := mustConnection(t, o, "Laptop")
+
+	old := &deploykit.Server{ConnectionID: conn.ID, Name: "old-1", Region: "local", Size: "small", Status: deploykit.ServerRunning, CloudID: "srv-old", IPv4: netip.MustParseAddr("192.168.64.9")}
+	if err := sqlite.NewServerService(o.db).CreateServer(context.Background(), o.org.ID, old); err != nil {
+		t.Fatal(err)
+	}
+	agentServers, err := sqlite.NewServerAgentService(o.db).FindAgentServers(context.Background(), time.Now())
+	if err != nil || len(agentServers) != 0 {
+		t.Fatalf("agent servers=%v, %v; want none to dial", agentServers, err)
+	}
+
+	serverURL := base + "/servers/" + old.ID.String()
+	var got serverBody
+	mustDecode(t, mustDo(t, admin, http.MethodGet, serverURL, ""), &got)
+	if got.Status != deploykit.ServerRunning || got.Connected || len(got.Carriers) != 0 || got.SSHPort != 0 || !got.JoinExpiresAt.IsZero() {
+		t.Fatalf("server=%+v", got)
+	}
+	mustError(t, mustDo(t, admin, http.MethodGet, serverURL+"/agent", ""), http.StatusConflict, "The server's agent isn't connected.")
+
+	if resp := mustDo(t, admin, http.MethodDelete, serverURL, ""); resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("status=%d: %s", resp.StatusCode, mustBody(t, resp))
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for mustDo(t, admin, http.MethodGet, serverURL, "").StatusCode != http.StatusNotFound {
+		if time.Now().After(deadline) {
+			t.Fatal("server wasn't deleted")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

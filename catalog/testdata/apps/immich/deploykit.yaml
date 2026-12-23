@@ -1,0 +1,25 @@
+manifest: 1
+
+name: Immich
+tagline: Photo and video backup, on your own storage.
+category: storage
+version: 3.4.3
+license: AGPL-3.0
+links:
+  source: https://github.com/immich-app/immich
+
+recommended_memory: 6GB
+
+domains:
+  web: { service: server, port: 2283 }
+
+variables:
+  DB_PASSWORD: { generate: password }
+
+services:
+  database: { kind: postgres, about: "Albums, people and search" }
+  redis: { kind: redis }
+  machine-learning: { about: Finds faces and objects }
+
+volumes:
+  model-cache: { backup: false }

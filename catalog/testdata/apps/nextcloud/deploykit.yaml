@@ -1,0 +1,37 @@
+manifest: 1
+
+name: Nextcloud
+tagline: Files, calendars and contacts on your own server.
+category: storage
+version: 35.0.3
+license: AGPL-3.0
+links:
+  source: https://github.com/nextcloud/server
+
+recommended_memory: 2GB
+
+domains:
+  web: { service: nextcloud, port: 80 }
+
+needs:
+  db: { postgres: 16, about: "Accounts, shares and calendars" }
+
+variables:
+  URL: { from: domains.web.url }
+  HOST: { from: domains.web.host }
+  SCHEME: { from: domains.web.scheme }
+  ADMIN_PASSWORD: { generate: password }
+  DB_HOST: { from: needs.db.host }
+  DB_PORT: { from: needs.db.port }
+  DB_NAME: { from: needs.db.name }
+  DB_USER: { from: needs.db.user }
+  DB_PASSWORD: { from: needs.db.password }
+
+services:
+  cron: { about: Runs the background jobs }
+  redis: { kind: redis }
+
+next:
+  - { title: Log in, text: The user is admin., open: web, show: [ADMIN_PASSWORD] }
+
+update_from: 34.0.0

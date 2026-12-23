@@ -1,0 +1,221 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --frame: color-mix(in oklab, var(--color-zinc-200) 30%, var(--color-zinc-100));
+  --frame-hover: var(--color-zinc-200);
+  --frame-hover-active: var(--color-zinc-300);
+  --page: var(--color-zinc-50);
+  --surface: var(--color-white);
+  --inset: var(--color-zinc-100);
+  --hover: var(--color-zinc-100);
+  /* A selection drawn on --page, where --hover is only half a step. */
+  --page-hover: color-mix(in oklab, var(--color-zinc-200) 70%, var(--color-zinc-50));
+  --hover-active: var(--color-zinc-200);
+  --row-hover: color-mix(in oklab, var(--color-zinc-100) 70%, transparent);
+  --float: var(--color-white);
+  --float-hover: var(--color-zinc-100);
+  --float-footer: var(--color-zinc-50);
+  --line: var(--color-zinc-200);
+  --control: var(--color-zinc-300);
+  --check: var(--color-zinc-500);
+  --float-line: var(--color-zinc-200);
+  --float-control: var(--color-zinc-300);
+  --fg: var(--color-zinc-900);
+  --muted: var(--color-zinc-600);
+  --subtle: var(--color-zinc-500);
+  --muted-float: var(--color-zinc-600);
+  --primary: var(--color-zinc-900);
+  --primary-hover: var(--color-zinc-700);
+  --primary-active: var(--color-zinc-800);
+  --on-primary: var(--color-white);
+  --destructive: var(--color-red-600);
+  --destructive-hover: var(--color-red-700);
+  --destructive-active: var(--color-red-800);
+  --on-destructive: var(--color-white);
+  --accent: var(--color-blue-900);
+  --focus: var(--color-blue-600);
+  --success: var(--color-green-700);
+  --warning: var(--color-amber-700);
+  --error: var(--color-red-700);
+  --success-tint: var(--color-green-50);
+  --success-line: var(--color-green-200);
+  --success-fg: var(--color-green-800);
+  --warning-tint: var(--color-amber-50);
+  --warning-line: var(--color-amber-200);
+  --warning-fg: var(--color-amber-800);
+  --error-tint: var(--color-red-50);
+  --error-line: var(--color-red-200);
+  --error-fg: var(--color-red-700);
+  --data: var(--color-zinc-700);
+  --data-2: color-mix(in srgb, var(--data) 58%, var(--surface));
+  --data-quiet: color-mix(in srgb, var(--data) 30%, var(--surface));
+  --threshold: var(--color-zinc-400);
+  --e1: 0 1px 2px 0 rgb(0 0 0 / .05);
+  --e2: 0 10px 15px -3px rgb(0 0 0 / .08), 0 4px 6px -4px rgb(0 0 0 / .08);
+  --e3: 0 25px 50px -12px rgb(0 0 0 / .25);
+  --hl: 0 0 #0000;
+  --scrim: rgb(9 9 11 / .28);
+  color-scheme: light;
+}
+
+.dark {
+  --frame: color-mix(in oklab, black 30%, var(--color-zinc-950));
+  --frame-hover: var(--color-zinc-800);
+  --frame-hover-active: var(--color-zinc-700);
+  /* Lifted off zinc-950 so the page panel stands out from the frame. */
+  --page: color-mix(in oklab, var(--color-zinc-900) 40%, var(--color-zinc-950));
+  --surface: var(--color-zinc-900);
+  --inset: var(--color-zinc-950);
+  --hover: var(--color-zinc-800);
+  --page-hover: var(--color-zinc-800);
+  --hover-active: var(--color-zinc-700);
+  --row-hover: color-mix(in oklab, var(--color-zinc-800) 50%, transparent);
+  --float: var(--color-zinc-800);
+  --float-hover: var(--color-zinc-700);
+  --float-footer: var(--color-zinc-900);
+  --line: var(--color-zinc-800);
+  --control: var(--color-zinc-700);
+  --check: var(--color-zinc-500);
+  --float-line: var(--color-zinc-700);
+  --float-control: var(--color-zinc-600);
+  --fg: var(--color-zinc-100);
+  --muted: var(--color-zinc-400);
+  --subtle: var(--color-zinc-400);
+  --muted-float: var(--color-zinc-300);
+  --primary: var(--color-zinc-50);
+  --primary-hover: var(--color-zinc-200);
+  --primary-active: var(--color-zinc-300);
+  --on-primary: var(--color-zinc-950);
+  --destructive: var(--color-red-600);
+  --destructive-hover: var(--color-red-700);
+  --destructive-active: var(--color-red-800);
+  --on-destructive: var(--color-white);
+  --accent: var(--color-blue-300);
+  --focus: var(--color-blue-400);
+  --success: var(--color-green-400);
+  --warning: var(--color-amber-400);
+  --error: var(--color-red-400);
+  --success-tint: color-mix(in oklab, var(--color-green-950) 40%, transparent);
+  --success-line: color-mix(in oklab, var(--color-green-800) 50%, transparent);
+  --success-fg: var(--color-green-300);
+  --warning-tint: color-mix(in oklab, var(--color-amber-500) 10%, transparent);
+  --warning-line: color-mix(in oklab, var(--color-amber-500) 30%, transparent);
+  --warning-fg: var(--color-amber-300);
+  --error-tint: color-mix(in oklab, var(--color-red-950) 40%, transparent);
+  --error-line: color-mix(in oklab, var(--color-red-800) 50%, transparent);
+  --error-fg: var(--color-red-300);
+  --data: var(--color-zinc-300);
+  --data-2: color-mix(in srgb, var(--data) 58%, var(--surface));
+  --data-quiet: color-mix(in srgb, var(--data) 30%, var(--surface));
+  --threshold: var(--color-zinc-600);
+  --e1: 0 1px 2px 0 rgb(0 0 0 / .4);
+  --e2: 0 10px 15px -3px rgb(0 0 0 / .5), 0 4px 6px -4px rgb(0 0 0 / .5);
+  --e3: 0 25px 50px -12px rgb(0 0 0 / .8);
+  --hl: inset 0 1px 0 rgb(255 255 255 / .04);
+  --scrim: rgb(0 0 0 / .5);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-frame: var(--frame);
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-inset: var(--inset);
+  --color-hover: var(--hover);
+  --color-page-hover: var(--page-hover);
+  --color-hover-active: var(--hover-active);
+  --color-row-hover: var(--row-hover);
+  --color-float: var(--float);
+  --color-float-hover: var(--float-hover);
+  --color-float-footer: var(--float-footer);
+  --color-line: var(--line);
+  --color-control: var(--control);
+  --color-check: var(--check);
+  --color-float-line: var(--float-line);
+  --color-float-control: var(--float-control);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-muted-float: var(--muted-float);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-active: var(--primary-active);
+  --color-on-primary: var(--on-primary);
+  --color-destructive: var(--destructive);
+  --color-destructive-hover: var(--destructive-hover);
+  --color-destructive-active: var(--destructive-active);
+  --color-on-destructive: var(--on-destructive);
+  --color-accent: var(--accent);
+  --color-focus: var(--focus);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-error: var(--error);
+  --color-success-tint: var(--success-tint);
+  --color-success-line: var(--success-line);
+  --color-success-fg: var(--success-fg);
+  --color-warning-tint: var(--warning-tint);
+  --color-warning-line: var(--warning-line);
+  --color-warning-fg: var(--warning-fg);
+  --color-error-tint: var(--error-tint);
+  --color-error-line: var(--error-line);
+  --color-error-fg: var(--error-fg);
+  --color-data: var(--data);
+  --color-data-2: var(--data-2);
+  --color-data-quiet: var(--data-quiet);
+  --color-threshold: var(--threshold);
+  --shadow-e1: var(--e1), var(--hl);
+  --shadow-e2: var(--e2), var(--hl);
+  --shadow-e3: var(--e3), var(--hl);
+  --text-ui: 0.8125rem;
+  --text-ui--line-height: 1.25rem;
+}
+
+@utility focus-ring {
+  &:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+}
+
+@layer base {
+  body {
+    background: var(--page);
+    color: var(--fg);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Under the shell the page lies in its panel, so the window shows the frame. */
+  body:has([data-page-panel]) {
+    background: var(--frame);
+  }
+
+  /* Lucide draws at 2px; the design's icons are 1.6px. */
+  svg.lucide {
+    stroke-width: 1.6;
+  }
+
+  /* Safari paints this button black in dark mode too. */
+  input::-webkit-contacts-auto-fill-button {
+    background-color: currentColor;
+    opacity: 0.65;
+  }
+
+  input::-webkit-contacts-auto-fill-button:hover,
+  input::-webkit-contacts-auto-fill-button:active {
+    background-color: currentColor;
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after {
+      transition-property: opacity !important;
+      transition-duration: 150ms !important;
+      animation: none !important;
+    }
+  }
+}

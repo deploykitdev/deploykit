@@ -1,0 +1,939 @@
+# Every message deploykit shows its users: as written in the code, the
+# files that use it, and how it reads in English with sample values.
+# TestMessages writes this file. Regenerate it with:
+#	go test -run TestMessages -update .
+
+A personal organization can't be deleted.
+  in: sqlite/organization.go
+  → A personal organization can't be deleted.
+
+Add a domain or a port, so people can reach the app.
+  in: template.go
+  → Add a domain or a port, so people can reach the app.
+
+Add a service to compose.yaml.
+  in: template.go
+  → Add a service to compose.yaml.
+
+Add the app's logo.
+  in: template.go
+  → Add the app's logo.
+
+Add the file {path}.
+  in: template.go
+  → Add the file ‹path›.
+
+Add the text for the app's page.
+  in: template.go
+  → Add the text for the app's page.
+
+Add the volume {name} to the volumes in compose.yaml.
+  in: template.go
+  → Add the volume ‹name› to the volumes in compose.yaml.
+
+Add {name} to the variables in deploykit.yaml.
+  in: template.go
+  → Add ‹name› to the variables in deploykit.yaml.
+
+An access token can't do this. Log in to the dashboard instead.
+  in: http/middleware.go
+  → An access token can't do this. Log in to the dashboard instead.
+
+An earlier Match or Include in the server's sshd config overrides deploykit's.
+  in: ssh/carrier.go
+  → An earlier Match or Include in the server's sshd config overrides deploykit's.
+
+An organization needs an owner. Make another member an owner first.
+  in: sqlite/member.go
+  → An organization needs an owner. Make another member an owner first.
+
+Another server in this organization has this name.
+  in: sqlite/server.go
+  → Another server in this organization has this name.
+
+Another server's agent has this key.
+  in: sqlite/server.go
+  → Another server's agent has this key.
+
+Another upgrade of the agent is pending.
+  in: systemd/upgrade.go
+  → Another upgrade of the agent is pending.
+
+Ask for one database: postgres, mysql or mariadb.
+  in: template.go
+  → Ask for one database: postgres, mysql or mariadb.
+
+Check the fields below.
+  in: validate.go
+  → Check the fields below.
+
+Choose a carrier.
+  in: server.go
+  → Choose a carrier.
+
+Choose a category from catalog.yaml.
+  in: catalog/catalog.go, template.go
+  → Choose a category from catalog.yaml.
+
+Choose a date in the future.
+  in: token.go
+  → Choose a date in the future.
+
+Choose a provider this install can connect to.
+  in: provider.go
+  → Choose a provider this install can connect to.
+
+Choose a provider.
+  in: connection.go
+  → Choose a provider.
+
+Choose a region from the list.
+  in: cloud.go
+  → Choose a region from the list.
+
+Choose a region.
+  in: server.go
+  → Choose a region.
+
+Choose a server status.
+  in: server.go
+  → Choose a server status.
+
+Choose a size offered in this region.
+  in: cloud.go
+  → Choose a size offered in this region.
+
+Choose a size.
+  in: server.go
+  → Choose a size.
+
+Choose a user.
+  in: member.go
+  → Choose a user.
+
+Choose an end after the start.
+  in: http/metric.go
+  → Choose an end after the start.
+
+Choose an organization.
+  in: member.go
+  → Choose an organization.
+
+Choose one of the options.
+  in: template.go
+  → Choose one of the options.
+
+Choose owner, admin or member.
+  in: member.go
+  → Choose owner, admin or member.
+
+Choose personal or shared.
+  in: organization.go
+  → Choose personal or shared.
+
+Confirm it's you to continue.
+  in: http/middleware.go
+  → Confirm it's you to continue.
+
+Connection not found.
+  in: sqlite/connection.go
+  → Connection not found.
+
+Content type invalid.
+  in: file.go
+  → Content type invalid.
+
+Content type too long.
+  in: file.go
+  → Content type too long.
+
+Cross-origin request refused.
+  in: http/middleware.go
+  → Cross-origin request refused.
+
+Data in this database is encrypted under a key that isn't given: {keys}.
+  in: sqlite/key.go
+  → Data in this database is encrypted under a key that isn't given: ‹keys›.
+
+Delete the organization's servers first.
+  in: sqlite/organization.go
+  → Delete the organization's servers first.
+
+Delete the servers made with this connection first.
+  in: sqlite/connection.go
+  → Delete the servers made with this connection first.
+
+Enter a name.
+  in: organization.go, user.go
+  → Enter a name.
+
+Enter a password.
+  in: password.go
+  → Enter a password.
+
+Enter a shorter value.
+  in: provider.go
+  → Enter a shorter value.
+
+Enter a time such as 30s or 1m.
+  in: catalog/template.go
+  → Enter a time such as 30s or 1m.
+
+Enter a title for each step.
+  in: template.go
+  → Enter a title for each step.
+
+Enter a value.
+  in: provider.go, template.go
+  → Enter a value.
+
+Enter an IPv4 or IPv6 address.
+  in: http/server.go
+  → Enter an IPv4 or IPv6 address.
+
+Enter an amount such as 512MB or 2GB.
+  in: catalog/template.go
+  → Enter an amount such as 512MB or 2GB.
+
+Enter an email address, like you@company.com.
+  in: user.go
+  → Enter an email address, like you@company.com.
+
+Enter an email address.
+  in: user.go
+  → Enter an email address.
+
+Enter how much memory the whole app runs well with, such as 512MB or 2GB.
+  in: template.go
+  → Enter how much memory the whole app runs well with, such as 512MB or 2GB.
+
+Enter the app's version.
+  in: template.go
+  → Enter the app's version.
+
+Enter the field's label.
+  in: template.go
+  → Enter the field's label.
+
+Enter the license as an SPDX identifier.
+  in: template.go
+  → Enter the license as an SPDX identifier.
+
+Enter the port the service listens on.
+  in: template.go
+  → Enter the port the service listens on.
+
+Enter the version the app was tested with, such as 16 or 8.4.
+  in: template.go
+  → Enter the version the app was tested with, such as 16 or 8.4.
+
+Enter your current password.
+  in: password.go
+  → Enter your current password.
+
+File key invalid.
+  in: file.go
+  → File key invalid.
+
+File key required.
+  in: file.go
+  → File key required.
+
+File key too long.
+  in: file.go
+  → File key too long.
+
+File longer than its size.
+  in: sqlite/file.go
+  → File longer than its size.
+
+File not found.
+  in: http/file.go, sqlite/file.go
+  → File not found.
+
+File shorter than its size.
+  in: sqlite/file.go
+  → File shorter than its size.
+
+File size invalid.
+  in: file.go
+  → File size invalid.
+
+File too large.
+  in: sqlite/file.go
+  → File too large.
+
+Give a command to run.
+  in: linux/machine.go
+  → Give a command to run.
+
+Give an absolute path.
+  in: linux/machine.go
+  → Give an absolute path.
+
+Give at least one key to trust.
+  in: ssh/machine.go
+  → Give at least one key to trust.
+
+Give it a value, or add it to the variables in deploykit.yaml.
+  in: template.go
+  → Give it a value, or add it to the variables in deploykit.yaml.
+
+Give it exactly one of from, generate and ask.
+  in: template.go
+  → Give it exactly one of from, generate and ask.
+
+Give the job a command.
+  in: ssh/job.go
+  → Give the job a command.
+
+Give the job an ID and a command.
+  in: systemd/job.go
+  → Give the job an ID and a command.
+
+Give {name} a default, or pass it in an environment instead, since it may be left empty.
+  in: template.go
+  → Give ‹name› a default, or pass it in an environment instead, since it may be left empty.
+
+Hetzner didn't allow this token to do that. Make one that can read and write.
+  in: hetzner/error.go
+  → Hetzner didn't allow this token to do that. Make one that can read and write.
+
+Hetzner has no capacity for this size in this region right now.
+  in: hetzner/error.go
+  → Hetzner has no capacity for this size in this region right now.
+
+Hetzner has no such server.
+  in: hetzner/server.go
+  → Hetzner has no such server.
+
+Hetzner protects this server. Turn off its protection in the Hetzner Console first.
+  in: hetzner/error.go
+  → Hetzner protects this server. Turn off its protection in the Hetzner Console first.
+
+Hetzner refused the request.
+  in: hetzner/error.go
+  → Hetzner refused the request.
+
+Hetzner refused this token.
+  in: hetzner/error.go
+  → Hetzner refused this token.
+
+Internal error.
+  in: cloud.go, error.go
+  → Internal error.
+
+Invalid ID: want {prefix}_ followed by 26 characters.
+  in: id.go
+  → Invalid ID: want ‹prefix›_ followed by 26 characters.
+
+Invalid JSON body.
+  in: http/connection.go, http/member.go, http/organization.go, http/server.go, http/session.go, http/token.go, http/user.go
+  → Invalid JSON body.
+
+Invalid email address or password.
+  in: password.go
+  → Invalid email address or password.
+
+Invalid or expired access token.
+  in: http/middleware.go
+  → Invalid or expired access token.
+
+It's turned off.
+  in: ssh/carrier.go
+  → It's turned off.
+
+Job not found.
+  in: sqlite/job.go
+  → Job not found.
+
+Link expired.
+  in: file.go
+  → Link expired.
+
+Link invalid.
+  in: file.go
+  → Link invalid.
+
+Link lifetime must be at most a week.
+  in: file.go
+  → Link lifetime must be at most a week.
+
+Link lifetime must be positive.
+  in: file.go
+  → Link lifetime must be positive.
+
+Link to the source code.
+  in: template.go
+  → Link to the source code.
+
+Member not found.
+  in: sqlite/member.go
+  → Member not found.
+
+Mount each volume and file at a full path inside the container.
+  in: template.go
+  → Mount each volume and file at a full path inside the container.
+
+Mount only the app's own volumes, and files from ./files and ./templates.
+  in: catalog/template.go
+  → Mount only the app's own volumes, and files from ./files and ./templates.
+
+Mount {path} read-only, with :ro at the end.
+  in: template.go
+  → Mount ‹path› read-only, with :ro at the end.
+
+Multipass already has an instance named {name}.
+  in: multipass/server.go
+  → Multipass already has an instance named ‹name›.
+
+Multipass has no instance named {name}.
+  in: multipass/server.go
+  → Multipass has no instance named ‹name›.
+
+Multipass has no region {region}.
+  in: multipass/server.go
+  → Multipass has no region ‹region›.
+
+Multipass has no size {size}.
+  in: multipass/server.go
+  → Multipass has no size ‹size›.
+
+Multipass isn't installed on the machine deploykit runs on.
+  in: multipass/cloud.go
+  → Multipass isn't installed on the machine deploykit runs on.
+
+Multipass isn't running on the machine deploykit runs on.
+  in: multipass/cloud.go
+  → Multipass isn't running on the machine deploykit runs on.
+
+Name a service in compose.yaml.
+  in: catalog/template.go, template.go
+  → Name a service in compose.yaml.
+
+Name a service that keeps running.
+  in: template.go
+  → Name a service that keeps running.
+
+Name a variable that deploykit generates.
+  in: template.go
+  → Name a variable that deploykit generates.
+
+Name a volume in compose.yaml.
+  in: catalog/template.go
+  → Name a volume in compose.yaml.
+
+Name one of the app's domains.
+  in: template.go
+  → Name one of the app's domains.
+
+Name something this app has, such as domains.web.url or needs.db.url.
+  in: template.go
+  → Name something this app has, such as domains.web.url or needs.db.url.
+
+Name the folder with lowercase letters, digits and single hyphens.
+  in: template.go
+  → Name the folder with lowercase letters, digits and single hyphens.
+
+Not found.
+  in: http/http.go
+  → Not found.
+
+Nothing answered on port {port}.
+  in: ssh/dial.go
+  → Nothing answered on port ‹port›.
+
+Only a failed server can be removed from deploykit.
+  in: cloud.go
+  → Only a failed server can be removed from deploykit.
+
+Only owners and admins can change connections.
+  in: http/connection.go
+  → Only owners and admins can change connections.
+
+Only owners and admins can change the organization.
+  in: http/organization.go
+  → Only owners and admins can change the organization.
+
+Only owners and admins can install and upgrade agents.
+  in: http/server.go
+  → Only owners and admins can install and upgrade agents.
+
+Only owners and admins can make and delete servers.
+  in: http/server.go
+  → Only owners and admins can make and delete servers.
+
+Only postgres takes extensions and a locale.
+  in: template.go
+  → Only postgres takes extensions and a locale.
+
+Organization not found.
+  in: http/middleware.go, sqlite/member.go, sqlite/organization.go
+  → Organization not found.
+
+Password not found.
+  in: sqlite/password.go
+  → Password not found.
+
+Registration is closed.
+  in: signup.go, sqlite/user.go
+  → Registration is closed.
+
+Remove the circle in depends_on, since none of its services could start first.
+  in: template.go
+  → Remove the circle in depends_on, since none of its services could start first.
+
+Remove this file, or mount it in a service.
+  in: template.go
+  → Remove this file, or mount it in a service.
+
+Remove this volume, or mount it in a service.
+  in: template.go
+  → Remove this volume, or mount it in a service.
+
+Remove this, or use "no" for a service that runs once. deploykit restarts the others.
+  in: catalog/template.go
+  → Remove this, or use "no" for a service that runs once. deploykit restarts the others.
+
+Remove this, or use it in an environment or a file in templates.
+  in: template.go
+  → Remove this, or use it in an environment or a file in templates.
+
+Remove this, since a fixed port is always its own number.
+  in: template.go
+  → Remove this, since a fixed port is always its own number.
+
+Remove this, since a password's length is fixed.
+  in: template.go
+  → Remove this, since a password's length is fixed.
+
+Remove this, since a service that runs once has nothing to check.
+  in: template.go
+  → Remove this, since a service that runs once has nothing to check.
+
+Say in one sentence what the app does.
+  in: template.go
+  → Say in one sentence what the app does.
+
+Send only the credentials this provider asks for.
+  in: provider.go
+  → Send only the credentials this provider asks for.
+
+Server not found.
+  in: multipass/server.go, sqlite/server.go
+  → Server not found.
+
+Session not found.
+  in: sqlite/session.go
+  → Session not found.
+
+The Hetzner project already has a server with this name.
+  in: hetzner/error.go
+  → The Hetzner project already has a server with this name.
+
+The Hetzner project has reached one of its limits.
+  in: hetzner/error.go
+  → The Hetzner project has reached one of its limits.
+
+The agent couldn't listen on its port.
+  in: ssh/carrier.go
+  → The agent couldn't listen on its port.
+
+The agent couldn't read the request.
+  in: ssh/machine_ops.go
+  → The agent couldn't read the request.
+
+The app doesn't ask for this.
+  in: template.go
+  → The app doesn't ask for this.
+
+The catalog has no app with this name.
+  in: catalog/catalog.go
+  → The catalog has no app with this name.
+
+The command couldn't be started.
+  in: linux/machine.go
+  → The command couldn't be started.
+
+The file doesn't match its size and SHA-256.
+  in: linux/machine.go
+  → The file doesn't match its size and SHA-256.
+
+The installer couldn't read the server's sshd config.
+  in: ssh/carrier.go
+  → The installer couldn't read the server's sshd config.
+
+The installer hasn't set it up.
+  in: ssh/carrier.go
+  → The installer hasn't set it up.
+
+The job is still running.
+  in: systemd/job.go
+  → The job is still running.
+
+The keys to trust aren't valid.
+  in: ssh/machine.go
+  → The keys to trust aren't valid.
+
+The new build doesn't report the version it was sent as.
+  in: systemd/upgrade.go
+  → The new build doesn't report the version it was sent as.
+
+The person a personal organization belongs to can't leave it or be removed.
+  in: sqlite/member.go
+  → The person a personal organization belongs to can't leave it or be removed.
+
+The person a personal organization belongs to stays its owner.
+  in: sqlite/member.go
+  → The person a personal organization belongs to stays its owner.
+
+The server can't reach deploykit's address.
+  in: ssh/carrier.go
+  → The server can't reach deploykit's address.
+
+The server couldn't run the command.
+  in: ssh/ops.go
+  → The server couldn't run the command.
+
+The server didn't start in time.
+  in: cloud.go
+  → The server didn't start in time.
+
+The server has no record of the job.
+  in: systemd/job.go
+  → The server has no record of the job.
+
+The server refused the file.
+  in: ssh/ops.go
+  → The server refused the file.
+
+The server was deleted at the provider.
+  in: cloud.go
+  → The server was deleted at the provider.
+
+The server was reached, but no session with its agent began.
+  in: ssh/dial.go
+  → The server was reached, but no session with its agent began.
+
+The server's agent can't use it.
+  in: ssh/carrier.go
+  → The server's agent can't use it.
+
+The server's agent couldn't start the job.
+  in: ssh/job.go
+  → The server's agent couldn't start the job.
+
+The server's agent has joined. Reissue its join to install it again.
+  in: ssh/install.go
+  → The server's agent has joined. Reissue its join to install it again.
+
+The server's agent has no record of the job.
+  in: ssh/session.go
+  → The server's agent has no record of the job.
+
+The server's agent is already being upgraded.
+  in: ssh/ops.go
+  → The server's agent is already being upgraded.
+
+The server's agent is busy with another upgrade. Try again once it has finished.
+  in: ssh/session.go
+  → The server's agent is busy with another upgrade. Try again once it has finished.
+
+The server's agent is too old to do this. Upgrade it first.
+  in: ssh/session.go
+  → The server's agent is too old to do this. Upgrade it first.
+
+The server's agent isn't connected.
+  in: ssh/agent.go
+  → The server's agent isn't connected.
+
+The server's agent refused its new build.
+  in: ssh/ops.go
+  → The server's agent refused its new build.
+
+The server's sshd config has an error.
+  in: ssh/carrier.go
+  → The server's sshd config has an error.
+
+The server's sshd config leaves the group deploykit out of AllowGroups.
+  in: ssh/carrier.go
+  → The server's sshd config leaves the group deploykit out of AllowGroups.
+
+The server's sshd config leaves the user deploykit out of AllowUsers.
+  in: ssh/carrier.go
+  → The server's sshd config leaves the user deploykit out of AllowUsers.
+
+The server's sshd config names the user deploykit in DenyUsers.
+  in: ssh/carrier.go
+  → The server's sshd config names the user deploykit in DenyUsers.
+
+The server's sshd config turns off key logins for the user deploykit.
+  in: ssh/carrier.go
+  → The server's sshd config turns off key logins for the user deploykit.
+
+The server's sshd didn't complete a login.
+  in: ssh/dial.go
+  → The server's sshd didn't complete a login.
+
+The server's sshd let deploykit in but couldn't reach the agent.
+  in: ssh/dial.go
+  → The server's sshd let deploykit in but couldn't reach the agent.
+
+The server's sshd refused deploykit's login. Check that it lets the user deploykit in, as AllowUsers, AllowGroups and DenyUsers decide.
+  in: ssh/dial.go
+  → The server's sshd refused deploykit's login. Check that it lets the user deploykit in, as AllowUsers, AllowGroups and DenyUsers decide.
+
+The server's sshd showed a host key that isn't the one deploykit trusts.
+  in: ssh/dial.go
+  → The server's sshd showed a host key that isn't the one deploykit trusts.
+
+The server's status changed meanwhile. Try again.
+  in: sqlite/server.go
+  → The server's status changed meanwhile. Try again.
+
+There is no build of the agent for {arch} to upgrade to.
+  in: ssh/ops.go
+  → There is no build of the agent for ‹arch› to upgrade to.
+
+There's no address of deploykit's that the server can reach.
+  in: ssh/carrier.go
+  → There's no address of deploykit's that the server can reach.
+
+These credentials don't reach the server {name}, made with the ones they replace.
+  in: cloud.go
+  → These credentials don't reach the server ‹name›, made with the ones they replace.
+
+These servers' agents trust an app key that isn't given: {servers}. Give it as a previous key until they have connected.
+  in: ssh/agent.go
+  → These servers' agents trust an app key that isn't given: ‹servers›. Give it as a previous key until they have connected.
+
+This connection can't make servers.
+  in: cloud.go
+  → This connection can't make servers.
+
+This database was used with a key that isn't given: {keys}.
+  in: sqlite/key.go
+  → This database was used with a key that isn't given: ‹keys›.
+
+This database was used with a key that isn't given: {keys}. Give that key with DEPLOYKIT_KEY or DEPLOYKIT_PREVIOUS_KEYS.
+  in: cmd/deploykit/key.go
+  → This database was used with a key that isn't given: ‹keys›. Give that key with DEPLOYKIT_KEY or DEPLOYKIT_PREVIOUS_KEYS.
+
+This database was used with a key that isn't given: {keys}. Restore its key file to {path}, or give that key with DEPLOYKIT_KEY.
+  in: cmd/deploykit/key.go
+  → This database was used with a key that isn't given: ‹keys›. Restore its key file to ‹path›, or give that key with DEPLOYKIT_KEY.
+
+This deploykit can't add servers: it was built without its agent.
+  in: ssh/install.go
+  → This deploykit can't add servers: it was built without its agent.
+
+This email address already has an account.
+  in: sqlite/user.go
+  → This email address already has an account.
+
+This install can't connect to {provider}.
+  in: cloud.go
+  → This install can't connect to ‹provider›.
+
+This isn't your current password.
+  in: password.go
+  → This isn't your current password.
+
+This job has already ended.
+  in: sqlite/job.go
+  → This job has already ended.
+
+This join token has expired.
+  in: sqlite/server.go
+  → This join token has expired.
+
+This join token is no longer valid.
+  in: sqlite/server.go
+  → This join token is no longer valid.
+
+This size is out of stock in this region right now. Choose another.
+  in: cloud.go
+  → This size is out of stock in this region right now. Choose another.
+
+This user already has a personal organization.
+  in: sqlite/organization.go
+  → This user already has a personal organization.
+
+This user is already a member of the organization.
+  in: sqlite/member.go
+  → This user is already a member of the organization.
+
+Token not found.
+  in: sqlite/token.go
+  → Token not found.
+
+Too many attempts. Try again in {seconds, plural, one {# second} other {# seconds}}.
+  in: ratelimit.go
+  seconds=1 → Too many attempts. Try again in 1 second.
+  seconds=2 → Too many attempts. Try again in 2 seconds.
+
+Use a JPEG, PNG or WebP picture.
+  in: ximage/ximage.go
+  → Use a JPEG, PNG or WebP picture.
+
+Use a link that starts with https://.
+  in: template.go
+  → Use a link that starts with https://.
+
+Use a locale such as C or en_US.UTF-8.
+  in: template.go
+  → Use a locale such as C or en_US.UTF-8.
+
+Use a name of letters, digits and underscores.
+  in: template.go
+  → Use a name of letters, digits and underscores.
+
+Use a name of lowercase letters, digits, hyphens and underscores.
+  in: template.go
+  → Use a name of lowercase letters, digits, hyphens and underscores.
+
+Use a name that doesn't start with deploykit-, which deploykit uses for its own.
+  in: template.go
+  → Use a name that doesn't start with deploykit-, which deploykit uses for its own.
+
+Use a picture of at most {max} MB.
+  in: avatar.go
+  → Use a picture of at most ‹max› MB.
+
+Use a picture with a smaller width and height.
+  in: ximage/ximage.go
+  → Use a picture with a smaller width and height.
+
+Use a port from {min} to {max}.
+  in: server.go
+  → Use a port from ‹min› to ‹max›.
+
+Use a shorter email address.
+  in: user.go
+  → Use a shorter email address.
+
+Use a shorter password.
+  in: password.go
+  → Use a shorter password.
+
+Use a time such as 2026-12-22T09:30:00Z.
+  in: http/metric.go
+  → Use a time such as 2026-12-22T09:30:00Z.
+
+Use an SVG image.
+  in: template.go
+  → Use an SVG image.
+
+Use an image with an exact version, such as postgres:16-alpine and never latest.
+  in: template.go
+  → Use an image with an exact version, such as postgres:16-alpine and never latest.
+
+Use at least {min, plural, one {# character} other {# characters}}.
+  in: validate.go
+  min=1 → Use at least 1 character.
+  min=2 → Use at least 2 characters.
+
+Use at most {max, plural, one {# character} other {# characters}}.
+  in: validate.go
+  max=1 → Use at most 1 character.
+  max=2 → Use at most 2 characters.
+
+Use from {min} to {max} bytes.
+  in: template.go
+  → Use from ‹min› to ‹max› bytes.
+
+Use lower-case letters, digits and hyphens, starting and ending with a letter or digit.
+  in: server.go
+  → Use lower-case letters, digits and hyphens, starting and ending with a letter or digit.
+
+Use one of the options.
+  in: template.go
+  → Use one of the options.
+
+Use only pg_stat_statements and vector. The app can create the ones Postgres trusts itself, and bring its own database for any other.
+  in: template.go
+  → Use only pg_stat_statements and vector. The app can create the ones Postgres trusts itself, and bring its own database for any other.
+
+Use password, hex or base64.
+  in: template.go
+  → Use password, hex or base64.
+
+Use postgres, mysql, mariadb, mongodb, clickhouse or redis.
+  in: template.go
+  → Use postgres, mysql, mariadb, mongodb, clickhouse or redis.
+
+Use tcp or udp.
+  in: template.go
+  → Use tcp or udp.
+
+Use text, email, password or number.
+  in: template.go
+  → Use text, email, password or number.
+
+Use the condition service_completed_successfully, since this service runs once.
+  in: template.go
+  → Use the condition service_completed_successfully, since this service runs once.
+
+Use the condition service_healthy, service_started or service_completed_successfully.
+  in: catalog/template.go
+  → Use the condition service_healthy, service_started or service_completed_successfully.
+
+Use the condition service_healthy, since this service keeps running.
+  in: template.go
+  → Use the condition service_healthy, since this service keeps running.
+
+User not found.
+  in: sqlite/user.go
+  → User not found.
+
+Write a dollar sign as $$. Variables go in the environment, where the command can read them.
+  in: catalog/template.go
+  → Write a dollar sign as $$. Variables go in the environment, where the command can read them.
+
+Write a variable as {reference}, and any other dollar sign as $$.
+  in: template.go
+  → Write a variable as ‹reference›, and any other dollar sign as $$.
+
+Write each as volume:/path, or ./files/name:/path:ro.
+  in: catalog/template.go
+  → Write each as volume:/path, or ./files/name:/path:ro.
+
+Write it as a list that starts with CMD or CMD-SHELL.
+  in: template.go
+  → Write it as a list that starts with CMD or CMD-SHELL.
+
+Write {name} by name alone, with no value, since it may be left empty.
+  in: template.go
+  → Write ‹name› by name alone, with no value, since it may be left empty.
+
+You can't change this member.
+  in: sqlite/member.go
+  → You can't change this member.
+
+You can't remove this member.
+  in: sqlite/member.go
+  → You can't remove this member.
+
+You have as many tokens as you can. Delete one first.
+  in: sqlite/token.go
+  → You have as many tokens as you can. Delete one first.
+
+You must be logged in.
+  in: http/middleware.go, password.go
+  → You must be logged in.
+
+connection|Enter a name.
+  in: connection.go
+  → Enter a name.
+
+server|Enter a name.
+  in: server.go
+  → Enter a name.
+
+template|Enter a name.
+  in: template.go
+  → Enter a name.
+
+token|Enter a name.
+  in: token.go
+  → Enter a name.

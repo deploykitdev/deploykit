@@ -1,0 +1,22 @@
+manifest: 1
+
+name: Jitsi Meet
+tagline: Video calls in the browser, with no account.
+category: communication
+version: stable-11509
+license: Apache-2.0
+links:
+  source: https://github.com/jitsi/docker-jitsi-meet
+
+recommended_memory: 4GB
+
+domains:
+  web: { service: web, port: 8000 }
+
+ports:
+  media: { service: jvb, port: 10000, protocol: udp, fixed: true, about: Video and sound }
+
+variables:
+  URL: { from: domains.web.url }
+  JICOFO_PASSWORD: { generate: password }
+  JVB_PASSWORD: { generate: password }

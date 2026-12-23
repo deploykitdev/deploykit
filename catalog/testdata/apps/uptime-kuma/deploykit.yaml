@@ -1,0 +1,23 @@
+manifest: 1
+
+name: Uptime Kuma
+tagline: Monitor sites and services, with a public status page.
+category: monitoring
+version: 2.1.0
+license: MIT
+links:
+  website: https://uptime.kuma.pet
+  docs: https://github.com/louislam/uptime-kuma/wiki
+  source: https://github.com/louislam/uptime-kuma
+
+recommended_memory: 256MB
+
+domains:
+  web:
+    service: uptime-kuma
+    port: 3001
+
+next:
+  - title: Create the admin account
+    text: Whoever opens it first makes it.
+    open: web

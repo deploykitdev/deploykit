@@ -1,0 +1,61 @@
+manifest: 1
+
+name: Plausible
+tagline: Simple, privacy-friendly website analytics.
+category: analytics
+version: 3.2.2
+license: AGPL-3.0
+links:
+  website: https://plausible.io
+  docs: https://github.com/plausible/community-edition/wiki
+  source: https://github.com/plausible/analytics
+
+recommended_memory: 2GB
+
+domains:
+  web:
+    service: plausible
+    port: 8000
+
+needs:
+  db:
+    postgres: 16
+    about: Accounts, sites and goals
+
+variables:
+  BASE_URL:
+    from: domains.web.url
+  SECRET_KEY_BASE:
+    generate: base64
+    bytes: 48
+  TOTP_VAULT_KEY:
+    generate: base64
+    bytes: 32
+  DATABASE_URL:
+    from: needs.db.url
+  DISABLE_REGISTRATION:
+    ask:
+      label: Who can register
+      options:
+        invite_only: People who are invited
+        "true": Nobody
+        "false": Anyone
+      default: invite_only
+
+services:
+  plausible:
+    about: The dashboard, and the script your sites load
+  plausible_events_db:
+    kind: clickhouse
+    about: Every page view and event
+
+volumes:
+  event-logs:
+    backup: false
+
+next:
+  - title: Create the first account
+    text: Whoever registers first owns it.
+    open: web
+  - title: Add your site
+    text: Plausible gives you one script to put in its pages.

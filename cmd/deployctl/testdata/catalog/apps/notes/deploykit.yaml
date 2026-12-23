@@ -1,0 +1,23 @@
+manifest: 1
+name: Notes
+tagline: A small app that asks questions.
+category: tests
+version: 1.0.0
+license: MIT
+links:
+  source: https://github.com/deploykitdev/deploykit
+
+recommended_memory: 128MB
+
+domains:
+  web: { service: web, port: 8080 }
+
+variables:
+  URL: { from: domains.web.url }
+  ADMIN_PASSWORD: { generate: password }
+  TITLE: { ask: { label: Title } }
+  COLOR: { ask: { label: Color, options: { red: Red, blue: Blue }, default: blue } }
+  FOOTER: { ask: { label: Footer, optional: true } }
+
+next:
+  - { title: Log in, text: Use this password., open: web, show: [ADMIN_PASSWORD] }

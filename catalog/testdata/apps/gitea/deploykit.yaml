@@ -1,0 +1,57 @@
+manifest: 1
+
+name: Gitea
+tagline: Lightweight Git hosting with code review and CI.
+category: developer-tools
+version: 28.4.0
+license: MIT
+links:
+  website: https://about.gitea.com
+  docs: https://docs.gitea.com
+  source: https://github.com/go-gitea/gitea
+
+recommended_memory: 512MB
+
+domains:
+  web:
+    service: gitea
+    port: 3000
+
+ports:
+  ssh:
+    service: gitea
+    port: 22
+    prefer: 2222
+    about: Git over SSH
+
+needs:
+  db:
+    postgres: 16
+    about: Users, issues and pull requests
+
+variables:
+  DOMAIN:
+    from: domains.web.host
+  URL:
+    from: domains.web.url
+  SSH_PORT:
+    from: ports.ssh.port
+  DB_HOST:
+    from: needs.db.host
+  DB_PORT:
+    from: needs.db.port
+  DB_NAME:
+    from: needs.db.name
+  DB_USER:
+    from: needs.db.user
+  DB_PASSWORD:
+    from: needs.db.password
+
+services:
+  gitea:
+    about: The website, the API and Git over SSH
+
+next:
+  - title: Finish the setup
+    text: Gitea opens on its installer. The first account you make there is the admin.
+    open: web

@@ -1,0 +1,20 @@
+manifest: 1
+
+name: Minecraft
+tagline: A Java Edition server for you and your friends.
+category: games
+version: 2026.11.0
+license: Apache-2.0
+links:
+  source: https://github.com/itzg/docker-minecraft-server
+
+recommended_memory: 2GB
+
+ports:
+  game: { service: mc, port: 25565, prefer: 25565, about: The address players join }
+
+variables:
+  EULA:
+    ask: { label: Minecraft EULA, options: { "true": I accept the Minecraft EULA }, hint: "https://www.minecraft.net/eula" }
+  MOTD: { ask: { label: Message shown in the server list, default: A Minecraft server } }
+  MAX_PLAYERS: { ask: { label: Most players at once, type: number, default: "10" } }

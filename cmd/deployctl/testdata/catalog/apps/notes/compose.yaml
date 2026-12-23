@@ -1,0 +1,18 @@
+services:
+  web:
+    image: busybox:1.37
+    command:
+      - sh
+      - -c
+      - >-
+        cp /etc/notes/index.html /tmp/ &&
+        echo "price=$$PRICE footer=$${FOOTER-unset}" >> /tmp/index.html &&
+        exec httpd -f -p 8080 -h /tmp
+    environment:
+      PRICE: $$5
+      FOOTER:
+    volumes:
+      - ./templates/index.html:/etc/notes/index.html:ro
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/"]
+      interval: 1s

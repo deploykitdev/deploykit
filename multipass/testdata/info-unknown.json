@@ -1,0 +1,26 @@
+{
+    "errors": [
+    ],
+    "info": {
+        "srv-01m9v8b92xe71atb8rm422yxhq": {
+            "cpu_count": "",
+            "disks": {
+                "sda1": {
+                }
+            },
+            "image_hash": "ea34206e23c020547e9545654f3ac9369bfd6e02b5d29e0686b143a14cbe73a7",
+            "image_release": "24.04 LTS",
+            "ipv4": [
+            ],
+            "load": [
+            ],
+            "memory": {
+            },
+            "mounts": {
+            },
+            "release": "",
+            "snapshot_count": "0",
+            "state": "Unknown"
+        }
+    }
+}

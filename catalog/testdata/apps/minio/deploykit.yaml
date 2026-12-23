@@ -1,0 +1,23 @@
+manifest: 1
+
+name: MinIO (Silo)
+tagline: S3-compatible object storage.
+category: storage
+version: 2026-10-15
+license: AGPL-3.0
+links:
+  source: https://github.com/pgsty/minio
+
+recommended_memory: 1GB
+
+domains:
+  api: { service: minio, port: 9000, about: "The S3 endpoint your apps use" }
+  console: { service: minio, port: 9001, about: The dashboard }
+
+variables:
+  API_URL: { from: domains.api.url }
+  CONSOLE_URL: { from: domains.console.url }
+  ROOT_PASSWORD: { generate: password }
+
+next:
+  - { title: Log in, text: The user is admin., open: console, show: [ROOT_PASSWORD] }

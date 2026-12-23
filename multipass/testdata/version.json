@@ -1,0 +1,9 @@
+{
+    "multipass": "1.16.1+mac",
+    "multipassd": "1.16.1+mac",
+    "update": {
+        "description": "Fully open source, custom image launch, GUI improvements, and many fixes.",
+        "title": "Multipass 1.17.2 release",
+        "url": "https://github.com/canonical/multipass/releases/tag/v1.17.2"
+    }
+}
