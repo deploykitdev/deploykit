@@ -248,7 +248,7 @@ File longer than its size.
   → File longer than its size.
 
 File not found.
-  in: http/file.go, sqlite/file.go
+  in: http/catalog.go, http/file.go, sqlite/file.go
   → File not found.
 
 File shorter than its size.
@@ -543,12 +543,16 @@ The agent couldn't read the request.
   in: ssh/machine_ops.go
   → The agent couldn't read the request.
 
+The app catalog couldn't be downloaded. deploykit tries again every minute.
+  in: catalog/service.go
+  → The app catalog couldn't be downloaded. deploykit tries again every minute.
+
 The app doesn't ask for this.
   in: template.go
   → The app doesn't ask for this.
 
 The catalog has no app with this name.
-  in: catalog/catalog.go
+  in: catalog.go, catalog/catalog.go
   → The catalog has no app with this name.
 
 The command couldn't be started.

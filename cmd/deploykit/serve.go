@@ -16,6 +16,7 @@ import (
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/agentdist"
 	"github.com/deploykitdev/deploykit/argon2"
+	"github.com/deploykitdev/deploykit/catalog"
 	"github.com/deploykitdev/deploykit/hetzner"
 	"github.com/deploykitdev/deploykit/http"
 	"github.com/deploykitdev/deploykit/inmem"
@@ -55,6 +56,7 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 		return err
 	}
 	upgradeAgents := fs.Bool("upgrade-agents", upgradeAgentsDefault, "upgrade servers' agents to deploykit's version on their own, one at a time")
+	catalogURL := fs.String("catalog-url", envOr(getenv, "DEPLOYKIT_CATALOG_URL", catalog.DefaultURL), "`URL` of the app catalog, as a zip archive of its repository")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -143,6 +145,13 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	}
 	defer clouds.Close()
 
+	apps := catalog.NewCatalogService(*catalogURL, filepath.Join(*dataDir, "catalog.zip"))
+	apps.Logger = logger
+	if err := apps.Open(); err != nil {
+		return fmt.Errorf("open catalog: %w", err)
+	}
+	defer apps.Close()
+
 	users := sqlite.NewUserService(db)
 	sessions := sqlite.NewSessionService(db)
 	passwords := sqlite.NewPasswordService(db)
@@ -157,7 +166,7 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	privateFiles := sqlite.NewPrivateFileStorage(db, http.PrivateFilesPath, fileURLs)
 	avatars := deploykit.NewAvatars(users, publicFiles, ximage.NewAvatarEncoder(), limiter)
 
-	srv := http.NewServer(logger, sessions, tokens, logins, signups, users, logins, avatars, organizations, sqlite.NewMemberService(db), connections, servers, clouds, agents, metrics, limiter)
+	srv := http.NewServer(logger, sessions, tokens, logins, signups, users, logins, avatars, organizations, sqlite.NewMemberService(db), connections, servers, clouds, agents, metrics, apps, limiter)
 	srv.Addr = *httpAddr
 	srv.InsecureHTTP = *insecureHTTP
 	srv.UI = ui.Dist()

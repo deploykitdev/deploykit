@@ -17,6 +17,8 @@ export {
   ZoomIn as ZoomInIcon,
   ZoomOut as ZoomOutIcon,
   Boxes as AppIcon,
+  Database as VolumeIcon,
+  Plug as PortIcon,
   LayoutGrid as CatalogIcon,
   History as ActivityIcon,
   Server as ServerIcon,

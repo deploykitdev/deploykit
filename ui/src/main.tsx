@@ -7,7 +7,7 @@ import { ToastProvider } from "./components/Toast";
 import { TooltipProvider } from "./components/Tooltip";
 import { DevBuildBanner } from "./DevBuildBanner";
 import { LogIn } from "./pages/LogIn";
-import { ActivityIcon, TerminalIcon } from "./components/icons";
+import { ActivityIcon, CatalogIcon, TerminalIcon } from "./components/icons";
 import { mockPages, mockSettings, type MockPage } from "./mocks/paths";
 import { loadWhenIdle, page } from "./page";
 import { accountPath } from "./pages/account/sections";
@@ -51,6 +51,16 @@ const routes: RouteObject[] = [
         lazy: page(() => import("./pages/organization/OrganizationLayout"), (m) => <m.OrganizationLayout />),
         children: [
           ...mockRoutes,
+          { path: "catalog", lazy: page(() => import("./pages/catalog/Catalog"), (m) => <m.CatalogPage />) },
+          { path: "catalog/:template", lazy: page(() => import("./pages/catalog/CatalogApp"), (m) => <m.CatalogAppPage />) },
+          {
+            path: "catalog/:template/install",
+            element: (
+              <Placeholder title="Install" icon={CatalogIcon} empty="Not built yet">
+                Choosing a server and a domain for the app happens here.
+              </Placeholder>
+            ),
+          },
           { path: "servers", lazy: page(() => import("./pages/servers/Servers"), (m) => <m.Servers />) },
           { path: "servers/new", lazy: page(() => import("./pages/servers/NewServer"), (m) => <m.NewServer />) },
           { path: "servers/:server", lazy: page(() => import("./pages/servers/Server"), (m) => <m.ServerPage place="overview" />) },

@@ -19,6 +19,8 @@ import { OptionTable, type OptionTableItem } from "../components/OptionTable";
 import { OptionList } from "../components/OptionList";
 import { PickerList, type PickerItem } from "../components/PickerList";
 import { ProblemsStatus } from "../components/ProblemsStatus";
+import { Markdown } from "../components/Markdown";
+import { MarkLegend, ServiceMarks } from "../components/ServiceMark";
 import { ShareBar } from "../components/ShareBar";
 import { formatAgo } from "../format";
 import { Section, Specimen } from "./Specimen";
@@ -433,6 +435,13 @@ export default function PatternsPage() {
             <ChoiceCard value="new" title="A new server" description="deploykit creates one on Hetzner Cloud and sets it up for you." fact="From €4.51 a month" />
             <ChoiceCard value="own" title="A server you have" description="Connect any Ubuntu server you can reach over SSH." fact="Ubuntu 22.04 or 24.04" />
           </ChoiceCardGroup>
+        </Specimen>
+        <Specimen name="ServiceMarks and MarkLegend" caption="one 8px mark a service: public first, databases last">
+          <ServiceMarks services={["database", "public", "internal", "internal"]} />
+          <MarkLegend />
+        </Specimen>
+        <Specimen name="Markdown" caption="a text someone else wrote; HTML shows as typed">
+          <Markdown>{"Keeps your notes. See [its site](https://example.com).\n\n## Good to know\n\n- **Set up email** first.\n- The editor is at `/admin`.\n- <b>HTML</b> stays text."}</Markdown>
         </Specimen>
         <Specimen name="With a logo" caption="for 2 to 4 choices people know by their logo; the 32px AppLogo after the radio" wide>
           <ChoiceCardGroup label="Account" defaultValue="production" className="w-full">

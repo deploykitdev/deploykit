@@ -211,6 +211,66 @@ export type ServerMetricList = { stepSeconds: number; clockOffsetSeconds?: numbe
 
 export type AgentRelease = { url: string; version: string };
 
+export type DatabaseEngine = "postgres" | "mysql" | "mariadb";
+
+export type ServiceKind = DatabaseEngine | "mongodb" | "clickhouse" | "redis";
+
+export type TemplateDomain = { name: string; service: string; port: number; about?: string };
+
+export type TemplatePort = { name: string; service: string; port: number; protocol: "tcp" | "udp"; about?: string };
+
+export type TemplateNeed = { name: string; engine: DatabaseEngine; version: string; about?: string };
+
+export type TemplateQuestion = {
+  label: string;
+  hint?: string;
+  group?: string;
+  type: "text" | "email" | "password" | "number";
+  options?: { value: string; label: string }[];
+  default?: string;
+  optional?: boolean;
+};
+
+export type TemplateVariable = { name: string; from?: string; generate?: { kind: string }; ask?: TemplateQuestion };
+
+export type TemplateService = {
+  name: string;
+  about?: string;
+  kind?: ServiceKind;
+  image: string;
+  mounts?: { volume?: string; file?: string; path: string }[];
+  runOnce?: boolean;
+};
+
+export type TemplateSummary = {
+  slug: string;
+  name: string;
+  tagline: string;
+  category: string;
+  version: string;
+  license: string;
+  logoUrl: string;
+  logoDarkUrl?: string;
+  recommendedMemory: number;
+  domains?: TemplateDomain[];
+  needs?: TemplateNeed[];
+  services: Pick<TemplateService, "name" | "kind" | "runOnce">[];
+};
+
+export type Template = Omit<TemplateSummary, "services"> & {
+  categoryTitle: string;
+  links: { website?: string; docs?: string; source: string };
+  readme: string;
+  ports?: TemplatePort[];
+  variables?: TemplateVariable[];
+  services: TemplateService[];
+  next?: { title: string; text?: string }[];
+};
+
+export type TemplateCategory = { id: string; title: string };
+
+export type Catalog = { categories: TemplateCategory[]; templates: TemplateSummary[] };
+
 export type ErrorCode =
   | "conflict"
   | "forbidden"
@@ -403,6 +463,8 @@ export const api = {
     request<ServerMetricList>("GET", `${serverPath(organizationId, id)}/metrics${after ? `?after=${encodeURIComponent(after)}` : ""}`),
   serverMetricsSince: (organizationId: string, id: string, from: Date) =>
     request<ServerMetricList>("GET", `${serverPath(organizationId, id)}/metrics?from=${encodeURIComponent(from.toISOString())}`),
+  catalog: () => request<Catalog>("GET", "/catalog"),
+  template: (slug: string) => request<Template>("GET", `/catalog/${encodeURIComponent(slug)}`),
   agentRelease: () => request<AgentRelease>("GET", "/agent"),
   deleteServer: (organizationId: string, id: string) => request<Server>("DELETE", serverPath(organizationId, id)),
   // Only a failed server; a "conflict" error for any other. The provider isn't asked, so it may still bill for it.
