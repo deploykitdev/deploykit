@@ -156,10 +156,9 @@ func TestCarriers(t *testing.T) {
 		a.run(t)
 		waitFor(t, "an ssh session", func() bool { return d.status(org, srv.ID).Via == deploykit.CarrierSSH })
 		exercise(t, d, a, srv)
-		got := d.st.server(srv.ID)
-		if got.SSHHostKey != authorizedKey(sshd.hostKey.PublicKey()) {
-			t.Errorf("deploykit trusts sshd's key %q after the agent reported it", got.SSHHostKey)
-		}
+		waitFor(t, "deploykit to trust the sshd key the agent reported", func() bool {
+			return d.st.server(srv.ID).SSHHostKey == authorizedKey(sshd.hostKey.PublicKey())
+		})
 	})
 
 	t.Run("Listen", func(t *testing.T) {

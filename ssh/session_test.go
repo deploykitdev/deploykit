@@ -61,7 +61,7 @@ func TestAgentService_Ops(t *testing.T) {
 	srv, join := d.newServer(t, nil)
 	a := newAgent(t, join, nil)
 	a.run(t)
-	waitFor(t, "a session", func() bool { return d.status(org, srv.ID).Connected })
+	waitFor(t, "the session to be recorded", func() bool { return !d.st.server(srv.ID).ConnectedAt.IsZero() })
 	ctx := context.Background()
 
 	got := d.st.server(srv.ID)
@@ -334,6 +334,7 @@ func TestAgentService_NewestSessionWins(t *testing.T) {
 	a := newAgent(t, join, func(c *config) { c.Listen = "127.0.0.1:" + strconv.Itoa(port) })
 	a.run(t)
 	waitFor(t, "a direct session", func() bool { return d.status(org, srv.ID).Via == deploykit.CarrierDirect })
+	waitFor(t, "the listen port", func() bool { return dialable(port) })
 	srv = d.st.server(srv.ID)
 	srv.IPv4, srv.ListenPort = loopback, port
 	go d.dial(srv, deploykit.CarrierListen)
@@ -835,7 +836,7 @@ func TestAgentService_ServerIsConnectedOnlyOnceItsPinsAreSettled(t *testing.T) {
 	}
 	st.mu.Unlock()
 	a.run(t)
-	waitFor(t, "a session", func() bool { return d.status(org, srv.ID).Connected })
+	waitFor(t, "the session to be recorded", func() bool { return !st.server(srv.ID).ConnectedAt.IsZero() })
 	st.mu.Lock()
 	got := pinsWhenConnected
 	st.mu.Unlock()
@@ -923,11 +924,12 @@ func TestAgent_DirectDialThatLandsDuringADialledSessionIsDropped(t *testing.T) {
 	srv, join := d.newServer(t, &deploykit.Server{ListenPort: port})
 
 	var once sync.Once
-	arrived, release := make(chan struct{}), make(chan struct{})
+	arrived, released := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(released) })
 	sent := make(chan string, 1)
 	held := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		once.Do(func() { close(arrived) })
-		<-release
+		<-released
 		ws, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
@@ -942,6 +944,7 @@ func TestAgent_DirectDialThatLandsDuringADialledSessionIsDropped(t *testing.T) {
 		}
 	}))
 	defer held.Close()
+	defer release()
 
 	a := newAgent(t, join, func(c *config) { c.URL, c.Listen = held.URL, "127.0.0.1:"+strconv.Itoa(port) })
 	a.run(t)
@@ -955,7 +958,7 @@ func TestAgent_DirectDialThatLandsDuringADialledSessionIsDropped(t *testing.T) {
 	dialled.IPv4 = loopback
 	go d.dial(dialled, deploykit.CarrierListen)
 	waitFor(t, "the dialled session", func() bool { return d.status(org, srv.ID).Connected })
-	close(release)
+	release()
 
 	select {
 	case b := <-sent:

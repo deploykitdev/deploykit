@@ -21,7 +21,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -206,15 +205,11 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 
 func freePort(t *testing.T) int {
 	t.Helper()
-	for range testPorts {
-		port := firstTestPort + (os.Getpid()+int(portsTried.Add(1)))%testPorts
-		if l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port)); err == nil {
-			l.Close()
-			return port
-		}
+	port, err := ports.next()
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("no free port")
-	return 0
+	return port
 }
 
 // The kernel gives outgoing connections ports from 32768 on Linux and
@@ -222,9 +217,49 @@ func freePort(t *testing.T) int {
 const (
 	firstTestPort = 20000
 	testPorts     = 12000
+	blockPorts    = 500
 )
 
-var portsTried atomic.Int64
+var ports portBlock
+
+type portBlock struct {
+	mu               sync.Mutex
+	heldUntilExit    net.Listener
+	first, handedOut int
+}
+
+func (b *portBlock) next() (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.heldUntilExit == nil {
+		if err := b.claimLocked(); err != nil {
+			return 0, err
+		}
+	}
+	for range blockPorts - 1 {
+		port := b.first + 1 + b.handedOut%(blockPorts-1)
+		b.handedOut++
+		if l, err := listenLoopback(port); err == nil {
+			l.Close()
+			return port, nil
+		}
+	}
+	return 0, errors.New("no free port in this process's block")
+}
+
+func (b *portBlock) claimLocked() error {
+	for first := firstTestPort; first < firstTestPort+testPorts; first += blockPorts {
+		if l, err := listenLoopback(first); err == nil {
+			b.heldUntilExit, b.first = l, first
+			return nil
+		}
+	}
+	return errors.New("every block of test ports is held by another process")
+}
+
+func listenLoopback(port int) (net.Listener, error) {
+	return net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+}
 
 func dialable(port int) bool {
 	c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))

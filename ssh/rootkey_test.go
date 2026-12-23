@@ -91,6 +91,7 @@ func TestAgentService_RootKeyFollowsTheAppKey(t *testing.T) {
 
 	d2 := newDeploykitAt(t, st, deploykit.Keyring{Current: k2, Previous: []deploykit.Key{k1}}, addr)
 	waitFor(t, "root's keys to be k2's and k1's", func() bool { return slices.Equal(rootKeyIDs(authorized()), []string{k2.ID(), k1.ID()}) })
+	waitFor(t, "deploykit to record that the agent pins k2", func() bool { return firstPin(st.server(srv.ID)) == k2.ID() })
 	d2.stop()
 
 	newDeploykitAt(t, st, deploykit.Keyring{Current: k2}, addr)
