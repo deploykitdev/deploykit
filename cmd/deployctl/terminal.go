@@ -160,6 +160,8 @@ func (t *terminal) fail(err error) {
 
 func indent(s string) string { return "  " + strings.ReplaceAll(s, "\n", "\n  ") }
 
+const stopHint = ". Ctrl-C to stop."
+
 var placeholder = regexp.MustCompile(`<[^>]+>`)
 
 func runLine(command string) string {
@@ -190,9 +192,9 @@ func (t *terminal) table(rows []row) string {
 	return strings.Join(lines, "\n")
 }
 
-func (t *terminal) wait(status func() string) (stop func()) {
+func (t *terminal) wait(status func() string, hint string) (stop func()) {
 	if !t.live {
-		t.block(status())
+		t.block(status() + hint)
 		return func() {}
 	}
 	room := t.width - len(t.margin) - len(echoedInterrupt) - 1
@@ -204,6 +206,9 @@ func (t *terminal) wait(status func() string) (stop func()) {
 		defer tick.Stop()
 		for i := 0; ; i++ {
 			line := string(spinnerFrames[i%len(spinnerFrames)]) + " " + status()
+			if lipgloss.Width(line+hint) <= room {
+				line += hint
+			}
 			fmt.Fprint(t, clearLine+t.margin+muted(ansi.Truncate(line, room, "…")))
 			select {
 			case <-done:
@@ -244,14 +249,14 @@ func (s *stages) show(name string) {
 	s.name, s.since = name, time.Now()
 	s.mu.Unlock()
 	if s.stop == nil {
-		s.stop = s.t.wait(s.status)
+		s.stop = s.t.wait(s.status, s.hint)
 	}
 }
 
 func (s *stages) status() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.name + ", " + clock(time.Since(s.since)) + s.hint
+	return s.name + ", " + clock(time.Since(s.since))
 }
 
 func (s *stages) end() {

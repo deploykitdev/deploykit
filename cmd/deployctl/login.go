@@ -24,7 +24,7 @@ func runLogin(ctx context.Context, args []string, getenv func(string) string, st
 	fs := newFlags("login", "[url]", "Log in to a deploykit. You approve the login in its dashboard.")
 	contextFlag := fs.String("context", "", "Save this login under a `name`, to keep several")
 	withToken := fs.Bool("with-token", false, "Read a token made in the dashboard, typed or piped in")
-	insecureHTTP := fs.Bool("insecure-http", false, "Send your token over plain HTTP, even to a public address")
+	insecureHTTP := fs.Bool("insecure-http", false, "Allow plain HTTP to a public address, exposing your token")
 	urls, err := fs.parse(args, stdout)
 	if err != nil {
 		return err
@@ -156,8 +156,8 @@ func approveInDashboard(ctx context.Context, l login, stdout *terminal) (string,
 	stdout.block("Check that it shows  " + strong(printable(started.Code)))
 	deadline := time.Now().Add(started.Lifetime)
 	stopWaiting := stdout.wait(func() string {
-		return "Waiting for your approval, " + clock(time.Until(deadline)) + " left. Ctrl-C to stop."
-	})
+		return "Waiting for your approval, " + clock(time.Until(deadline)) + " left"
+	}, stopHint)
 	defer stopWaiting()
 
 	giveUp := time.After(started.Lifetime)
@@ -254,5 +254,5 @@ func explainUnreachable(err error) error {
 	if refused := (http.PublicHTTPError{}); errors.As(err, &refused) {
 		return &adviceError{problem: refused.Error(), note: "use an https:// address, or log in with --insecure-http to allow it"}
 	}
-	return &adviceError{problem: "can't reach " + unreachable.URL, note: unreachable.Reason() + ". Check the address, and that deploykit is running"}
+	return &adviceError{problem: unreachable.Error(), note: "check the address, and that deploykit is running"}
 }

@@ -128,7 +128,7 @@ func runCatalogRun(ctx context.Context, args []string, stdout, stderr *terminal)
 	template, err := c.FindTemplate(slug)
 	if err != nil {
 		stdout.block(describeProblems(stdout, slug, err))
-		return plainError(slug + " wasn't started")
+		return plainError("the app wasn't started")
 	}
 	if answers, err = template.CompleteAnswers(answers); err != nil {
 		return errAnswers(template, err)
@@ -141,12 +141,12 @@ func runCatalogRun(ctx context.Context, args []string, stdout, stderr *terminal)
 
 func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test bool, stdout, stderr *terminal) error {
 	var warnings []string
-	progress := &stages{t: stderr, hint: ". Ctrl-C to stop."}
+	progress := &stages{t: stderr, hint: stopHint}
 	app.Stage = progress.show
 	app.Warn = func(s string) { warnings = append(warnings, s) }
 	app.Logs = func(services []string, logs string) {
 		progress.end()
-		stderr.block(muted("Last logs of "+strings.Join(services, ", ")), printableLines(logs))
+		stderr.block(muted("Last logs of "+strings.Join(services, ", ")), indent(printableLines(logs)))
 	}
 
 	err := app.Open(ctx)
@@ -155,9 +155,8 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 		stderr.warn(w)
 	}
 	if err == nil {
-		printRunning(stdout, app, t)
+		printRunning(stdout, app, t, test)
 		if !test {
-			stdout.block(muted("Logs") + columnGap + "docker compose -p " + app.Project() + " logs -f")
 			stdout.block("Ctrl-C stops " + t.Name + " and deletes its data.")
 			<-ctx.Done()
 			stdout.clearInterrupt()
@@ -171,16 +170,16 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 	if closeErr != nil {
 		return errors.Join(err, closeErr)
 	}
-	removed := t.Name + " and its data are removed"
+	stopped := "Stopped " + t.Name + " and removed its data"
 	var failedStart *docker.StartError
 	switch {
 	case err == nil:
-		stdout.success(removed)
+		stdout.success(stopped)
 	case stoppedEarly:
-		stderr.success(removed)
+		stderr.success(stopped)
 		return errStopped
 	case errors.As(err, &failedStart):
-		return &adviceError{problem: err.Error(), aside: removed}
+		return &adviceError{problem: err.Error(), aside: t.Name + " and its data are removed"}
 	}
 	return err
 }
@@ -217,7 +216,7 @@ func describeQuestion(t *deploykit.Template, name string) string {
 	return hint + strings.Join(values, ", ")
 }
 
-func printRunning(w *terminal, app *docker.App, t *deploykit.Template) {
+func printRunning(w *terminal, app *docker.App, t *deploykit.Template, test bool) {
 	w.success(strong(t.Name) + " " + t.Version + " is running")
 	var rows []row
 	for _, d := range t.Domains {
@@ -225,6 +224,9 @@ func printRunning(w *terminal, app *docker.App, t *deploykit.Template) {
 	}
 	for _, p := range t.Ports {
 		rows = append(rows, row{muted(p.Name), strong("localhost:"+app.Port(p.Name)) + " " + muted(string(p.Protocol))})
+	}
+	if !test {
+		rows = append(rows, row{muted("Logs"), "docker compose -p " + app.Project() + " logs -f"})
 	}
 	if len(rows) > 0 {
 		w.block(w.table(rows))
