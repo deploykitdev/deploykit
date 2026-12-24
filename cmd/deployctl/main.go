@@ -24,6 +24,8 @@ type command struct{ name, arguments, about string }
 var catalogCommands = []command{
 	{"catalog check", "[app...]", "Check apps against the catalog's format"},
 	{"catalog run", "<app>", "Try an app on this computer"},
+	{"catalog logs", "<app>", "Follow the logs of an app you are trying"},
+	{"catalog stop", "<app>", "Delete an app you tried, and its data"},
 }
 
 var serverCommands = []command{
@@ -105,7 +107,7 @@ func dispatch(ctx context.Context, args []string, getenv func(string) string, st
 	case "server":
 		return runServer(ctx, args[2:], getenv, stdin, stdout, stderr)
 	case "catalog":
-		return runCatalog(ctx, args[2:], stdout, stderr)
+		return runCatalog(ctx, args[2:], getenv, stdout, stderr)
 	case "version":
 		fmt.Fprintln(stdout, version)
 		return nil
