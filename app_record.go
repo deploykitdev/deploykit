@@ -18,7 +18,9 @@ type AppRecord struct {
 
 	Good        map[string]string
 	GoodVolumes []string
-	Done        []string
+
+	Begun []string
+	Done  []string
 }
 
 type LateDeployment struct {
@@ -68,6 +70,24 @@ func (r *AppRecord) isGood(c *Container) bool { return r.Good[c.Name] == c.Hash 
 
 func (r *AppRecord) madeByAttempt(c *Container) bool {
 	return !r.Attempt.IsZero() && r.Attempt == c.DeploymentID && !r.isGood(c)
+}
+
+func (r *AppRecord) withBegun(hash string) *AppRecord {
+	next := *r
+	next.Begun = append(slices.Clone(r.Begun), hash)
+	return &next
+}
+
+func (r *AppRecord) withoutBegun(hash string) *AppRecord {
+	next := *r
+	next.Begun = slices.DeleteFunc(slices.Clone(r.Begun), func(h string) bool { return h == hash })
+	return &next
+}
+
+func (r *AppRecord) withDone(hash string) *AppRecord {
+	next := r.withoutBegun(hash)
+	next.Done = append(slices.Clone(r.Done), hash)
+	return next
 }
 
 func (r *AppRecord) keepsLogsOf(c *Container) bool {

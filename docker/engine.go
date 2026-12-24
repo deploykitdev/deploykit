@@ -564,6 +564,8 @@ func refusal(err error) error {
 		code = deploykit.ProblemDiskFull
 	case strings.Contains(said, "No such image"):
 		code = deploykit.ProblemImageNotFound
+	case strings.Contains(said, "No such container"):
+		code = deploykit.ProblemContainerGone
 	}
 	return &deploykit.AppProblem{Code: code, Detail: said}
 }

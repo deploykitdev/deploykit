@@ -12,7 +12,7 @@ type appView struct {
 	minUptime time.Duration
 }
 
-func newAppView(spec *AppSpec, found []*Container, done []string, minUptime time.Duration) *appView {
+func newAppView(spec *AppSpec, found []*Container, record *AppRecord, minUptime time.Duration) *appView {
 	v := &appView{spec: spec, current: map[string]*Container{}, minUptime: minUptime}
 	for _, c := range found {
 		if x := spec.Container(c.Name); x != nil && v.current[c.Name] == nil && c.Hash == spec.ContainerHash(x) {
@@ -23,15 +23,21 @@ func newAppView(spec *AppSpec, found []*Container, done []string, minUptime time
 	}
 	for i := range spec.Containers {
 		c := &spec.Containers[i]
-		if hash := spec.ContainerHash(c); c.RunOnce && v.current[c.Name] == nil && slices.Contains(done, hash) {
-			v.current[c.Name] = finishedContainer(spec, c.Name, hash)
+		if !c.RunOnce || v.current[c.Name] != nil {
+			continue
+		}
+		switch hash := spec.ContainerHash(c); {
+		case slices.Contains(record.Done, hash):
+			v.current[c.Name] = goneContainer(spec, c.Name, hash, new(0))
+		case slices.Contains(record.Begun, hash):
+			v.current[c.Name] = goneContainer(spec, c.Name, hash, nil)
 		}
 	}
 	return v
 }
 
-func finishedContainer(spec *AppSpec, name, hash string) *Container {
-	return &Container{AppID: spec.AppID, DeploymentID: spec.DeploymentID, Name: name, Hash: hash, Status: ContainerExited, ExitCode: new(0)}
+func goneContainer(spec *AppSpec, name, hash string, exitCode *int) *Container {
+	return &Container{AppID: spec.AppID, DeploymentID: spec.DeploymentID, Name: name, Hash: hash, Status: ContainerExited, ExitCode: exitCode}
 }
 
 func (v *appView) all() []*Container {
@@ -158,7 +164,7 @@ func (v *appView) isBehindRunOnce(limit int, name string) bool {
 	if x == nil || limit == 0 {
 		return false
 	}
-	if c := v.current[name]; c != nil {
+	if c := v.current[name]; c != nil && (x.RunOnce || c.Status.Up()) {
 		return x.RunOnce && c.Status.Up()
 	}
 	return slices.ContainsFunc(x.DependsOn, func(d TemplateDependency) bool { return v.isBehindRunOnce(limit-1, d.Container) })

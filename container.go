@@ -56,9 +56,14 @@ func (c *Container) hasCrashed() bool {
 	return c.Status == ContainerRestarting || c.Status == ContainerExited || c.Restarts > 0
 }
 
+func (c *Container) isGone() bool { return c.ID == "" }
+
 func (c *Container) crashProblem() *AppProblem {
 	code := ProblemExited
-	if c.OutOfMemory {
+	switch {
+	case c.isGone():
+		code = ProblemContainerGone
+	case c.OutOfMemory:
 		code = ProblemOutOfMemory
 	}
 	return &AppProblem{Code: code, Container: c.Name, ExitCode: c.ExitCode}

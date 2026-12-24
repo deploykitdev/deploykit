@@ -222,6 +222,7 @@ const (
 	ProblemUnhealthy     AppProblemCode = "unhealthy"
 	ProblemTimedOut      AppProblemCode = "timed_out"
 	ProblemRefused       AppProblemCode = "refused"
+	ProblemContainerGone AppProblemCode = "container_gone"
 	ProblemNoEngine      AppProblemCode = "no_engine"
 	ProblemNoRecord      AppProblemCode = "no_record"
 )

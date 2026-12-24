@@ -158,11 +158,8 @@ func (w *appWorker) keepRunning(ctx context.Context, spec *AppSpec) (*AppState, 
 	if w.recordUnsaved {
 		w.saveRecordNowOrLater()
 	}
-	stage := w.record.stageOf(spec.DeploymentID)
-	if err := w.rememberDone(v); err != nil && stage != stageFailed {
-		return nil, 0, err
-	}
-	switch stage {
+	w.rememberDone(v)
+	switch w.record.stageOf(spec.DeploymentID) {
 	case stageLive:
 		return w.keepLive(ctx, v)
 	case stageFailed:
@@ -216,7 +213,7 @@ func (w *appWorker) look(ctx context.Context, spec *AppSpec) (*appView, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newAppView(spec, found, w.record.Done, w.r.MinUptime), nil
+	return newAppView(spec, found, w.record, w.r.MinUptime), nil
 }
 
 func (w *appWorker) restartClock() {
@@ -259,17 +256,28 @@ func (w *appWorker) saveRecordNowOrLater() {
 	}
 }
 
-func (w *appWorker) rememberDone(v *appView) error {
-	record := *w.record
+func (w *appWorker) rememberDone(v *appView) {
 	for _, x := range v.spec.Containers {
-		if c := v.current[x.Name]; x.RunOnce && c != nil && c.endedWell() && !slices.Contains(record.Done, c.Hash) {
-			record.Done = append(slices.Clone(record.Done), c.Hash)
+		if c := v.current[x.Name]; x.RunOnce && c != nil && c.endedWell() && !slices.Contains(w.record.Done, c.Hash) {
+			w.record = w.record.withDone(c.Hash)
+			w.saveRecordNowOrLater()
 		}
 	}
-	if len(record.Done) == len(w.record.Done) {
+}
+
+func (w *appWorker) rememberBegun(ctx context.Context, c *Container) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if slices.Contains(w.record.Begun, c.Hash) {
 		return nil
 	}
-	return w.saveRecord(&record)
+	return w.saveRecord(w.record.withBegun(c.Hash))
+}
+
+func (w *appWorker) forgetBegun(c *Container) {
+	w.record = w.record.withoutBegun(c.Hash)
+	w.saveRecordNowOrLater()
 }
 
 func (w *appWorker) stopContainer(ctx context.Context, c *Container) error {
@@ -309,7 +317,7 @@ func (w *appWorker) deleteAll(ctx context.Context, containers []*Container) erro
 }
 
 func splitRefusal(err error) (refused *AppProblem, outage error) {
-	if errors.As(err, &refused) {
+	if errors.As(err, &refused) && refused.Code != ProblemNoRecord {
 		return refused, nil
 	}
 	return nil, err
