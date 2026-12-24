@@ -178,7 +178,7 @@ func TestServerCreate(t *testing.T) {
 			t.Fatalf("err=%v\n%s\n%s", err, out, asked)
 		}
 		for _, want := range []string{
-			"2  Client, Hetzner\n",
+			"1  Main    Hetzner\n",
 			"1  fsn1  Falkenstein, DE  from €3.99 a month\n",
 			"! Type a number from 1 to 2, or a name from the list",
 			"1  cx23   x86  2 CPUs  4 GB  40 GB disk  €3.99 a month  recommended to start\n",
@@ -243,7 +243,7 @@ func TestServerCreate(t *testing.T) {
 		d.cloud.CreateServerFn = func(context.Context, deploykit.ServerRequest) (*deploykit.CloudServer, error) {
 			return nil, deploykit.Errorf(deploykit.EFORBIDDEN, "The account has reached its server limit.")
 		}
-		c.mustFail(t, "✗ Couldn't create web-1\n  The account has reached its server limit.\n  Delete it before you try again\n  Run  deployctl server delete web-1 --org Jo\n",
+		c.mustFail(t, "✗ Couldn't create web-1\n  The account has reached its server limit.\n  Delete web-1 before you try again\n  Run  deployctl server delete web-1 --org Jo\n",
 			"server", "create", "web-1", "--region", "fsn1", "--size", "cx23", "--yes", "--org", "Jo")
 	})
 
@@ -279,6 +279,8 @@ func TestServerCreate(t *testing.T) {
 		c.mustFail(t, "Hetzner has no cx33 left in hel1 right now", "server", "create", "web-2", "--region", "hel1", "--size", "cx33")
 		c.mustFail(t, "Hetzner doesn't offer cax11 in hel1", "server", "create", "web-2", "--region", "hel1", "--size", "cax11")
 		c.mustFail(t, `There is no connection "x"`, "server", "create", "web-2", "--connection", "x")
+		client := d.mustConnect(t, org, "Client")
+		c.mustFail(t, "\n  Client   "+client.ID.String()+"  Hetzner\n", "server", "create", "web-2", "--connection", "x")
 		d.mustConnect(t, org, "Hetzner")
 		c.mustFail(t, "Which connection?", "server", "create", "web-2")
 		if _, asked, err := c.answer(t, "Hetzner\n", "server", "create", "web-2"); err == nil || strings.Count(asked, "Connection:") != 2 {
@@ -396,6 +398,10 @@ func TestServerShow(t *testing.T) {
 	c.mustFail(t, "Flags go after the command\n  Put them at the end\n", "server", "--org", "Jo", "show", "nas")
 	c.mustFail(t, "Flags go after the command", "server", "--org", "Jo", "agent", "install", "nas")
 	c.mustFail(t, "Flags go after the command", "server", "agent", "--org", "Jo", "install", "nas")
+	c.mustRun(t, "✓ nas  Ready  192.168.1.20  your own server\n", "server", "list")
+	c.mustRun(t, "✓ nas  Ready  192.168.1.20  your own server\n", "server", "--org", "Jo", "list")
+	c.mustFail(t, "There is no flag -y\n", "server", "delete", "nas", "-y")
+	c.mustFail(t, "There is no flag --y\n", "server", "delete", "nas", "--y=1")
 	c.mustFail(t, `There is no command "server shw"`, "server", "--org", "Jo", "shw")
 
 	d.agents.LiveMetricsFn = func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ time.Time) (*deploykit.LiveMetrics, error) {
@@ -417,6 +423,33 @@ func TestServerShow(t *testing.T) {
 	}
 }
 
+func TestServerShow_Disconnected(t *testing.T) {
+	t.Parallel()
+	d, org, c := startWithServers(t)
+	d.mustServer(t, org, &deploykit.Server{Name: "nas", Status: deploykit.ServerReady})
+	out, err := c.run(t, "server", "show", "nas")
+	if err != nil || !strings.Contains(out, "\n! Its agent isn't connected, and deploykit keeps trying to reach it.") || !strings.HasSuffix(out, "\n  Run  deployctl server agent install nas\n") {
+		t.Fatalf("err=%v\n%s", err, out)
+	}
+}
+
+func TestServerDelete_NamesTheDeploykitWithSeveralLogins(t *testing.T) {
+	t.Parallel()
+	d, org, c := startWithServers(t)
+	d.mustServer(t, org, &deploykit.Server{Name: "nas", Status: deploykit.ServerRunning})
+	c.mustFail(t, "This removes nas from deploykit", "server", "delete", "nas")
+
+	other := startDeploykit(t, "jo@example.com")
+	c.mustLogInWithToken(t, other.mustToken(t), other.url, "--context", "other")
+	want := "This removes nas on " + strings.TrimPrefix(d.url, "http://") + " from deploykit"
+	c.mustFail(t, want, "server", "delete", "nas", "--context", "default")
+	if _, asked, _ := c.answer(t, "\n", "server", "delete", "nas", "--context", "default"); !strings.Contains(strings.Join(strings.Fields(asked), " "), want) {
+		t.Fatal(asked)
+	}
+	d.mustOrganization(t, "Acme")
+	c.mustFail(t, "This removes nas in Jo on ", "server", "delete", "nas", "--context", "default", "--org", "Jo")
+}
+
 func TestServerDelete(t *testing.T) {
 	t.Parallel()
 
@@ -430,7 +463,9 @@ func TestServerDelete(t *testing.T) {
 		if _, _, err := c.answer(t, "y\n", "server", "delete", "web-1"); err == nil {
 			t.Fatal("deleted without its name")
 		}
-		c.mustFail(t, "Only a failed server can be forgotten", "server", "delete", "web-1", "--forget", "--yes")
+		if _, err := c.run(t, "server", "delete", "web-1", "--forget", "--yes"); shown(err) != "✗ Only a failed server can be forgotten, and web-1 hasn't failed\n" {
+			t.Fatal(shown(err))
+		}
 		c.mustRun(t, "! web-1  Disconnected  no address  fsn1  cx23\n", "server")
 
 		out, asked, err := c.answer(t, "web-1\n", "server", "delete", "web-1")

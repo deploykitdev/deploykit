@@ -126,10 +126,15 @@ func organizationRows(orgs []*deploykit.Organization) []row {
 }
 
 func (o *organization) place() string {
-	if !o.oneOfMany {
-		return ""
+	var place string
+	if o.oneOfMany {
+		place = " in " + printable(o.Name)
 	}
-	return " in " + printable(o.Name)
+	if o.target.oneOfMany {
+		_, host, _ := strings.Cut(o.target.URL, "://")
+		place += " on " + host
+	}
+	return place
 }
 
 func withContext(command, contextFlag string) string {

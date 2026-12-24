@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -21,6 +22,8 @@ func runServer(ctx context.Context, args []string, getenv func(string) string, s
 		return runServerList(ctx, args, getenv, stdout)
 	}
 	switch args[0] {
+	case "list":
+		return runServerList(ctx, args, getenv, stdout)
 	case "help":
 		printHelp(stdout, "deployctl server", serverCommands, serverAgentCommands)
 		return nil
@@ -46,6 +49,9 @@ func runServerList(ctx context.Context, args []string, getenv func(string) strin
 	names, err := fs.parse(args, stdout)
 	if err != nil {
 		return err
+	}
+	if len(names) > 0 && names[0] == "list" {
+		names = names[1:]
 	}
 	if len(names) != 0 {
 		return errNoCommand("server", names[0], "deployctl server help")
@@ -185,6 +191,9 @@ func (d *serverDetails) print(t *terminal, o *organization, account, release str
 		t.lines("  " + runLine(o.command("server delete "+d.Name)))
 	case d.Status == deploykit.ServerRunning && (brought(d.ServerResponse) || agentOverdue(d.ServerResponse)):
 		t.block(t.marked(caution("!"), "Its agent hasn't connected. For a new command to install it"))
+		t.lines("  " + runLine(o.command("server agent install "+d.Name)))
+	case d.Status == deploykit.ServerReady && !d.Connected:
+		t.block(t.marked(caution("!"), "Its agent isn't connected, and deploykit keeps trying to reach it. Check that the server is on and online. If its agent is gone, get a new command to install it"))
 		t.lines("  " + runLine(o.command("server agent install "+d.Name)))
 	case d.FailedAgentVersion != "" && deploykit.AgentOutdated(d.AgentVersion, d.FailedAgentVersion):
 		t.block(t.marked(caution("!"), "Its agent couldn't be upgraded to "+printable(d.FailedAgentVersion)))
@@ -366,7 +375,7 @@ func runServerDelete(ctx context.Context, args []string, getenv func(string) str
 			return err
 		}
 		if *forget && s.Status != deploykit.ServerFailed {
-			return &adviceError{problem: "only a failed server can be forgotten, and " + s.Name + " hasn't failed", command: o.command("server delete " + s.Name)}
+			return errors.New("only a failed server can be forgotten, and " + s.Name + " hasn't failed")
 		}
 		provider := "its provider"
 		if !brought(s) {

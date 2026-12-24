@@ -23,13 +23,15 @@ type connection struct {
 	oneOfMany bool
 }
 
-func (m connection) String() string { return printable(m.Name) + m.atProvider() }
+func (m connection) String() string {
+	return strings.TrimSuffix(printable(m.Name)+", "+m.unnamedProvider(), ", ")
+}
 
-func (m connection) atProvider() string {
+func (m connection) unnamedProvider() string {
 	if m.Name == m.provider.Title {
 		return ""
 	}
-	return printable(", " + m.provider.Title)
+	return printable(m.provider.Title)
 }
 
 func (o *organization) findConnections(ctx context.Context) ([]connection, error) {
@@ -86,7 +88,7 @@ func (o *organization) chooseConnection(ctx context.Context, stdin *input, wante
 	if wanted == "" && stdin.interactive {
 		choices := make([]choice, len(conns))
 		for i, m := range conns {
-			choices[i] = choice{m.ID.String(), m.Name, []string{strong(printable(m.Name)) + m.atProvider()}}
+			choices[i] = choice{m.ID.String(), m.Name, []string{strong(printable(m.Name)), m.unnamedProvider()}}
 		}
 		if wanted, err = stdin.choose(ctx, "Connection", choices, ""); err != nil {
 			return connection{}, err
@@ -95,7 +97,7 @@ func (o *organization) chooseConnection(ctx context.Context, stdin *input, wante
 	var rows []row
 	var found []connection
 	for _, m := range conns {
-		rows = append(rows, row{m.String(), muted(m.ID.String())})
+		rows = append(rows, row{printable(m.Name), strings.TrimSpace(muted(m.ID.String()) + columnGap + m.unnamedProvider())})
 		if m.ID.String() == wanted || m.Name == wanted {
 			found = append(found, m)
 		}
@@ -506,7 +508,7 @@ func (o *organization) errServerFailed(s *http.ServerResponse) error {
 	if s.Problem != nil {
 		problem += "\n" + s.Problem.Message
 	}
-	return &adviceError{problem: problem, note: "delete it before you try again", command: o.command("server delete " + s.Name)}
+	return &adviceError{problem: problem, note: "delete " + s.Name + " before you try again", command: o.command("server delete " + s.Name)}
 }
 
 func (o *organization) serverNames(ctx context.Context) (map[string]bool, error) {

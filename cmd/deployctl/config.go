@@ -125,7 +125,8 @@ func writePrivateFile(path string, b []byte) error {
 }
 
 type target struct {
-	context string
+	context   string
+	oneOfMany bool
 	login
 }
 
@@ -162,7 +163,7 @@ func savedTarget(c *config, name string) (target, error) {
 	if !ok {
 		return target{}, errNoContext(c, name)
 	}
-	return target{context: name, login: saved}, nil
+	return target{context: name, oneOfMany: len(c.Contexts) > 1, login: saved}, nil
 }
 
 func errNoContext(c *config, name string) error {
