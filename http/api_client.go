@@ -8,14 +8,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/deploykitdev/deploykit"
 )
@@ -28,10 +31,11 @@ type Client struct {
 	AllowPublicHTTP bool
 }
 
+const clientTimeout = 30 * time.Second
+
 func NewClient(url, token string) *Client {
 	c := &Client{url: url, token: token}
 	c.client = &http.Client{
-		Timeout:   30 * time.Second,
 		Transport: c.newTransport(),
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -144,9 +148,131 @@ func (c *Client) CollectDeviceLogin(ctx context.Context, secret string) (deployk
 	return deploykit.DeviceLoginResult{}, c.errNotDeploykit()
 }
 
+func (c *Client) FindOrganizations(ctx context.Context) ([]*deploykit.Organization, error) {
+	var found struct {
+		Organizations []*deploykit.Organization `json:"organizations"`
+	}
+	err := c.do(ctx, http.MethodGet, "/api/organizations", nil, &found)
+	return found.Organizations, err
+}
+
+func (c *Client) FindProviders(ctx context.Context) ([]deploykit.ProviderInfo, error) {
+	var found struct {
+		Providers []deploykit.ProviderInfo `json:"providers"`
+	}
+	err := c.do(ctx, http.MethodGet, "/api/providers", nil, &found)
+	return found.Providers, err
+}
+
+func (c *Client) FindConnections(ctx context.Context, orgID deploykit.OrganizationID) ([]*deploykit.Connection, error) {
+	var found struct {
+		Connections []*deploykit.Connection `json:"connections"`
+	}
+	err := c.do(ctx, http.MethodGet, organizationPath(orgID)+"/connections", nil, &found)
+	return found.Connections, err
+}
+
+func (c *Client) FindServerOptions(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ConnectionID) (*deploykit.ServerOptions, error) {
+	var opts deploykit.ServerOptions
+	if err := c.do(ctx, http.MethodGet, organizationPath(orgID)+"/connections/"+id.String()+"/server-options", nil, &opts); err != nil {
+		return nil, err
+	}
+	return &opts, nil
+}
+
+func (c *Client) FindServers(ctx context.Context, orgID deploykit.OrganizationID) ([]*ServerResponse, error) {
+	var found struct {
+		Servers []*ServerResponse `json:"servers"`
+	}
+	if err := c.do(ctx, http.MethodGet, organizationPath(orgID)+"/servers", nil, &found); err != nil {
+		return nil, err
+	}
+	for _, s := range found.Servers {
+		if s == nil || !s.wellFormed() {
+			return nil, c.errNotDeploykit()
+		}
+	}
+	return found.Servers, nil
+}
+
+func (c *Client) FindServerByID(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*ServerResponse, error) {
+	return c.doServer(ctx, http.MethodGet, serverPath(orgID, id), nil)
+}
+
+func (c *Client) CreateServer(ctx context.Context, orgID deploykit.OrganizationID, server NewServerRequest) (*ServerResponse, error) {
+	return c.doServer(ctx, http.MethodPost, organizationPath(orgID)+"/servers", server)
+}
+
+func (c *Client) DeleteServer(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error {
+	return c.do(ctx, http.MethodDelete, serverPath(orgID, id), nil, nil)
+}
+
+func (c *Client) ForgetServer(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error {
+	return c.do(ctx, http.MethodPost, serverPath(orgID, id)+"/forget", nil, nil)
+}
+
+func (c *Client) ReissueJoin(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*ServerResponse, error) {
+	return c.doServer(ctx, http.MethodPost, serverPath(orgID, id)+"/join", nil)
+}
+
+func (c *Client) UpgradeAgent(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error {
+	return c.doWithin(ctx, agentUpgradeTimeout, http.MethodPost, serverPath(orgID, id)+"/upgrade", nil, nil)
+}
+
+func (c *Client) FindAgentInfo(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.AgentInfo, error) {
+	var info deploykit.AgentInfo
+	if err := c.do(ctx, http.MethodGet, serverPath(orgID, id)+"/agent", nil, &info); err != nil {
+		return nil, err
+	}
+	return &info, nil
+}
+
+func (c *Client) FindLiveMetrics(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) ([]*deploykit.ServerMetrics, error) {
+	var found struct {
+		Metrics []*deploykit.ServerMetrics `json:"metrics"`
+	}
+	err := c.do(ctx, http.MethodGet, serverPath(orgID, id)+"/metrics", nil, &found)
+	return found.Metrics, err
+}
+
+func (c *Client) FindAgentRelease(ctx context.Context) (AgentRelease, error) {
+	var release AgentRelease
+	err := c.do(ctx, http.MethodGet, "/api/agent", nil, &release)
+	return release, err
+}
+
+func organizationPath(id deploykit.OrganizationID) string {
+	return "/api/organizations/" + id.String()
+}
+
+func serverPath(orgID deploykit.OrganizationID, id deploykit.ServerID) string {
+	return organizationPath(orgID) + "/servers/" + id.String()
+}
+
+func (c *Client) doServer(ctx context.Context, method, path string, in any) (*ServerResponse, error) {
+	var server ServerResponse
+	if err := c.do(ctx, method, path, in, &server); err != nil {
+		return nil, err
+	}
+	if !server.wellFormed() {
+		return nil, c.errNotDeploykit()
+	}
+	return &server, nil
+}
+
+func (s *ServerResponse) wellFormed() bool {
+	return s.Server != nil && !strings.ContainsFunc(s.Name, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
 const maxClientResponseBytes = 1 << 20
 
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	return c.doWithin(ctx, clientTimeout, method, path, in, out)
+}
+
+func (c *Client) doWithin(ctx context.Context, timeout time.Duration, method, path string, in, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -212,15 +338,26 @@ func (c *Client) readError(resp *http.Response, body io.Reader) error {
 		return c.errNotDeploykit()
 	}
 	e := &APIError{Code: refusal.Error.Code, Message: refusal.Error.Message}
+	for _, field := range slices.Sorted(maps.Keys(refusal.Error.Fields)) {
+		for _, problem := range refusal.Error.Fields[field] {
+			e.Fields = append(e.Fields, APIFieldError{Field: field, Message: problem.Message})
+		}
+	}
 	if seconds, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && seconds > 0 {
 		e.RetryAfter = time.Duration(seconds) * time.Second
 	}
 	return e
 }
 
+type APIFieldError struct {
+	Field   string
+	Message string
+}
+
 type APIError struct {
 	Code       string
 	Message    string
+	Fields     []APIFieldError
 	RetryAfter time.Duration
 }
 

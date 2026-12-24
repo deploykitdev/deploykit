@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/deploykitdev/deploykit"
 )
@@ -14,7 +15,19 @@ var (
 	errChangeAgents  = deploykit.Errorf(deploykit.EFORBIDDEN, "Only owners and admins can install and upgrade agents.")
 )
 
-type serverResponse struct {
+const agentUpgradeTimeout = 5 * time.Minute
+
+type NewServerRequest struct {
+	ConnectionID deploykit.ConnectionID `json:"connectionId,omitzero"`
+	Name         string                 `json:"name"`
+	Region       string                 `json:"region,omitempty"`
+	Size         string                 `json:"size,omitempty"`
+	Address      string                 `json:"address,omitempty"`
+	SSHPort      *int                   `json:"sshPort,omitempty"`
+	ListenPort   *int                   `json:"listenPort,omitempty"`
+}
+
+type ServerResponse struct {
 	*deploykit.Server
 	Connected bool                    `json:"connected"`
 	Carriers  []carrierResponse       `json:"carriers"`
@@ -22,8 +35,8 @@ type serverResponse struct {
 	Install   *deploykit.AgentInstall `json:"install,omitempty"`
 }
 
-func newServerResponse(s *deploykit.Server) serverResponse {
-	return serverResponse{
+func newServerResponse(s *deploykit.Server) ServerResponse {
+	return ServerResponse{
 		Server:    s,
 		Connected: !s.ConnectedAt.IsZero(),
 		Carriers:  newCarrierResponses(s.Carriers),
@@ -55,7 +68,7 @@ func problemBody(e *deploykit.Error) *errorBody {
 
 func handleServerIndex(logger *slog.Logger, servers deploykit.ServerService) http.Handler {
 	type response struct {
-		Servers []serverResponse `json:"servers"`
+		Servers []ServerResponse `json:"servers"`
 		N       int              `json:"n"`
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +77,7 @@ func handleServerIndex(logger *slog.Logger, servers deploykit.ServerService) htt
 			writeError(w, r, logger, err)
 			return
 		}
-		resp := response{Servers: make([]serverResponse, len(list)), N: n}
+		resp := response{Servers: make([]ServerResponse, len(list)), N: n}
 		for i, s := range list {
 			resp.Servers[i] = newServerResponse(s)
 		}
@@ -75,15 +88,6 @@ func handleServerIndex(logger *slog.Logger, servers deploykit.ServerService) htt
 }
 
 func handleServerCreate(logger *slog.Logger, clouds deploykit.CloudService, agents deploykit.AgentService) http.Handler {
-	type request struct {
-		ConnectionID deploykit.ConnectionID `json:"connectionId"`
-		Name         string                 `json:"name"`
-		Region       string                 `json:"region"`
-		Size         string                 `json:"size"`
-		Address      string                 `json:"address"`
-		SSHPort      *int                   `json:"sshPort"`
-		ListenPort   *int                   `json:"listenPort"`
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		member := memberFromContext(r.Context())
 		if !deploykit.CanChangeServers(member) {
@@ -91,7 +95,7 @@ func handleServerCreate(logger *slog.Logger, clouds deploykit.CloudService, agen
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
-		req, err := decode[request](w, r)
+		req, err := decode[NewServerRequest](w, r)
 		if err != nil {
 			writeError(w, r, logger, deploykit.Errorf(deploykit.EINVALID, "Invalid JSON body."))
 			return
@@ -192,6 +196,10 @@ func handleServerUpgrade(logger *slog.Logger, agents deploykit.AgentService) htt
 		}
 		id, err := deploykit.ParseID[deploykit.Server](r.PathValue("server"))
 		if err != nil {
+			writeError(w, r, logger, err)
+			return
+		}
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(agentUpgradeTimeout)); err != nil {
 			writeError(w, r, logger, err)
 			return
 		}

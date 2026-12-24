@@ -150,7 +150,7 @@ func (s *Server) Open() error {
 		return errors.New("private files need a FileURLSigner")
 	}
 	// Built here, not in NewServer, so it sees the fields set in between.
-	s.server.Handler = newHandler(s.logger, sessionCookie{secure: !s.InsecureHTTP}, s.TrustedProxies, s.ProxyHops, s.LoginLimit, s.UI, s.sessions, s.tokens, s.deviceLogins, s.logins, s.signups, s.users, s.credentials, s.avatars, s.organizations, s.members, s.connections, s.servers, s.clouds, s.agents, s.metrics, s.catalog, s.limiter, s.PublicFiles, s.PrivateFiles, s.FileURLSigner, s.AgentHandler, agentRelease{URL: s.AgentURL, Version: s.AgentVersion})
+	s.server.Handler = newHandler(s.logger, sessionCookie{secure: !s.InsecureHTTP}, s.TrustedProxies, s.ProxyHops, s.LoginLimit, s.UI, s.sessions, s.tokens, s.deviceLogins, s.logins, s.signups, s.users, s.credentials, s.avatars, s.organizations, s.members, s.connections, s.servers, s.clouds, s.agents, s.metrics, s.catalog, s.limiter, s.PublicFiles, s.PrivateFiles, s.FileURLSigner, s.AgentHandler, AgentRelease{URL: s.AgentURL, Version: s.AgentVersion})
 	s.server.ReadTimeout = s.ReadTimeout
 	s.server.WriteTimeout = s.WriteTimeout
 	s.server.IdleTimeout = s.IdleTimeout
