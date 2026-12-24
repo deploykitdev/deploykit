@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -53,17 +52,24 @@ func (in *input) ask(ctx context.Context, question string) (string, error) {
 	}
 }
 
-func (in *input) confirm(ctx context.Context, question string) (bool, error) {
+func (in *input) confirm(ctx context.Context, question, declined string) error {
 	answer, err := in.ask(ctx, question+" "+muted("[y/N]"))
 	if err != nil {
-		return false, err
+		return err
 	}
-	answer = strings.ToLower(answer)
-	return answer == "y" || answer == "yes", nil
+	if answer = strings.ToLower(answer); answer != "y" && answer != "yes" {
+		return plainError(declined)
+	}
+	return nil
+}
+
+func errNeedsYes(problem, consequence string) error {
+	return &adviceError{problem: problem, note: consequence + " Add --yes to go ahead."}
 }
 
 type choice struct {
 	id    string
+	name  string
 	cells []string
 }
 
@@ -85,8 +91,14 @@ func (in *input) choose(ctx context.Context, what string, choices []choice, pref
 		if answer == "" {
 			answer = preferred
 		}
-		if slices.ContainsFunc(choices, func(c choice) bool { return c.id == answer }) {
-			return answer, nil
+		var named []choice
+		for _, c := range choices {
+			if answer != "" && (c.id == answer || c.name == answer) {
+				named = append(named, c)
+			}
+		}
+		if len(named) == 1 {
+			return named[0].id, nil
 		}
 		if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(choices) {
 			return choices[n-1].id, nil

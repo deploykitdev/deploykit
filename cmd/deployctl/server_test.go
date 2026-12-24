@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http/httptest"
+	"net/http/httputil"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +19,8 @@ import (
 	"github.com/deploykitdev/deploykit/mock"
 	"github.com/deploykitdev/deploykit/sqlite"
 )
+
+var joinExpires = time.Now().Add(time.Hour)
 
 const (
 	agentRelease = "0.5.0"
@@ -59,7 +64,10 @@ func (d *fakeDeploykit) useServers(tb testing.TB, db *sqlite.DB) {
 		DeleteServerFn: func(context.Context, deploykit.ServerID) error { return nil },
 	}
 	d.agents = &mock.AgentService{
-		CreateServerFn: d.servers.CreateServer,
+		CreateServerFn: func(ctx context.Context, orgID deploykit.OrganizationID, s *deploykit.Server) error {
+			s.JoinNonce, s.JoinExpiresAt = []byte("nonce"), joinExpires
+			return d.servers.CreateServer(ctx, orgID, s)
+		},
 		InstallFn: func(*deploykit.Server, string) (*deploykit.AgentInstall, error) {
 			return &deploykit.AgentInstall{Join: "dkj_1", OneLiner: oneLiner}, nil
 		},
@@ -165,7 +173,7 @@ func TestServerCreate(t *testing.T) {
 		d, org, c := startWithServers(t)
 		d.mustConnect(t, org, "Main")
 		d.mustConnect(t, org, "Client")
-		out, asked, err := c.answer(t, "2\nmars\nfsn1\n\nWEB\n\ny\n", "server", "create")
+		out, asked, err := c.answer(t, "Client\nmars\nfsn1\n\nWEB\n\ny\n", "server", "create")
 		if err != nil || out != "✓ fsn1-1 is ready at 203.0.113.12\n" {
 			t.Fatalf("err=%v\n%s\n%s", err, out, asked)
 		}
@@ -262,7 +270,7 @@ func TestServerCreate(t *testing.T) {
 		d.mustConnect(t, org, "Hetzner")
 		d.mustServer(t, org, &deploykit.Server{Name: "web-1", Status: deploykit.ServerRunning})
 		c.mustFail(t, "Name the server", "server", "create")
-		c.mustFail(t, "Another server has this name", "server", "create", "web-1")
+		c.mustFail(t, "Another server in this organization has this name", "server", "create", "web-1")
 		c.mustFail(t, `"Web" can't be the server's name`, "server", "create", "Web")
 		c.mustFail(t, "Choose one with --region, from fsn1, hel1", "server", "create", "web-2")
 		c.mustFail(t, "Run  deployctl server options fsn1\n", "server", "create", "web-2", "--region", "fsn1")
@@ -273,6 +281,9 @@ func TestServerCreate(t *testing.T) {
 		c.mustFail(t, `There is no connection "x"`, "server", "create", "web-2", "--connection", "x")
 		d.mustConnect(t, org, "Hetzner")
 		c.mustFail(t, "Which connection?", "server", "create", "web-2")
+		if _, asked, err := c.answer(t, "Hetzner\n", "server", "create", "web-2"); err == nil || strings.Count(asked, "Connection:") != 2 {
+			t.Errorf("a name two connections share wasn't asked again: err=%v\n%s", err, asked)
+		}
 		c.mustFail(t, `There are 2 connections named "Hetzner"`, "server", "create", "web-2", "--connection", "Hetzner")
 	})
 }
@@ -283,6 +294,13 @@ func TestServerOptions(t *testing.T) {
 	d.mustConnect(t, org, "Hetzner")
 	c.mustRun(t, "fsn1  Falkenstein, DE  from €3.99 a month\nhel1  Helsinki, FI     from €3.99 a month\n\nFor the sizes in one\nRun  deployctl server options <region>\n", "server", "options")
 	c.mustRun(t, "cx23  x86  2 CPUs  4 GB  40 GB disk  €3.99 a month  recommended to start\n", "server", "options", "hel1")
+	c.mustFail(t, "--json lists every region\n  Leave out hel1\n", "server", "options", "hel1", "--json")
+
+	client := d.mustConnect(t, org, "Client")
+	if out, err := c.run(t, "server", "options", "--connection", "Client"); err != nil || !strings.HasSuffix(out, "\nRun  deployctl server options <region> --connection "+client.ID.String()+"\n") {
+		t.Fatalf("err=%v\n%s", err, out)
+	}
+	c.mustFail(t, "Run  deployctl server options fsn1 --connection "+client.ID.String()+"\n", "server", "create", "web-1", "--region", "fsn1", "--connection", "Client")
 }
 
 func TestServerAdd(t *testing.T) {
@@ -320,7 +338,7 @@ func TestServerAdd(t *testing.T) {
 		t.Parallel()
 		_, _, c := startWithServers(t)
 		out, asked, err := c.answer(t, "nas\nhome\n\n", "server", "add", "--no-wait")
-		if err != nil || !strings.Contains(out, oneLiner) || !strings.Contains(asked, "! Enter an IPv4 or IPv6 address, or nothing") {
+		if err != nil || !strings.HasPrefix(out, "Run this on nas to install its agent. It works once, until "+joinExpires.Local().Format("15:04")+"\n\n"+oneLiner) || !strings.Contains(asked, "! Enter an IPv4 or IPv6 address, or nothing") {
 			t.Fatalf("err=%v\n%s\n%s", err, out, asked)
 		}
 	})
@@ -375,6 +393,16 @@ func TestServerShow(t *testing.T) {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
 	c.mustFail(t, "There is no server \"web\"\n  Run  deployctl server\n", "server", "show", "web")
+	c.mustFail(t, "Flags go after the command\n  Run  deployctl server show <name>\n", "server", "--org", "Jo", "show", "nas")
+	c.mustFail(t, `There is no command "server shw"`, "server", "--org", "Jo", "shw")
+
+	d.agents.LiveMetricsFn = func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ time.Time) (*deploykit.LiveMetrics, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	if out, err := c.run(t, "server", "show", "nas"); err != nil || !strings.Contains(out, "System  Debian 13, amd64\n") || !strings.HasSuffix(out, "\n! Its agent didn't answer, so its usage is missing\n") {
+		t.Fatalf("err=%v\n%s", err, out)
+	}
 }
 
 func TestServerDelete(t *testing.T) {
@@ -441,33 +469,63 @@ func TestServerAgentInstall(t *testing.T) {
 	c.mustRun(t, "  nas  Waiting for the agent  no address  your own server\n", "server")
 }
 
+func TestServerAgentInstall_ErrNotWaitingForAnAgent(t *testing.T) {
+	t.Parallel()
+	d, org, c := startWithServers(t)
+	d.agents.ReissueJoinFn = nil
+	d.clouds.Close()
+	conn := d.mustConnect(t, org, "Hetzner")
+	d.mustServer(t, org, &deploykit.Server{Name: "web-1", ConnectionID: conn.ID, Region: "fsn1", Size: "cx23", Status: deploykit.ServerFailed, Problem: deploykit.Errorf(deploykit.EFORBIDDEN, "Hetzner refused this token.")})
+	d.mustServer(t, org, &deploykit.Server{Name: "web-2", ConnectionID: conn.ID, Region: "fsn1", Size: "cx23", Status: deploykit.ServerDeleting})
+	c.mustFail(t, "A failed server can't get an agent\n  Run  deployctl server show web-1\n", "server", "agent", "install", "web-1", "--yes")
+	c.mustFail(t, "Someone is deleting web-2", "server", "agent", "install", "web-2", "--yes")
+}
+
+func TestInstallCommand_BehindAProxyThatHidesTheAddress(t *testing.T) {
+	t.Parallel()
+	d, _, _ := startWithServers(t)
+	hidden, err := url.Parse(d.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(hidden) }})
+	t.Cleanup(proxy.Close)
+	d.agents.InstallFn = func(_ *deploykit.Server, fallbackURL string) (*deploykit.AgentInstall, error) {
+		return &deploykit.AgentInstall{Join: "dkj_1", OneLiner: "from " + fallbackURL}, nil
+	}
+	ci := (&computer{}).with("DEPLOYCTL_URL", proxy.URL).with("DEPLOYCTL_TOKEN", d.mustToken(t))
+	for _, args := range [][]string{{"server", "add", "nas"}, {"server", "agent", "install", "nas"}} {
+		if out, err := ci.run(t, append(args, "--no-wait")...); err != nil || !strings.HasSuffix(out, "\nfrom "+proxy.URL+"\n") {
+			t.Errorf("deployctl %s: err=%v\n%s", strings.Join(args, " "), err, out)
+		}
+	}
+}
+
 func TestServerAgentUpgrade(t *testing.T) {
 	t.Parallel()
-
-	for name, tt := range map[string]struct {
-		comesBackOn string
-		want        string
-	}{
-		"OK":            {agentRelease, ""},
-		"ErrRolledBack": {"0.4.0", "The new agent on nas didn't work, so it went back to 0.4.0"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			d, org, c := startWithServers(t)
-			s := d.mustServer(t, org, &deploykit.Server{Name: "nas", Status: deploykit.ServerRunning})
-			d.mustJoin(t, s.ID, "0.4.0")
-			d.agents.UpgradeFn = func(context.Context, deploykit.OrganizationID, deploykit.ServerID) error {
-				d.mustJoin(t, s.ID, tt.comesBackOn)
-				return nil
-			}
-			if tt.want != "" {
-				c.mustFail(t, tt.want, "server", "agent", "upgrade", "nas")
-				return
-			}
-			c.mustRun(t, "✓ nas runs agent 0.5.0\n", "server", "agent", "upgrade", "nas")
-			c.mustRun(t, "✓ nas already runs agent 0.5.0\n", "server", "agent", "upgrade", "nas")
-		})
+	start := func(tb testing.TB, comesBackOn string) *computer {
+		tb.Helper()
+		d, org, c := startWithServers(tb)
+		s := d.mustServer(tb, org, &deploykit.Server{Name: "nas", Status: deploykit.ServerRunning})
+		d.mustJoin(tb, s.ID, "0.4.0")
+		d.agents.UpgradeFn = func(context.Context, deploykit.OrganizationID, deploykit.ServerID) error {
+			d.mustJoin(tb, s.ID, comesBackOn)
+			return nil
+		}
+		return c
 	}
+
+	t.Run("OK", func(t *testing.T) {
+		t.Parallel()
+		c := start(t, agentRelease)
+		c.mustRun(t, "✓ nas runs agent 0.5.0\n", "server", "agent", "upgrade", "nas")
+		c.mustRun(t, "✓ nas already runs agent 0.5.0\n", "server", "agent", "upgrade", "nas")
+	})
+
+	t.Run("ErrRolledBack", func(t *testing.T) {
+		t.Parallel()
+		start(t, "0.4.0").mustFail(t, "The new agent on nas didn't work, so it went back to 0.4.0", "server", "agent", "upgrade", "nas")
+	})
 }
 
 func TestOrganizations(t *testing.T) {
@@ -478,7 +536,11 @@ func TestOrganizations(t *testing.T) {
 
 	acme := d.mustOrganization(t, "Acme Inc")
 	d.mustServer(t, acme, &deploykit.Server{Name: "nas", Status: deploykit.ServerRunning})
-	c.mustFail(t, "You're in 2 organizations", "server")
+	c.mustFail(t, "Choose the one to use, or name it with --org\n  Run  deployctl org use <name>\n", "server")
+	c.mustFail(t, "Run  deployctl org use <name> --context default\n", "server", "--context", "default")
+	c.mustFail(t, "Run  deployctl org --context default\n", "server", "--context", "default", "--org", "Nope")
+	c.mustFail(t, "Flags go after the command\n  Run  deployctl org use <name>\n", "org", "--context", "default", "use", "Jo")
+	c.mustFail(t, "--org is empty", "server", "--org", "")
 	c.mustRun(t, "  Jo        "+jo.ID.String()+"\n  Acme Inc  "+acme.ID.String()+"\n", "org")
 
 	c.mustFail(t, "There is no server \"nas\" in Jo\n  Run  deployctl server --org Jo\n", "server", "show", "nas", "--org", "Jo")
@@ -502,7 +564,7 @@ func TestOrganizations(t *testing.T) {
 	c.mustFail(t, `You're in 2 organizations named "Jo"`, "org", "use", "Jo")
 
 	ci := (&computer{}).with("DEPLOYCTL_URL", d.url).with("DEPLOYCTL_TOKEN", d.mustToken(t))
-	ci.mustFail(t, "You're in 3 organizations", "server")
+	ci.mustFail(t, "Name one with --org or DEPLOYCTL_ORG\n", "server")
 	ci.with("DEPLOYCTL_ORG", "Acme Inc").mustRun(t, "  nas  Waiting for the agent  no address  your own server\n", "server")
 	ci.mustFail(t, "Unset both first", "org", "use", "Acme Inc")
 }

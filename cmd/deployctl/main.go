@@ -40,6 +40,11 @@ var serverAgentCommands = []command{
 	{"server agent upgrade", "<name>", "Upgrade a server's agent now"},
 }
 
+var orgCommands = []command{
+	{"org", "", "List your organizations"},
+	{"org use", "<name>", "Switch to another organization"},
+}
+
 var commandGroups = [][]command{
 	{
 		{"login", "[url]", "Log in to a deploykit"},
@@ -50,10 +55,7 @@ var commandGroups = [][]command{
 		{"context", "", "List your logins"},
 		{"context use", "<name>", "Switch to another login"},
 	},
-	{
-		{"org", "", "List your organizations"},
-		{"org use", "<name>", "Switch to another organization"},
-	},
+	orgCommands,
 	slices.Concat(serverCommands, serverAgentCommands),
 	catalogCommands,
 	{
@@ -112,6 +114,13 @@ func dispatch(ctx context.Context, args []string, getenv func(string) string, st
 		return nil
 	}
 	return &adviceError{problem: fmt.Sprintf("there is no command %q", args[1]), command: "deployctl help"}
+}
+
+func errNoCommand(group, name string, commands []command, help string) error {
+	if i := slices.IndexFunc(commands, func(c command) bool { return c.name == group+" "+name }); i >= 0 {
+		return &adviceError{problem: "flags go after the command", command: strings.TrimSpace("deployctl " + commands[i].name + " " + commands[i].arguments)}
+	}
+	return &adviceError{problem: fmt.Sprintf("there is no command %q", group+" "+name), command: help}
 }
 
 func printHelp(t *terminal, name string, groups ...[]command) {

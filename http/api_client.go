@@ -199,12 +199,12 @@ func (c *Client) FindServerByID(ctx context.Context, orgID deploykit.Organizatio
 	return c.doServer(ctx, http.MethodGet, serverPath(orgID, id), nil)
 }
 
-func (c *Client) CreateServer(ctx context.Context, orgID deploykit.OrganizationID, server NewServerRequest) (*ServerResponse, error) {
+func (c *Client) CreateServer(ctx context.Context, orgID deploykit.OrganizationID, server CreateServerRequest) (*ServerResponse, error) {
 	return c.doServer(ctx, http.MethodPost, organizationPath(orgID)+"/servers", server)
 }
 
-func (c *Client) DeleteServer(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error {
-	return c.do(ctx, http.MethodDelete, serverPath(orgID, id), nil, nil)
+func (c *Client) DeleteServer(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*ServerResponse, error) {
+	return c.doServer(ctx, http.MethodDelete, serverPath(orgID, id), nil)
 }
 
 func (c *Client) ForgetServer(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error {
@@ -216,7 +216,7 @@ func (c *Client) ReissueJoin(ctx context.Context, orgID deploykit.OrganizationID
 }
 
 func (c *Client) UpgradeAgent(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error {
-	return c.doWithin(ctx, agentUpgradeTimeout, http.MethodPost, serverPath(orgID, id)+"/upgrade", nil, nil)
+	return c.doWithin(ctx, deploykit.AgentUpgradeTimeout, http.MethodPost, serverPath(orgID, id)+"/upgrade", nil, nil)
 }
 
 func (c *Client) FindAgentInfo(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.AgentInfo, error) {
@@ -286,6 +286,8 @@ func (c *Client) doWithin(ctx context.Context, timeout time.Duration, method, pa
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", c.url)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}

@@ -15,9 +15,7 @@ var (
 	errChangeAgents  = deploykit.Errorf(deploykit.EFORBIDDEN, "Only owners and admins can install and upgrade agents.")
 )
 
-const agentUpgradeTimeout = 5 * time.Minute
-
-type NewServerRequest struct {
+type CreateServerRequest struct {
 	ConnectionID deploykit.ConnectionID `json:"connectionId,omitzero"`
 	Name         string                 `json:"name"`
 	Region       string                 `json:"region,omitempty"`
@@ -95,7 +93,7 @@ func handleServerCreate(logger *slog.Logger, clouds deploykit.CloudService, agen
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
-		req, err := decode[NewServerRequest](w, r)
+		req, err := decode[CreateServerRequest](w, r)
 		if err != nil {
 			writeError(w, r, logger, deploykit.Errorf(deploykit.EINVALID, "Invalid JSON body."))
 			return
@@ -199,7 +197,7 @@ func handleServerUpgrade(logger *slog.Logger, agents deploykit.AgentService) htt
 			writeError(w, r, logger, err)
 			return
 		}
-		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(agentUpgradeTimeout)); err != nil {
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(deploykit.AgentUpgradeTimeout)); err != nil {
 			writeError(w, r, logger, err)
 			return
 		}

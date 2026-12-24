@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"regexp"
 	"slices"
@@ -39,6 +40,15 @@ func newOrgFlags(command, arguments, about string) *orgFlags {
 }
 
 func (f *orgFlags) inOrganization(ctx context.Context, getenv func(string) string, do func(*organization) error) error {
+	var empty error
+	f.Visit(func(x *flag.Flag) {
+		if (x.Name == "org" || x.Name == "context") && x.Value.String() == "" {
+			empty = fmt.Errorf("--%s is empty", x.Name)
+		}
+	})
+	if empty != nil {
+		return empty
+	}
 	t, err := findTarget(getenv, *f.context)
 	if err != nil {
 		return err
@@ -48,7 +58,7 @@ func (f *orgFlags) inOrganization(ctx context.Context, getenv func(string) strin
 	if err != nil {
 		return explainFailure(t, *f.context, err)
 	}
-	org, err := chooseOrganization(orgs, cmp.Or(*f.org, getenv("DEPLOYCTL_ORG")), t.OrganizationID)
+	org, err := chooseOrganization(orgs, cmp.Or(*f.org, getenv("DEPLOYCTL_ORG")), t, *f.context)
 	if err != nil {
 		return err
 	}
@@ -63,26 +73,31 @@ func (f *orgFlags) inOrganization(ctx context.Context, getenv func(string) strin
 	return explainRefusedValues(explainFailure(t, *f.context, err))
 }
 
-func chooseOrganization(orgs []*deploykit.Organization, wanted string, saved deploykit.OrganizationID) (*deploykit.Organization, error) {
+func chooseOrganization(orgs []*deploykit.Organization, wanted string, t target, contextFlag string) (*deploykit.Organization, error) {
 	if len(orgs) == 0 {
 		return nil, errors.New("you aren't in any organization")
 	}
 	if wanted != "" {
-		return findOrganization(orgs, wanted)
+		return findOrganization(orgs, wanted, contextFlag)
 	}
-	if !saved.IsZero() {
-		if i := slices.IndexFunc(orgs, func(o *deploykit.Organization) bool { return o.ID == saved }); i >= 0 {
+	if !t.OrganizationID.IsZero() {
+		if i := slices.IndexFunc(orgs, func(o *deploykit.Organization) bool { return o.ID == t.OrganizationID }); i >= 0 {
 			return orgs[i], nil
 		}
-		return nil, &adviceError{problem: "you're no longer in the organization this login uses", details: organizationRows(orgs), note: "switch to another", command: "deployctl org use <name>"}
+		return nil, &adviceError{problem: "you're no longer in the organization this login uses", details: organizationRows(orgs), note: "switch to another", command: withContext("deployctl org use <name>", contextFlag)}
 	}
-	if len(orgs) > 1 {
-		return nil, &adviceError{problem: fmt.Sprintf("you're in %d organizations", len(orgs)), details: organizationRows(orgs), note: "choose the one to use, or name it with --org", command: "deployctl org use <name>"}
+	if len(orgs) == 1 {
+		return orgs[0], nil
 	}
-	return orgs[0], nil
+	several := &adviceError{problem: fmt.Sprintf("you're in %d organizations", len(orgs)), details: organizationRows(orgs), note: "name one with --org or DEPLOYCTL_ORG"}
+	if t.context != "" {
+		several.note = "choose the one to use, or name it with --org"
+		several.command = withContext("deployctl org use <name>", contextFlag)
+	}
+	return nil, several
 }
 
-func findOrganization(orgs []*deploykit.Organization, wanted string) (*deploykit.Organization, error) {
+func findOrganization(orgs []*deploykit.Organization, wanted, contextFlag string) (*deploykit.Organization, error) {
 	matches := func(o *deploykit.Organization) bool { return o.Name == wanted }
 	if id, err := deploykit.ParseID[deploykit.Organization](wanted); err == nil {
 		matches = func(o *deploykit.Organization) bool { return o.ID == id }
@@ -97,7 +112,7 @@ func findOrganization(orgs []*deploykit.Organization, wanted string) (*deploykit
 	case 1:
 		return found[0], nil
 	case 0:
-		return nil, &adviceError{problem: fmt.Sprintf("you aren't in an organization %q", wanted), command: "deployctl org"}
+		return nil, &adviceError{problem: fmt.Sprintf("you aren't in an organization %q", wanted), command: withContext("deployctl org", contextFlag)}
 	}
 	return nil, &adviceError{problem: fmt.Sprintf("you're in %d organizations named %q", len(found), wanted), details: organizationRows(found), note: "use its ID instead"}
 }
@@ -117,41 +132,24 @@ func (o *organization) place() string {
 	return " in " + printable(o.Name)
 }
 
+func withContext(command, contextFlag string) string {
+	if contextFlag == "" {
+		return command
+	}
+	return command + " --context " + contextFlag
+}
+
 var needsNoQuotes = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 func (o *organization) command(rest string) string {
-	command := "deployctl " + rest
-	if o.contextFlag != "" {
-		command += " --context " + o.contextFlag
-	}
-	if needsNoQuotes.MatchString(o.orgFlag) {
+	command := withContext("deployctl "+rest, o.contextFlag)
+	switch {
+	case o.orgFlag == "":
+		return command
+	case needsNoQuotes.MatchString(o.orgFlag):
 		return command + " --org " + o.orgFlag
 	}
-	if o.orgFlag != "" {
-		return command + " --org " + o.ID.String()
-	}
-	return command
-}
-
-var flagOfField = map[string]string{
-	"connectionId": "--connection",
-	"region":       "--region",
-	"size":         "--size",
-	"address":      "--address",
-	"sshPort":      "--ssh-port",
-	"listenPort":   "--listen-port",
-}
-
-func explainRefusedValues(err error) error {
-	refusal := (*http.APIError)(nil)
-	if !errors.As(err, &refusal) || len(refusal.Fields) == 0 {
-		return err
-	}
-	advice := &adviceError{problem: "deploykit refused these values"}
-	for _, f := range refusal.Fields {
-		advice.details = append(advice.details, row{cmp.Or(flagOfField[f.Field], printable(f.Field)), printableLines(f.Message)})
-	}
-	return advice
+	return command + " --org " + o.ID.String()
 }
 
 func runOrg(ctx context.Context, args []string, getenv func(string) string, stdout, stderr *terminal) error {
@@ -165,7 +163,7 @@ func runOrg(ctx context.Context, args []string, getenv func(string) string, stdo
 		return err
 	}
 	if len(names) != 0 {
-		return &adviceError{problem: fmt.Sprintf("there is no command %q", "org "+names[0]), command: "deployctl help"}
+		return errNoCommand("org", names[0], orgCommands, "deployctl help")
 	}
 	t, err := findTarget(getenv, *contextFlag)
 	if err != nil {
@@ -180,7 +178,7 @@ func runOrg(ctx context.Context, args []string, getenv func(string) string, stdo
 		return nil
 	}
 	var inUse deploykit.OrganizationID
-	if org, err := chooseOrganization(orgs, getenv("DEPLOYCTL_ORG"), t.OrganizationID); err == nil {
+	if org, err := chooseOrganization(orgs, getenv("DEPLOYCTL_ORG"), t, *contextFlag); err == nil {
 		inUse = org.ID
 	}
 	rows := make([]row, len(orgs))
@@ -216,7 +214,7 @@ func runOrgUse(ctx context.Context, args []string, getenv func(string) string, s
 	if err != nil {
 		return explainFailure(t, *contextFlag, err)
 	}
-	org, err := findOrganization(orgs, names[0])
+	org, err := findOrganization(orgs, names[0], *contextFlag)
 	if err != nil {
 		return err
 	}

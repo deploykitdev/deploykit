@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/http"
@@ -15,78 +17,82 @@ import (
 
 const connectionUsage = "Make it with this connection, by `name` or ID, when you have several"
 
-type maker struct {
+type connection struct {
 	*deploykit.Connection
-	provider deploykit.ProviderInfo
+	provider  deploykit.ProviderInfo
+	oneOfMany bool
 }
 
-func (m maker) String() string {
+func (m connection) String() string {
 	if m.Name == m.provider.Title {
 		return printable(m.Name)
 	}
 	return printable(m.Name + ", " + m.provider.Title)
 }
 
-func (o *organization) findMakers(ctx context.Context) ([]maker, error) {
+func (o *organization) findConnections(ctx context.Context) ([]connection, error) {
 	providers, err := o.client.FindProviders(ctx)
 	if err != nil {
 		return nil, err
 	}
-	conns, err := o.client.FindConnections(ctx, o.ID)
+	found, err := o.client.FindConnections(ctx, o.ID)
 	if err != nil {
 		return nil, err
 	}
-	var makers []maker
-	for _, c := range conns {
-		m := maker{Connection: c, provider: deploykit.ProviderInfo{Title: c.Provider}}
+	var conns []connection
+	for _, c := range found {
+		m := connection{Connection: c, provider: deploykit.ProviderInfo{Title: c.Provider}}
 		if i := slices.IndexFunc(providers, func(p deploykit.ProviderInfo) bool { return p.Name == c.Provider }); i >= 0 {
 			m.provider = providers[i]
 		}
-		makers = append(makers, m)
+		conns = append(conns, m)
 	}
-	return makers, nil
+	return conns, nil
 }
 
-func (o *organization) findMaker(ctx context.Context, id deploykit.ConnectionID) (maker, error) {
-	makers, err := o.findMakers(ctx)
+func (o *organization) findConnection(ctx context.Context, id deploykit.ConnectionID) (connection, error) {
+	conns, err := o.findConnections(ctx)
 	if err != nil {
-		return maker{}, err
+		return connection{}, err
 	}
-	i := slices.IndexFunc(makers, func(m maker) bool { return m.ID == id })
+	i := slices.IndexFunc(conns, func(m connection) bool { return m.ID == id })
 	if i < 0 {
-		return maker{}, errors.New("the server's connection is gone")
+		return connection{}, errors.New("the server's connection is gone")
 	}
-	return makers[i], nil
+	return conns[i], nil
 }
 
-func (o *organization) chooseMaker(ctx context.Context, stdin *input, wanted string) (maker, error) {
-	makers, err := o.findMakers(ctx)
+func (o *organization) chooseConnection(ctx context.Context, stdin *input, wanted string) (connection, error) {
+	conns, err := o.findConnections(ctx)
 	if err != nil {
-		return maker{}, err
+		return connection{}, err
 	}
-	makers = slices.DeleteFunc(makers, func(m maker) bool { return !m.provider.Can(deploykit.CapabilityServers) })
-	if len(makers) == 0 {
-		return maker{}, &adviceError{
+	conns = slices.DeleteFunc(conns, func(m connection) bool { return !m.provider.Can(deploykit.CapabilityServers) })
+	if len(conns) == 0 {
+		return connection{}, &adviceError{
 			problem: "no provider is connected" + o.place() + " to make servers at",
 			note:    "connect one at " + o.target.URL + "/" + o.ID.String() + "/settings/connections, or add a server of your own",
 			command: o.command("server add"),
 		}
 	}
-	if wanted == "" && len(makers) == 1 {
-		return makers[0], nil
+	for i := range conns {
+		conns[i].oneOfMany = len(conns) > 1
+	}
+	if wanted == "" && len(conns) == 1 {
+		return conns[0], nil
 	}
 	if wanted == "" && stdin.interactive {
-		choices := make([]choice, len(makers))
-		for i, m := range makers {
-			choices[i] = choice{m.ID.String(), []string{m.String()}}
+		choices := make([]choice, len(conns))
+		for i, m := range conns {
+			choices[i] = choice{m.ID.String(), m.Name, []string{m.String()}}
 		}
 		if wanted, err = stdin.choose(ctx, "Connection", choices, ""); err != nil {
-			return maker{}, err
+			return connection{}, err
 		}
 	}
 	var rows []row
-	var found []maker
-	for _, m := range makers {
+	var found []connection
+	for _, m := range conns {
 		rows = append(rows, row{m.String(), muted(m.ID.String())})
 		if m.ID.String() == wanted || m.Name == wanted {
 			found = append(found, m)
@@ -96,11 +102,11 @@ func (o *organization) chooseMaker(ctx context.Context, stdin *input, wanted str
 	case len(found) == 1:
 		return found[0], nil
 	case wanted == "":
-		return maker{}, &adviceError{problem: "which connection?", details: rows, note: "choose one with --connection"}
+		return connection{}, &adviceError{problem: "which connection?", details: rows, note: "choose one with --connection"}
 	case len(found) > 1:
-		return maker{}, &adviceError{problem: fmt.Sprintf("there are %d connections named %q", len(found), wanted), details: rows, note: "use its ID instead"}
+		return connection{}, &adviceError{problem: fmt.Sprintf("there are %d connections named %q", len(found), wanted), details: rows, note: "use its ID instead"}
 	}
-	return maker{}, &adviceError{problem: fmt.Sprintf("there is no connection %q", wanted), details: rows, note: "choose one of these with --connection"}
+	return connection{}, &adviceError{problem: fmt.Sprintf("there is no connection %q", wanted), details: rows, note: "choose one of these with --connection"}
 }
 
 func runServerOptions(ctx context.Context, args []string, getenv func(string) string, stdin *input, stdout *terminal) error {
@@ -114,8 +120,11 @@ func runServerOptions(ctx context.Context, args []string, getenv func(string) st
 	if len(regions) > 1 {
 		return fs.errUsage("name one region")
 	}
+	if len(regions) == 1 && *asJSON {
+		return &adviceError{problem: "--json lists every region", note: "leave out " + regions[0]}
+	}
 	return fs.inOrganization(ctx, getenv, func(o *organization) error {
-		m, err := o.chooseMaker(ctx, stdin, *connection)
+		m, err := o.chooseConnection(ctx, stdin, *connection)
 		if err != nil {
 			return err
 		}
@@ -126,14 +135,14 @@ func runServerOptions(ctx context.Context, args []string, getenv func(string) st
 		if *asJSON {
 			return stdout.json(opts)
 		}
-		offer := serverOffer{ServerOptions: opts, provider: m.provider.Title}
+		offer := serverOffer{ServerOptions: opts, from: m}
 		if len(regions) == 0 {
 			choices := offer.regions("")
 			if len(choices) == 0 {
 				return offer.errNothingInStock()
 			}
 			stdout.block(columns(cellsOf(choices)))
-			stdout.block("For the sizes in one", runLine(o.command("server options <region>")))
+			stdout.block("For the sizes in one", runLine(offer.optionsCommand(o, "<region>")))
 			return nil
 		}
 		if err := offer.checkRegion(regions[0]); err != nil {
@@ -158,7 +167,15 @@ func cellsOf(choices []choice) [][]string {
 
 type serverOffer struct {
 	*deploykit.ServerOptions
-	provider string
+	from connection
+}
+
+func (f serverOffer) optionsCommand(o *organization, region string) string {
+	command := "server options " + region
+	if f.from.oneOfMany {
+		command += " --connection " + f.from.ID.String()
+	}
+	return o.command(command)
 }
 
 func (f serverOffer) inStock(region string) []deploykit.Size {
@@ -216,7 +233,7 @@ func (f serverOffer) regions(size string) []choice {
 		if price != "" && size == "" {
 			price = "from " + price
 		}
-		choices = append(choices, choice{r.ID, []string{strong(printable(r.ID)), regionName(r), price}})
+		choices = append(choices, choice{r.ID, r.Name, []string{strong(printable(r.ID)), regionName(r), price}})
 	}
 	return choices
 }
@@ -229,7 +246,7 @@ func (f serverOffer) sizes(region string) []choice {
 		if s.ID == recommended {
 			note = muted("recommended to start")
 		}
-		choices = append(choices, choice{s.ID, []string{
+		choices = append(choices, choice{s.ID, s.ID, []string{
 			strong(printable(s.ID)), archName(s.Arch), plural(s.CPUs, "CPU"), memoryOf(s), fmt.Sprintf("%d GB disk", s.DiskGB), f.monthly(s.ID, region), note,
 		}})
 	}
@@ -276,19 +293,19 @@ func memoryOf(s deploykit.Size) string {
 }
 
 func (f serverOffer) errNothingInStock() error {
-	return errors.New(f.provider + " can't make a server anywhere right now. Try again later.")
+	return errors.New(f.from.provider.Title + " can't make a server anywhere right now. Try again later.")
 }
 
 func (f serverOffer) checkRegion(region string) error {
 	if slices.ContainsFunc(f.Regions, func(r deploykit.Region) bool { return r.ID == region }) {
 		return nil
 	}
-	return &adviceError{problem: fmt.Sprintf("%s has no region %q", f.provider, region), note: "choose from " + idsOf(f.regions(""))}
+	return &adviceError{problem: fmt.Sprintf("%s has no region %q", f.from.provider.Title, region), note: "choose from " + idsOf(f.regions(""))}
 }
 
 func (f serverOffer) checkSize(o *organization, size, region string) error {
 	if !slices.ContainsFunc(f.Sizes, func(s deploykit.Size) bool { return s.ID == size }) {
-		return &adviceError{problem: fmt.Sprintf("%s has no size %q", f.provider, size), command: o.command("server options " + cmp.Or(region, "<region>"))}
+		return &adviceError{problem: fmt.Sprintf("%s has no size %q", f.from.provider.Title, size), command: f.optionsCommand(o, cmp.Or(region, "<region>"))}
 	}
 	if region == "" {
 		return nil
@@ -297,11 +314,11 @@ func (f serverOffer) checkSize(o *organization, size, region string) error {
 	if ok && !at.SoldOut {
 		return nil
 	}
-	problem := fmt.Sprintf("%s doesn't offer %s in %s", f.provider, size, region)
+	problem := fmt.Sprintf("%s doesn't offer %s in %s", f.from.provider.Title, size, region)
 	if ok {
-		problem = fmt.Sprintf("%s has no %s left in %s right now", f.provider, size, region)
+		problem = fmt.Sprintf("%s has no %s left in %s right now", f.from.provider.Title, size, region)
 	}
-	return &adviceError{problem: problem, note: "for the sizes you can have there", command: o.command("server options " + region)}
+	return &adviceError{problem: problem, note: "for the sizes you can have there", command: f.optionsCommand(o, region)}
 }
 
 func idsOf(choices []choice) string {
@@ -316,7 +333,7 @@ func (f serverOffer) chooseRegion(ctx context.Context, stdin *input, size string
 	choices := f.regions(size)
 	switch {
 	case len(choices) == 0 && size != "":
-		return "", fmt.Errorf("%s has no %s left anywhere right now", f.provider, size)
+		return "", fmt.Errorf("%s has no %s left anywhere right now", f.from.provider.Title, size)
 	case len(choices) == 0:
 		return "", f.errNothingInStock()
 	case len(f.Regions) == 1:
@@ -330,10 +347,10 @@ func (f serverOffer) chooseRegion(ctx context.Context, stdin *input, size string
 func (f serverOffer) chooseSize(ctx context.Context, o *organization, stdin *input, region string) (string, error) {
 	choices := f.sizes(region)
 	if len(choices) == 0 {
-		return "", errors.New(f.provider + " has nothing in stock in " + region)
+		return "", errors.New(f.from.provider.Title + " has nothing in stock in " + region)
 	}
 	if !stdin.interactive {
-		return "", &adviceError{problem: "which size?", note: "choose one with --size", command: o.command("server options " + region)}
+		return "", &adviceError{problem: "which size?", note: "choose one with --size", command: f.optionsCommand(o, region)}
 	}
 	return stdin.choose(ctx, "Size", choices, f.recommended(region))
 }
@@ -366,7 +383,7 @@ func runServerCreate(ctx context.Context, args []string, getenv func(string) str
 				return errName(names[0], problem)
 			}
 		}
-		m, err := o.chooseMaker(ctx, stdin, *connection)
+		m, err := o.chooseConnection(ctx, stdin, *connection)
 		if err != nil {
 			return err
 		}
@@ -374,8 +391,8 @@ func runServerCreate(ctx context.Context, args []string, getenv func(string) str
 		if err != nil {
 			return err
 		}
-		offer := serverOffer{ServerOptions: opts, provider: m.provider.Title}
-		wanted := http.NewServerRequest{ConnectionID: m.ID, Region: *region, Size: *size}
+		offer := serverOffer{ServerOptions: opts, from: m}
+		wanted := http.CreateServerRequest{ConnectionID: m.ID, Region: *region, Size: *size}
 		if wanted.Region != "" {
 			if err := offer.checkRegion(wanted.Region); err != nil {
 				return err
@@ -429,7 +446,7 @@ func runServerCreate(ctx context.Context, args []string, getenv func(string) str
 	})
 }
 
-func confirmPrice(ctx context.Context, o *organization, offer serverOffer, wanted http.NewServerRequest, stdin *input) error {
+func confirmPrice(ctx context.Context, o *organization, offer serverOffer, wanted http.CreateServerRequest, stdin *input) error {
 	price := "an amount it doesn't say"
 	if monthly := offer.monthly(wanted.Size, wanted.Region); monthly != "" {
 		price = monthly + " before tax"
@@ -438,19 +455,56 @@ func confirmPrice(ctx context.Context, o *organization, offer serverOffer, wante
 	if i := slices.IndexFunc(offer.Regions, func(r deploykit.Region) bool { return r.ID == region }); i >= 0 {
 		region = printable(offer.Regions[i].Name)
 	}
-	what := fmt.Sprintf("%s will bill %s for %s%s, a %s in %s", offer.provider, price, wanted.Name, o.place(), wanted.Size, region)
+	what := fmt.Sprintf("%s will bill %s for %s%s, a %s in %s", offer.from.provider.Title, price, wanted.Name, o.place(), wanted.Size, region)
 	if !stdin.interactive {
-		return &adviceError{problem: "creating " + wanted.Name + " costs money", note: what + ". Add --yes to go ahead."}
+		return errNeedsYes("creating "+wanted.Name+" costs money", what+".")
 	}
 	stdin.t.block(stdin.t.text(printable(what)))
-	ok, err := stdin.confirm(ctx, "Create it?")
-	if err != nil {
-		return err
+	return stdin.confirm(ctx, "Create it?", "nothing was created")
+}
+
+func (o *organization) awaitCreated(ctx context.Context, t *terminal, s *http.ServerResponse) (*http.ServerResponse, error) {
+	var runningSince time.Time
+	return o.watchServer(ctx, t, s, "Deploykit is still setting up "+s.Name, func(s *http.ServerResponse) (string, bool, error) {
+		if done, err := o.settled(s); done || err != nil {
+			return "", done, err
+		}
+		switch s.Status {
+		case deploykit.ServerStarting:
+			return withAttempts("Starting "+s.Name, s), false, nil
+		case deploykit.ServerRunning:
+			if runningSince.IsZero() {
+				runningSince = time.Now()
+			}
+			if time.Since(runningSince) > agentInstallTime {
+				return "", false, &adviceError{
+					problem: fmt.Sprintf("the agent on %s didn't connect within %.0f minutes", s.Name, agentInstallTime.Minutes()),
+					note:    "install it by hand",
+					command: o.command("server agent install " + s.Name),
+				}
+			}
+			return "Installing the agent on " + s.Name, false, nil
+		}
+		return withAttempts("Creating "+s.Name, s), false, nil
+	})
+}
+
+func (o *organization) settled(s *http.ServerResponse) (ready bool, err error) {
+	switch s.Status {
+	case deploykit.ServerFailed:
+		return false, o.errServerFailed(s)
+	case deploykit.ServerDeleting:
+		return false, errors.New("someone is deleting " + s.Name)
 	}
-	if !ok {
-		return plainError("nothing was created")
+	return s.Status == deploykit.ServerReady, nil
+}
+
+func (o *organization) errServerFailed(s *http.ServerResponse) error {
+	problem := "couldn't create " + s.Name
+	if s.Problem != nil {
+		problem += "\n" + s.Problem.Message
 	}
-	return nil
+	return &adviceError{problem: problem, note: "delete it before you try again", command: o.command("server delete " + s.Name)}
 }
 
 func (o *organization) serverNames(ctx context.Context) (map[string]bool, error) {
@@ -472,7 +526,7 @@ func nameProblem(name string, taken map[string]bool) string {
 		}
 	}
 	if taken[name] {
-		return "Another server has this name."
+		return "Another server in this organization has this name."
 	}
 	return ""
 }
@@ -509,5 +563,75 @@ func askName(ctx context.Context, stdin *input, taken map[string]bool, preferred
 			return name, nil
 		}
 		stdin.t.warn(sentence(problem))
+	}
+}
+
+func setPort(port **int) func(string) error {
+	return func(s string) error {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return errors.New("use a number")
+		}
+		*port = &n
+		return nil
+	}
+}
+
+func runServerAdd(ctx context.Context, args []string, getenv func(string) string, stdin *input, stdout, stderr *terminal) error {
+	var wanted http.CreateServerRequest
+	fs := newOrgFlags("server add", "[name]", "Add a Linux server of your own. It shows a command to run on the server, which installs deploykit's agent.")
+	fs.StringVar(&wanted.Address, "address", "", "The server's `IP`, so deploykit can connect to it too")
+	fs.Func("ssh-port", "Connect over SSH on this `port`, not 22, or 0 for never", setPort(&wanted.SSHPort))
+	fs.Func("listen-port", "Have the agent listen on this `port`, such as 8722", setPort(&wanted.ListenPort))
+	noWait := fs.Bool("no-wait", false, "Don't wait for the agent to connect")
+	asJSON := fs.Bool("json", false, jsonUsage+", without waiting for the agent")
+	names, err := fs.parse(args, stdout)
+	if err != nil {
+		return err
+	}
+	if len(names) > 1 {
+		return fs.errUsage("name one server")
+	}
+	if len(names) == 0 && !stdin.interactive {
+		return fs.errUsage("name the server")
+	}
+	return fs.inOrganization(ctx, getenv, func(o *organization) error {
+		if len(names) == 1 {
+			wanted.Name = names[0]
+		} else {
+			taken, err := o.serverNames(ctx)
+			if err != nil {
+				return err
+			}
+			if wanted.Name, err = askName(ctx, stdin, taken, ""); err != nil {
+				return err
+			}
+			if wanted.Address == "" {
+				if wanted.Address, err = askAddress(ctx, stdin); err != nil {
+					return err
+				}
+			}
+		}
+		if wanted.Address == "" && (wanted.SSHPort != nil || wanted.ListenPort != nil) {
+			return &adviceError{problem: "deploykit can only connect to a port at an address", note: "give the server's too, with --address"}
+		}
+		s, err := o.client.CreateServer(context.WithoutCancel(ctx), o.ID, wanted)
+		if err != nil {
+			return err
+		}
+		return o.showInstall(ctx, s, *asJSON, *noWait, stdout, stderr)
+	})
+}
+
+func askAddress(ctx context.Context, stdin *input) (string, error) {
+	for {
+		address, err := stdin.ask(ctx, "Public IP address "+muted("[none]")+":")
+		if err != nil || address == "" {
+			return "", err
+		}
+		if _, err := netip.ParseAddr(address); err == nil {
+			return address, nil
+		}
+		stdin.t.warn("Enter an IPv4 or IPv6 address, or nothing")
 	}
 }

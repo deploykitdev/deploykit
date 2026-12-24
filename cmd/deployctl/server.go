@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -38,7 +37,7 @@ func runServer(ctx context.Context, args []string, getenv func(string) string, s
 	case "agent":
 		return runServerAgent(ctx, args[1:], getenv, stdin, stdout, stderr)
 	}
-	return &adviceError{problem: fmt.Sprintf("there is no command %q", "server "+args[0]), command: "deployctl server help"}
+	return errNoCommand("server", args[0], nil, "deployctl server help")
 }
 
 func runServerList(ctx context.Context, args []string, getenv func(string) string, stdout *terminal) error {
@@ -49,7 +48,7 @@ func runServerList(ctx context.Context, args []string, getenv func(string) strin
 		return err
 	}
 	if len(names) != 0 {
-		return &adviceError{problem: fmt.Sprintf("there is no command %q", "server "+names[0]), command: "deployctl server help"}
+		return errNoCommand("server", names[0], serverCommands, "deployctl server help")
 	}
 	return fs.inOrganization(ctx, getenv, func(o *organization) error {
 		servers, err := o.client.FindServers(ctx, o.ID)
@@ -63,10 +62,9 @@ func runServerList(ctx context.Context, args []string, getenv func(string) strin
 			stdout.block("There are no servers"+o.place()+" yet", runLine(o.command("server create")))
 			return nil
 		}
-		now := time.Now()
 		rows := make([][]string, len(servers))
 		for i, s := range servers {
-			mark, status := serverStatus(s, now)
+			mark, status := serverStatus(s)
 			where := printable(s.Region + columnGap + s.Size)
 			if brought(s) {
 				where = muted("your own server")
@@ -95,9 +93,7 @@ func runServerShow(ctx context.Context, args []string, getenv func(string) strin
 		}
 		shown := serverDetails{ServerResponse: s}
 		if s.Connected {
-			if err := shown.askAgent(ctx, o); err != nil {
-				return err
-			}
+			shown.askAgent(ctx, o)
 		}
 		if *asJSON {
 			return stdout.json(shown)
@@ -108,7 +104,7 @@ func runServerShow(ctx context.Context, args []string, getenv func(string) strin
 		}
 		var account string
 		if !brought(s) {
-			m, err := o.findMaker(ctx, s.ConnectionID)
+			m, err := o.findConnection(ctx, s.ConnectionID)
 			if err != nil {
 				return err
 			}
@@ -123,26 +119,25 @@ type serverDetails struct {
 	*http.ServerResponse
 	Agent *deploykit.AgentInfo     `json:"agent,omitempty"`
 	Usage *deploykit.ServerMetrics `json:"usage,omitempty"`
+
+	silent bool
 }
 
-func (d *serverDetails) askAgent(ctx context.Context, o *organization) error {
-	agent, err := o.client.FindAgentInfo(ctx, o.ID, d.ID)
-	if err != nil && http.APIErrorCode(err) == "" {
-		return err
-	}
-	d.Agent = agent
-	readings, err := o.client.FindLiveMetrics(ctx, o.ID, d.ID)
-	if err != nil && http.APIErrorCode(err) == "" {
-		return err
-	}
+const agentAnswerTime = 5 * time.Second
+
+func (d *serverDetails) askAgent(ctx context.Context, o *organization) {
+	ctx, cancel := context.WithTimeout(ctx, agentAnswerTime)
+	defer cancel()
+	agent, agentErr := o.client.FindAgentInfo(ctx, o.ID, d.ID)
+	readings, usageErr := o.client.FindLiveMetrics(ctx, o.ID, d.ID)
+	d.Agent, d.silent = agent, agentErr != nil || usageErr != nil
 	if len(readings) > 0 {
 		d.Usage = readings[len(readings)-1]
 	}
-	return nil
 }
 
 func (d *serverDetails) print(t *terminal, o *organization, account, release string) {
-	mark, status := serverStatus(d.ServerResponse, time.Now())
+	mark, status := serverStatus(d.ServerResponse)
 	t.block(strings.TrimSpace(mark + " " + strong(printable(d.Name)) + "  " + status))
 
 	var rows []row
@@ -182,12 +177,14 @@ func (d *serverDetails) print(t *terminal, o *organization, account, release str
 	case d.Problem != nil:
 		t.block(t.marked(bad("✗"), sentence(printableLines(d.Problem.Message))))
 		t.lines("  " + runLine(o.command("server delete "+d.Name)))
-	case d.Status == deploykit.ServerRunning && (brought(d.ServerResponse) || agentOverdue(d.ServerResponse, time.Now())):
+	case d.Status == deploykit.ServerRunning && (brought(d.ServerResponse) || agentOverdue(d.ServerResponse)):
 		t.block(t.marked(caution("!"), "Its agent hasn't connected. For a new command to install it"))
 		t.lines("  " + runLine(o.command("server agent install "+d.Name)))
 	case d.FailedAgentVersion != "" && deploykit.AgentOutdated(d.AgentVersion, d.FailedAgentVersion):
 		t.block(t.marked(caution("!"), "Its agent couldn't be upgraded to "+printable(d.FailedAgentVersion)))
 		t.lines("  " + runLine(o.command("server agent upgrade "+d.Name)))
+	case d.silent:
+		t.block(t.marked(caution("!"), "Its agent didn't answer, so its usage is missing"))
 	}
 }
 
@@ -208,7 +205,7 @@ func describeAgent(s *http.ServerResponse, release string) string {
 	case deploykit.CarrierSSH:
 		return said + ", connected over SSH"
 	case deploykit.CarrierListen:
-		return said + ", connected on its own port"
+		return said + ", connected on the agent's port"
 	}
 	return said + ", connected"
 }
@@ -242,11 +239,9 @@ func address(s *http.ServerResponse) string {
 
 const agentInstallTime = 5 * time.Minute
 
-func agentOverdue(s *http.ServerResponse, now time.Time) bool {
-	return !brought(s) && s.Status == deploykit.ServerRunning && now.Sub(s.CreatedAt) > agentInstallTime
-}
+func agentOverdue(s *http.ServerResponse) bool { return time.Since(s.CreatedAt) > agentInstallTime }
 
-func serverStatus(s *http.ServerResponse, now time.Time) (mark, status string) {
+func serverStatus(s *http.ServerResponse) (mark, status string) {
 	switch s.Status {
 	case deploykit.ServerCreating:
 		return " ", "Creating"
@@ -256,7 +251,7 @@ func serverStatus(s *http.ServerResponse, now time.Time) (mark, status string) {
 		if brought(s) {
 			return " ", "Waiting for the agent"
 		}
-		if agentOverdue(s, now) {
+		if agentOverdue(s) {
 			return caution("!"), "Agent not connected"
 		}
 		return " ", "Installing the agent"
@@ -301,13 +296,12 @@ const (
 	stopWaitingHint = ". Ctrl-C to stop waiting."
 )
 
-var errStoppedWaiting = errors.New("stopped waiting")
-
 type look func(*http.ServerResponse) (stage string, done bool, err error)
 
-func (o *organization) watchServer(ctx context.Context, t *terminal, s *http.ServerResponse, look look) (*http.ServerResponse, error) {
+func (o *organization) watchServer(ctx context.Context, t *terminal, s *http.ServerResponse, meanwhile string, look look) (*http.ServerResponse, error) {
 	progress := &stages{t: t, hint: stopWaitingHint}
 	defer progress.end()
+	stopped := plainError("stopped waiting. " + meanwhile)
 	shown, delay, answered := "", firstLookDelay, time.Now()
 	for {
 		stage, done, err := look(s)
@@ -321,13 +315,13 @@ func (o *organization) watchServer(ctx context.Context, t *terminal, s *http.Ser
 		for {
 			select {
 			case <-ctx.Done():
-				return s, errStoppedWaiting
+				return s, stopped
 			case <-time.After(delay):
 			}
 			delay = min(2*delay, slowestLookDelay)
 			latest, err := o.client.FindServerByID(ctx, o.ID, s.ID)
 			if ctx.Err() != nil {
-				return s, errStoppedWaiting
+				return s, stopped
 			}
 			if err == nil {
 				s, answered = latest, time.Now()
@@ -370,7 +364,7 @@ func runServerDelete(ctx context.Context, args []string, getenv func(string) str
 		}
 		provider := "its provider"
 		if !brought(s) {
-			m, err := o.findMaker(ctx, s.ConnectionID)
+			m, err := o.findConnection(ctx, s.ConnectionID)
 			if err != nil {
 				return err
 			}
@@ -388,7 +382,7 @@ func runServerDelete(ctx context.Context, args []string, getenv func(string) str
 			stdout.success("Removed " + strong(s.Name) + " from deploykit")
 			return nil
 		}
-		if err := o.client.DeleteServer(context.WithoutCancel(ctx), o.ID, s.ID); err != nil {
+		if s, err = o.client.DeleteServer(context.WithoutCancel(ctx), o.ID, s.ID); err != nil {
 			return err
 		}
 		if *noWait {
@@ -427,7 +421,7 @@ func confirmServerDelete(ctx context.Context, o *organization, s *http.ServerRes
 		warning = fmt.Sprintf("This deletes %s and its disks at %s. Nothing on them can be recovered.", name, provider)
 	}
 	if !stdin.interactive {
-		return &adviceError{problem: "deleting " + name + " needs your confirmation", note: warning + " Add --yes to go ahead."}
+		return errNeedsYes("deleting "+name+" needs your confirmation", warning)
 	}
 	stderr.warn(printable(warning))
 	typed, err := stdin.ask(ctx, "Type "+strong(s.Name)+" to confirm:")
@@ -441,9 +435,9 @@ func confirmServerDelete(ctx context.Context, o *organization, s *http.ServerRes
 }
 
 func (o *organization) awaitDeleted(ctx context.Context, t *terminal, s *http.ServerResponse, provider string) error {
-	var problem string
-	_, err := o.watchServer(ctx, t, s, func(latest *http.ServerResponse) (string, bool, error) {
-		if latest != s && latest.Status == deploykit.ServerFailed {
+	_, err := o.watchServer(ctx, t, s, "Deploykit is still deleting "+s.Name, func(latest *http.ServerResponse) (string, bool, error) {
+		if latest.Status == deploykit.ServerFailed {
+			problem := ""
 			if latest.Problem != nil {
 				problem = "\n" + latest.Problem.Message
 			}
@@ -458,7 +452,7 @@ func (o *organization) awaitDeleted(ctx context.Context, t *terminal, s *http.Se
 	if http.APIErrorCode(err) == deploykit.ENOTFOUND {
 		return nil
 	}
-	return explainStopped(err, "deploykit is still deleting "+s.Name)
+	return err
 }
 
 func withAttempts(stage string, s *http.ServerResponse) string {
