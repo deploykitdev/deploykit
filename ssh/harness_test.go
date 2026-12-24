@@ -130,6 +130,7 @@ type testAgent struct {
 	jobs    *fakeJobs
 	updater *fakeUpdater
 	metrics *fakeMetrics
+	apps    *fakeApps
 }
 
 func newAgent(t *testing.T, join string, edit func(*config)) *testAgent {
@@ -164,11 +165,11 @@ func newAgentAt(t *testing.T, p Paths, join string, edit func(*config)) *testAge
 }
 
 func agentOn(t *testing.T, p Paths, m *fakeMachine, j *fakeJobs, u *fakeUpdater) *testAgent {
-	metrics := &fakeMetrics{}
-	a := NewAgent(p, "0.0.1-test", m, j, u, metrics)
+	metrics, apps := &fakeMetrics{}, &fakeApps{}
+	a := NewAgent(p, "0.0.1-test", m, j, u, metrics, apps)
 	a.Logger = testLogger(t)
 	a.HandshakeTimeout = 5 * time.Second
-	return &testAgent{Agent: a, paths: p, machine: m, jobs: j, updater: u, metrics: metrics}
+	return &testAgent{Agent: a, paths: p, machine: m, jobs: j, updater: u, metrics: metrics, apps: apps}
 }
 
 func (a *testAgent) run(t *testing.T) (stop func()) {
@@ -556,4 +557,66 @@ func (m *fakeMetrics) readCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.reads
+}
+
+type fakeApps struct {
+	states []*deploykit.AppState
+	lines  []*deploykit.LogLine
+
+	mu       sync.Mutex
+	applied  []*deploykit.ServerSpec
+	err      error
+	filters  []deploykit.LogFilter
+	watching int
+}
+
+func (f *fakeApps) Apply(_ context.Context, spec *deploykit.ServerSpec) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err == nil {
+		f.applied = append(f.applied, spec)
+	}
+	return f.err
+}
+
+func (f *fakeApps) WatchApps(ctx context.Context, report func([]*deploykit.AppState) error) error {
+	f.addWatcher(1)
+	defer f.addWatcher(-1)
+	if err := report(f.states); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (f *fakeApps) addWatcher(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.watching += n
+}
+
+func (f *fakeApps) isWatched() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.watching > 0
+}
+
+func (f *fakeApps) ReadLogs(_ context.Context, id deploykit.AppID, filter deploykit.LogFilter, each func(*deploykit.LogLine) error) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.filters = append(f.filters, filter)
+	for _, line := range f.lines {
+		if err := each(line); err != nil {
+			return err
+		}
+	}
+	return f.err
+}
+
+func (f *fakeApps) FollowLogs(ctx context.Context, id deploykit.AppID, filter deploykit.LogFilter, each func(*deploykit.LogLine) error) error {
+	if err := f.ReadLogs(ctx, id, filter, each); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return ctx.Err()
 }

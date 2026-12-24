@@ -1,0 +1,223 @@
+package ssh
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/deploykitdev/deploykit"
+)
+
+func newID[K deploykit.IDKind]() deploykit.ID[K] {
+	return deploykit.NewID[K](&deploykit.IDGenerator{}, time.Now())
+}
+
+func connectedApps(t *testing.T) (*testDeploykit, *deploykit.Server, *testAgent) {
+	t.Helper()
+	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+	srv, join := d.newServer(t, nil)
+	a := newAgent(t, join, nil)
+	a.run(t)
+	waitFor(t, "a session", func() bool { return d.status(org, srv.ID).Connected })
+	return d, srv, a
+}
+
+func specOf(files ...deploykit.TemplateFile) *deploykit.ServerSpec {
+	return &deploykit.ServerSpec{Apps: []*deploykit.AppSpec{{
+		AppID:        newID[deploykit.App](),
+		DeploymentID: newID[deploykit.Deployment](),
+		Want:         deploykit.WantRunning,
+		Containers:   []deploykit.TemplateContainer{{Name: "web", Image: "shop:1"}},
+		Files:        files,
+	}}}
+}
+
+func TestAgentService_Apps_Apply(t *testing.T) {
+	t.Parallel()
+	d, srv, a := connectedApps(t)
+	apps := d.Apps(org, srv.ID)
+
+	t.Run("LargerThanAnSSHPacket", func(t *testing.T) {
+		big := bytes.Repeat([]byte{0, 0xff}, deploykit.MaxTemplateFilesLen/2)
+		spec := specOf(deploykit.TemplateFile{Path: "files/big", Content: big})
+		spec.Apps = append(spec.Apps, specOf(deploykit.TemplateFile{Path: "files/big", Content: big}).Apps...)
+		if err := apps.Apply(t.Context(), spec); err != nil {
+			t.Fatal(err)
+		}
+		if got := a.apps.applied; len(got) != 1 || !reflect.DeepEqual(got[0], spec) {
+			t.Errorf("the agent applied %d specs, want the one that was sent", len(got))
+		}
+	})
+
+	t.Run("ErrInvalid", func(t *testing.T) {
+		spec := specOf()
+		spec.Apps[0].Want = ""
+		if err := apps.Apply(t.Context(), spec); err == nil {
+			t.Error("an app that wants nothing was sent")
+		}
+	})
+
+	t.Run("ErrNotSaved", func(t *testing.T) {
+		a.apps.err = errors.New("no space left on device")
+		defer func() { a.apps.err = nil }()
+		if err := apps.Apply(t.Context(), specOf()); deploykit.ErrorCode(err) != deploykit.EINTERNAL || !strings.Contains(err.Error(), "no space left") {
+			t.Errorf("err=%v, want the agent's own words for the log", err)
+		}
+	})
+
+	t.Run("ErrNewerThanTheAgent", func(t *testing.T) {
+		b, err := json.Marshal(specOf())
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := len(a.apps.applied)
+		newer := strings.Replace(string(b), `"name":"web"`, `"name":"web","gpus":1`, 1)
+		err = d.current(srv.ID).call(t.Context(), opAppsApply, nil, strings.NewReader(newer), nil, nil, nil)
+		if err := refusal(err, nil); !errors.Is(err, errAgentTooOld) {
+			t.Errorf("err=%v, want %v", err, errAgentTooOld)
+		}
+		if len(a.apps.applied) != before {
+			t.Error("the agent ran a spec it only half understood")
+		}
+	})
+}
+
+func TestAgentService_Apps_Watch(t *testing.T) {
+	t.Parallel()
+	d, srv, a := connectedApps(t)
+	want := []*deploykit.AppState{
+		{AppID: newID[deploykit.App](), DeploymentID: newID[deploykit.Deployment](), Phase: deploykit.AppPulling},
+		{
+			AppID: newID[deploykit.App](), DeploymentID: newID[deploykit.Deployment](), Phase: deploykit.AppFailed,
+			Problem:    &deploykit.AppProblem{Code: deploykit.ProblemExited, Container: "web", ExitCode: new(0), Detail: "a\nb"},
+			Containers: []deploykit.ContainerState{{Name: "web", Status: deploykit.ContainerExited, ExitCode: new(3), Restarts: 2, StartedAt: time.Now().UTC().Round(0)}},
+			WentBackTo: []deploykit.ContainerState{{Name: "web", Status: deploykit.ContainerHealthy, Ready: true}},
+		},
+	}
+	a.apps.states = want
+	var got []*deploykit.AppState
+	errEnough := errors.New("enough")
+	err := d.Apps(org, srv.ID).WatchApps(t.Context(), func(states []*deploykit.AppState) error {
+		if got = append(got, states...); len(got) == len(want) {
+			return errEnough
+		}
+		return nil
+	})
+	if !errors.Is(err, errEnough) || !reflect.DeepEqual(got, want) {
+		t.Errorf("err=%v got=%+v", err, got)
+	}
+
+	waitFor(t, "the agent to end a watch nobody reads", func() bool { return !a.apps.isWatched() })
+
+	ended := make(chan error, 1)
+	go func() {
+		ended <- d.Apps(org, srv.ID).WatchApps(context.Background(), func([]*deploykit.AppState) error { return nil })
+	}()
+	waitFor(t, "a watch", a.apps.isWatched)
+	d.Disconnect(org, srv.ID)
+	select {
+	case err := <-ended:
+		if err == nil {
+			t.Error("a watch cut off by a lost connection ended as if all was seen")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a watch outlived its session")
+	}
+}
+
+func TestAgentService_Apps_Logs(t *testing.T) {
+	t.Parallel()
+	d, srv, a := connectedApps(t)
+	at := time.Now().UTC().Round(0)
+	for i, text := range []string{"hello", "", strings.Repeat("\x01", 64<<10), "olé \"quoted\"\\"} {
+		a.apps.lines = append(a.apps.lines, &deploykit.LogLine{Time: at.Add(time.Duration(i)), Container: "web", Stderr: i%2 == 1, Text: text})
+	}
+	apps, id := d.Apps(org, srv.ID), newID[deploykit.App]()
+	filter := deploykit.LogFilter{Container: "web", After: at.Add(-1), Tail: 7}
+
+	var got []*deploykit.LogLine
+	keep := func(line *deploykit.LogLine) error { got = append(got, line); return nil }
+	if err := apps.ReadLogs(t.Context(), id, filter, keep); err != nil || !reflect.DeepEqual(got, a.apps.lines) {
+		t.Errorf("err=%v, %d lines, want the %d that were logged", err, len(got), len(a.apps.lines))
+	}
+	if !slices.Equal(a.apps.filters, []deploykit.LogFilter{filter}) {
+		t.Errorf("filters=%+v, want %+v", a.apps.filters, filter)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	got = nil
+	err := apps.FollowLogs(ctx, id, filter, func(line *deploykit.LogLine) error {
+		if got = append(got, line); len(got) == len(a.apps.lines) {
+			cancel()
+		}
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || len(got) != len(a.apps.lines) {
+		t.Errorf("followed %d lines: %v", len(got), err)
+	}
+}
+
+func TestAgentService_Apps_ErrOutOfReach(t *testing.T) {
+	t.Parallel()
+	d, srv, a := connectedApps(t)
+	away, _ := d.newServer(t, nil)
+	for name, tt := range map[string]struct {
+		org    deploykit.OrganizationID
+		server deploykit.ServerID
+		want   string
+	}{
+		"OtherOrganization": {other, srv.ID, deploykit.ENOTFOUND},
+		"NoOrganization":    {deploykit.OrganizationID{}, srv.ID, deploykit.ENOTFOUND},
+		"NoServer":          {org, deploykit.ServerID{}, deploykit.ENOTFOUND},
+		"Disconnected":      {org, away.ID, deploykit.ECONFLICT},
+	} {
+		apps := d.Apps(tt.org, tt.server)
+		for op, err := range map[string]error{
+			"Apply":      apps.Apply(t.Context(), specOf()),
+			"WatchApps":  apps.WatchApps(t.Context(), nil),
+			"ReadLogs":   apps.ReadLogs(t.Context(), newID[deploykit.App](), deploykit.LogFilter{}, nil),
+			"FollowLogs": apps.FollowLogs(t.Context(), newID[deploykit.App](), deploykit.LogFilter{}, nil),
+		} {
+			if deploykit.ErrorCode(err) != tt.want {
+				t.Errorf("%s/%s: %v, want %s", name, op, err, tt.want)
+			}
+		}
+	}
+	if len(a.apps.applied)+len(a.apps.filters) > 0 {
+		t.Error("a server was reached from outside its organization")
+	}
+}
+
+func TestJSONLines(t *testing.T) {
+	t.Parallel()
+	var got []string
+	lines := &jsonLines[deploykit.LogLine]{each: func(line *deploykit.LogLine) error { got = append(got, line.Text); return nil }}
+	for _, piece := range []string{`{"text":"a"}` + "\n" + `{"te`, `xt":"b"`, "}\n"} {
+		if n, err := lines.Write([]byte(piece)); err != nil || n != len(piece) {
+			t.Fatalf("%q: n=%d err=%v", piece, n, err)
+		}
+	}
+	if !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("got=%q", got)
+	}
+	if _, err := lines.Write([]byte("not JSON\n")); err == nil {
+		t.Error("a line that isn't JSON was read")
+	}
+
+	endless := &jsonLines[deploykit.LogLine]{}
+	var err error
+	for range 1000 {
+		if _, err = endless.Write(bytes.Repeat([]byte("x"), 32<<10)); err != nil {
+			break
+		}
+	}
+	if !errors.Is(err, errLineTooLong) {
+		t.Errorf("err=%v, want a server that never ends its line cut off", err)
+	}
+}

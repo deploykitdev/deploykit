@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -203,8 +204,13 @@ func TestEngine(t *testing.T) {
 
 	t.Run("ErrDockerAway", func(t *testing.T) {
 		t.Parallel()
-		if err := docker.NewEngine("unix:///nope.sock", t.TempDir()).Open(); err == nil {
-			t.Error("opened without Docker")
+		engine := docker.NewEngine("unix:///nope.sock", t.TempDir())
+		if err := engine.Open(); err != nil {
+			t.Fatalf("an agent can't wait for Docker to be installed: %v", err)
+		}
+		defer engine.Close()
+		if err := engine.Ping(t.Context()); err == nil {
+			t.Error("Docker answered without being there")
 		}
 	})
 }
@@ -275,7 +281,7 @@ func TestEngine_PullImage(t *testing.T) {
 func TestReconciler_FollowLogs(t *testing.T) {
 	t.Parallel()
 	engine, _ := mustOpenEngine(t)
-	r := deploykit.NewReconciler(engine, linux.NewAppRecordStore(t.TempDir()))
+	r := deploykit.NewReconciler(engine, linux.NewAppRecordStore(t.TempDir()), linux.NewAppSpecStore(t.TempDir()))
 	r.PollInterval = 100 * time.Millisecond
 	app := newApp(t, engine, "echo began; sleep 1; exit 1")
 	first := mustStart(t, engine, app)
@@ -284,18 +290,20 @@ func TestReconciler_FollowLogs(t *testing.T) {
 	defer cancel()
 	var said []string
 	errEnough := errors.New("enough")
+	var replacing sync.WaitGroup
+	defer replacing.Wait()
 	err := r.FollowLogs(ctx, app.AppID, deploykit.LogFilter{Tail: 100}, func(line *deploykit.LogLine) error {
 		said = append(said, line.Container+" "+line.Text)
 		switch len(said) {
 		case 3:
 			next := *app
 			next.Containers = []deploykit.TemplateContainer{{Name: "web", Image: busybox, Command: []string{"sh", "-c", "echo replaced; exec sleep 60"}}}
-			go func() {
+			replacing.Go(func() {
 				if c, err := engine.CreateContainer(ctx, &next, "web"); err == nil {
 					engine.StartContainer(ctx, c)
 				}
 				engine.DeleteContainer(ctx, first)
-			}()
+			})
 		default:
 			if line.Text == "replaced" {
 				return errEnough
@@ -311,7 +319,7 @@ func TestReconciler_FollowLogs(t *testing.T) {
 func TestReconciler_FallsBackWithItsData(t *testing.T) {
 	t.Parallel()
 	engine, _ := mustOpenEngine(t)
-	r := deploykit.NewReconciler(engine, linux.NewAppRecordStore(t.TempDir()))
+	r := deploykit.NewReconciler(engine, linux.NewAppRecordStore(t.TempDir()), linux.NewAppSpecStore(t.TempDir()))
 	r.StartTimeout, r.StopTimeout = time.Minute, time.Second
 	if err := r.Open(); err != nil {
 		t.Fatal(err)
@@ -366,6 +374,9 @@ func mustOpenEngine(tb testing.TB) (*docker.Engine, string) {
 	tb.Cleanup(func() { os.RemoveAll(files) })
 	engine := docker.NewEngine(host, files)
 	if err := engine.Open(); err != nil {
+		tb.Fatal(err)
+	}
+	if err := engine.Ping(tb.Context()); err != nil {
 		tb.Skip("Docker isn't running")
 	}
 	tb.Cleanup(func() { engine.Close() })

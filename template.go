@@ -88,6 +88,8 @@ const (
 	ProtocolUDP Protocol = "udp"
 )
 
+func (p Protocol) Valid() bool { return p == ProtocolTCP || p == ProtocolUDP }
+
 type TemplateNeed struct {
 	Name       string         `json:"name"`
 	Engine     DatabaseEngine `json:"engine"`
@@ -226,6 +228,14 @@ const (
 	DependencyCompleted DependencyCondition = "completed"
 )
 
+func (c DependencyCondition) Valid() bool {
+	switch c {
+	case DependencyStarted, DependencyHealthy, DependencyCompleted:
+		return true
+	}
+	return false
+}
+
 type TemplateHealthCheck struct {
 	Test        []string      `json:"test"`
 	Interval    time.Duration `json:"interval,omitempty"`
@@ -335,7 +345,7 @@ func (t *Template) validateReach(v *Invalid) {
 		field := "ports." + p.Name
 		validateKey(v, field, p.Name)
 		t.validateServes(v, field, p.Container, p.Port)
-		if p.Protocol != ProtocolTCP && p.Protocol != ProtocolUDP {
+		if !p.Protocol.Valid() {
 			v.Add(field+".protocol", FieldInvalid, "Use tcp or udp.")
 		}
 		validatePort(v, field+".prefer", p.Prefer)

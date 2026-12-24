@@ -2,6 +2,7 @@ package ssh
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -27,9 +28,10 @@ func TestAgent_SetupAgain(t *testing.T) {
 	a := newAgent(t, j.encode(), func(c *config) { c.Pins = []pin{k2, k1} })
 	ctx := context.Background()
 	key, _ := os.ReadFile(a.paths.Key)
-	a.paths.Metrics = filepath.Join(t.TempDir(), "metrics.v1")
-	a.Agent.paths.Metrics = a.paths.Metrics
-	if err := os.WriteFile(a.paths.Metrics, []byte("minutes"), 0o600); err != nil {
+	a.paths.Metrics, a.paths.AppSpecs = filepath.Join(t.TempDir(), "metrics.v1"), t.TempDir()
+	a.Agent.paths = a.paths
+	appSpec := filepath.Join(a.paths.AppSpecs, "app.json")
+	if err := errors.Join(os.WriteFile(a.paths.Metrics, []byte("minutes"), 0o600), os.WriteFile(appSpec, []byte("{}"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -57,6 +59,9 @@ func TestAgent_SetupAgain(t *testing.T) {
 	if _, err := os.Stat(a.paths.Metrics); err != nil {
 		t.Fatalf("the same server lost its metrics: %v", err)
 	}
+	if _, err := os.Stat(appSpec); err != nil {
+		t.Fatalf("the same server forgot its apps: %v", err)
+	}
 
 	j.ServerID = "srv_b"
 	if err := a.Setup(ctx, j.encode()); err != nil {
@@ -67,6 +72,9 @@ func TestAgent_SetupAgain(t *testing.T) {
 	}
 	if _, err := os.Stat(a.paths.Metrics); !os.IsNotExist(err) {
 		t.Fatalf("another server kept the metrics: %v", err)
+	}
+	if _, err := os.Stat(appSpec); !os.IsNotExist(err) {
+		t.Fatalf("another server would run the apps of the one before: %v", err)
 	}
 }
 

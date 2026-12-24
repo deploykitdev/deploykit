@@ -75,7 +75,7 @@ func trialID(slug string) deploykit.AppID {
 	return deploykit.AppID(sum[:16])
 }
 
-func openEngine(getenv func(string) string) (*docker.Engine, error) {
+func openEngine(ctx context.Context, getenv func(string) string) (*docker.Engine, error) {
 	files, err := trialFilesDir(getenv)
 	if err != nil {
 		return nil, err
@@ -91,6 +91,10 @@ func openEngine(getenv func(string) string) (*docker.Engine, error) {
 	engine := docker.NewEngine(host, files)
 	engine.Logins = logins
 	if err := engine.Open(); err != nil {
+		return nil, err
+	}
+	if err := engine.Ping(ctx); err != nil {
+		engine.Close()
 		return nil, &adviceError{problem: "this needs Docker, and it doesn't answer on this computer", note: err.Error()}
 	}
 	return engine, nil
@@ -113,16 +117,21 @@ func cacheDir(getenv func(string) string) (string, error) {
 }
 
 func newReconciler(engine *docker.Engine) *deploykit.Reconciler {
-	r := deploykit.NewReconciler(engine, noRecords{})
+	r := deploykit.NewReconciler(engine, savesNothing{}, savesNothing{})
 	r.StopTimeout = trialStopTimeout
 	return r
 }
 
-type noRecords struct{}
+type savesNothing struct{}
 
-func (noRecords) LoadAppRecord(deploykit.AppID) (*deploykit.AppRecord, error) { return nil, nil }
-func (noRecords) SaveAppRecord(deploykit.AppID, *deploykit.AppRecord) error   { return nil }
-func (noRecords) DeleteAppRecord(deploykit.AppID) error                       { return nil }
+func (savesNothing) LoadAppRecord(deploykit.AppID) (*deploykit.AppRecord, error) { return nil, nil }
+func (savesNothing) SaveAppRecord(deploykit.AppID, *deploykit.AppRecord) error   { return nil }
+func (savesNothing) DeleteAppRecord(deploykit.AppID) error                       { return nil }
+
+func (savesNothing) FindSavedApps() ([]deploykit.AppID, error)               { return nil, nil }
+func (savesNothing) LoadAppSpec(deploykit.AppID) (*deploykit.AppSpec, error) { return nil, nil }
+func (savesNothing) SaveAppSpec(*deploykit.AppSpec) error                    { return nil }
+func (savesNothing) DeleteAppSpec(deploykit.AppID) error                     { return nil }
 
 func (a *trial) URL(domain string) string { return a.facts["domains."+domain+".url"] }
 

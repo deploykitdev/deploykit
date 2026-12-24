@@ -22,6 +22,7 @@ type AgentService struct {
 	StartJobFn     func(ctx context.Context, orgID deploykit.OrganizationID, job *deploykit.Job) error
 	CancelJobFn    func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.JobID) (*deploykit.Job, error)
 	UpgradeFn      func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error
+	AppsFn         func(orgID deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner
 }
 
 func (s *AgentService) CreateServer(ctx context.Context, orgID deploykit.OrganizationID, server *deploykit.Server) error {
@@ -66,4 +67,8 @@ func (s *AgentService) CancelJob(ctx context.Context, orgID deploykit.Organizati
 
 func (s *AgentService) Upgrade(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error {
 	return s.UpgradeFn(ctx, orgID, id)
+}
+
+func (s *AgentService) Apps(orgID deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner {
+	return s.AppsFn(orgID, id)
 }

@@ -177,7 +177,6 @@ func runInterruptedAt(t *testing.T, step int, by interruption, versions, want []
 					e.recover()
 					if by != dockerAway {
 						r = mustOpenReconciler(t, e)
-						mustApply(t, r, app)
 					}
 					time.Sleep(20 * time.Minute)
 				}
@@ -208,7 +207,7 @@ func testReconciler(t *testing.T, name string, test func(t *testing.T, e *fakeEn
 
 func mustOpenReconciler(tb testing.TB, e *fakeEngine) *deploykit.Reconciler {
 	tb.Helper()
-	r := deploykit.NewReconciler(e, e)
+	r := deploykit.NewReconciler(e, e, e)
 	if err := r.Open(); err != nil {
 		tb.Fatal(err)
 	}

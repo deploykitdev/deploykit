@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -16,18 +17,20 @@ import (
 )
 
 type fakeEngine struct {
-	mu         sync.Mutex
-	containers []*fakeContainer
-	log        []string
-	refusals   map[string]error
-	statuses   map[string]deploykit.ContainerStatus
-	exitCodes  map[string]int
-	made       int
-	changed    func(deploykit.AppID)
-	records    map[deploykit.AppID][]byte
-	downIn     int
-	down       bool
-	diskFull   bool
+	mu             sync.Mutex
+	containers     []*fakeContainer
+	log            []string
+	refusals       map[string]error
+	statuses       map[string]deploykit.ContainerStatus
+	exitCodes      map[string]int
+	made           int
+	changed        func(deploykit.AppID)
+	records        map[deploykit.AppID][]byte
+	specs          map[deploykit.AppID][]byte
+	downIn         int
+	down           bool
+	recordsRefused bool
+	specsRefused   bool
 }
 
 var errDown = errors.New("connection refused")
@@ -40,7 +43,7 @@ type fakeContainer struct {
 var _ deploykit.ContainerEngine = (*fakeEngine)(nil)
 
 func newFakeEngine() *fakeEngine {
-	return &fakeEngine{refusals: map[string]error{}, statuses: map[string]deploykit.ContainerStatus{}, exitCodes: map[string]int{}, records: map[deploykit.AppID][]byte{}}
+	return &fakeEngine{refusals: map[string]error{}, statuses: map[string]deploykit.ContainerStatus{}, exitCodes: map[string]int{}, records: map[deploykit.AppID][]byte{}, specs: map[deploykit.AppID][]byte{}}
 }
 
 func (e *fakeEngine) do(action string) error {
@@ -74,7 +77,7 @@ func (e *fakeEngine) SaveAppRecord(id deploykit.AppID, record *deploykit.AppReco
 	if e.down {
 		return errDown
 	}
-	if e.diskFull {
+	if e.recordsRefused {
 		return syscall.ENOSPC
 	}
 	b, err := json.Marshal(record)
@@ -92,16 +95,53 @@ func (e *fakeEngine) DeleteAppRecord(id deploykit.AppID) error {
 	return nil
 }
 
+func (e *fakeEngine) FindSavedApps() ([]deploykit.AppID, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Collect(maps.Keys(e.specs)), nil
+}
+
+func (e *fakeEngine) LoadAppSpec(id deploykit.AppID) (*deploykit.AppSpec, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var spec deploykit.AppSpec
+	return &spec, json.Unmarshal(e.specs[id], &spec)
+}
+
+func (e *fakeEngine) SaveAppSpec(spec *deploykit.AppSpec) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.specsRefused {
+		return syscall.ENOSPC
+	}
+	b, err := json.Marshal(spec)
+	e.specs[spec.AppID] = b
+	return err
+}
+
+func (e *fakeEngine) DeleteAppSpec(id deploykit.AppID) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.specs, id)
+	return nil
+}
+
 func (e *fakeEngine) goDownAfter(actions int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.downIn = actions
 }
 
-func (e *fakeEngine) fillDisk(full bool) {
+func (e *fakeEngine) refuseRecords(full bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.diskFull = full
+	e.recordsRefused = full
+}
+
+func (e *fakeEngine) refuseSpecs(refused bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.specsRefused = refused
 }
 
 func (e *fakeEngine) isDown() bool {

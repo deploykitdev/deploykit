@@ -10,6 +10,16 @@ type AppRecordStore interface {
 	DeleteAppRecord(id AppID) error
 }
 
+type AppSpecStore interface {
+	FindSavedApps() ([]AppID, error)
+
+	LoadAppSpec(id AppID) (*AppSpec, error)
+
+	SaveAppSpec(spec *AppSpec) error
+
+	DeleteAppSpec(id AppID) error
+}
+
 type AppRecord struct {
 	Live    DeploymentID
 	Attempt DeploymentID

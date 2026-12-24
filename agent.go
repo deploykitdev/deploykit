@@ -29,6 +29,8 @@ type AgentService interface {
 	CancelJob(ctx context.Context, orgID OrganizationID, id JobID) (*Job, error)
 
 	Upgrade(ctx context.Context, orgID OrganizationID, id ServerID) error
+
+	Apps(orgID OrganizationID, id ServerID) AppRunner
 }
 
 type AgentInstall struct {

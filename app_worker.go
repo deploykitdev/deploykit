@@ -15,7 +15,10 @@ type appWorker struct {
 	wakeups chan struct{}
 
 	spec      *AppSpec
+	specSaved bool
 	interrupt context.CancelFunc
+
+	loggedErr string
 
 	record        *AppRecord
 	recordUnsaved bool
@@ -45,8 +48,8 @@ func (w *appWorker) run() {
 		if err != nil {
 			w.restartClock()
 			state, wait = w.stateAfterError(spec, err), w.r.PollInterval
-			w.r.Logger.Warn("app not reconciled", "app", spec.AppID, "err", err)
 		}
+		w.logOnce(err)
 		w.r.report(state)
 		if state.Phase == AppRemoved && w.retire(spec) {
 			return
@@ -60,6 +63,17 @@ func (w *appWorker) run() {
 	}
 }
 
+func (w *appWorker) logOnce(err error) {
+	said := ""
+	if err != nil {
+		said = err.Error()
+	}
+	if said != "" && said != w.loggedErr {
+		w.r.Logger.Warn("app not reconciled", "app", w.id, "err", err)
+	}
+	w.loggedErr = said
+}
+
 func (w *appWorker) begin() (*AppSpec, context.Context, context.CancelFunc) {
 	w.r.mu.Lock()
 	defer w.r.mu.Unlock()
@@ -68,12 +82,17 @@ func (w *appWorker) begin() (*AppSpec, context.Context, context.CancelFunc) {
 	return w.spec, ctx, cancel
 }
 
-func (w *appWorker) retire(spec *AppSpec) bool {
-	w.r.mu.Lock()
-	defer w.r.mu.Unlock()
-	if w.spec != spec {
+func (w *appWorker) retire(removed *AppSpec) bool {
+	w.r.applying.Lock()
+	defer w.r.applying.Unlock()
+	if w.spec != removed {
 		return false
 	}
+	if err := w.r.specs.DeleteAppSpec(w.id); err != nil {
+		w.r.Logger.Error("removed app's spec not deleted", "app", w.id, "err", err)
+	}
+	w.r.mu.Lock()
+	defer w.r.mu.Unlock()
 	delete(w.r.workers, w.id)
 	return true
 }

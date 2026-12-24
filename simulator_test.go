@@ -133,7 +133,7 @@ func simulate(t *testing.T, s scenario) *simServer {
 
 func (sim *simulation) startAgent(t *testing.T) {
 	sim.agent = &simAgent{server: sim.server}
-	sim.reconciler = deploykit.NewReconciler(sim.agent, sim.agent)
+	sim.reconciler = deploykit.NewReconciler(sim.agent, sim.agent, sim.agent)
 	if err := sim.reconciler.Open(); err != nil {
 		t.Fatal(err)
 	}
@@ -148,9 +148,15 @@ func (sim *simulation) startAgent(t *testing.T) {
 		})
 		return nil
 	})
-	if sim.app != nil {
-		mustApply(t, sim.reconciler, sim.app)
-	}
+}
+
+func (sim *simulation) reconnect(t *testing.T) {
+	const reconnected = "deploykit sends the spec again"
+	nth := 0
+	sim.locked(func(s *simServer) { s.calls[reconnected]++; nth = s.calls[reconnected] })
+	time.Sleep(sim.server.scenario.between(0, 10*time.Minute, simCall(reconnected, nth)))
+	sim.locked(func(s *simServer) { s.sayLocked("== %s", reconnected) })
+	mustApply(t, sim.reconciler, sim.app)
 }
 
 func (sim *simulation) stopAgent() {
@@ -197,6 +203,7 @@ func (sim *simulation) happen(t *testing.T, e simEvent) {
 		sim.crashAgent()
 		time.Sleep(e.last)
 		sim.startAgent(t)
+		sim.reconnect(t)
 	case simReboot:
 		sim.reboot(t, e.last)
 	case simDockerAway:
@@ -250,13 +257,14 @@ func (sim *simulation) reboot(t *testing.T, away time.Duration) {
 		}
 	})
 	sim.startAgent(t)
+	sim.reconnect(t)
 }
 
 func (sim *simulation) end(t *testing.T) {
 	changes := 0
 	sim.locked(func(s *simServer) {
 		s.sayLocked("== nothing more goes wrong")
-		s.scenario.faults = nil
+		s.faultsAreOver = true
 	})
 	time.Sleep(sim.server.scenario.offBeat(time.Hour, "end"))
 	sim.locked(func(s *simServer) { changes = s.changes })
