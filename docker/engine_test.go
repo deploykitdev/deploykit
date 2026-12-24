@@ -72,11 +72,11 @@ func TestEngine(t *testing.T) {
 
 	t.Run("StartsWithoutItsNetwork", func(t *testing.T) {
 		t.Parallel()
-		app := newApp(t, engine, "nslookup web; exec sleep 60")
+		app := newApp(t, engine, "ping -c 1 web; exec sleep 60")
 		c := mustStart(t, engine, app)
 		lookups := func() (found int) {
 			mustReadLogs(t, engine, c, deploykit.LogFilter{}, func(line *deploykit.LogLine) {
-				if strings.HasPrefix(line.Text, "Name:") {
+				if strings.HasPrefix(line.Text, "PING web (") {
 					found++
 				}
 			})
