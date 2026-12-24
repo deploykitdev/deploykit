@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -47,6 +48,32 @@ type Container struct {
 	CreatedAt   time.Time
 }
 
+func (c *Container) endedWell() bool {
+	return c.Status == ContainerExited && c.ExitCode != nil && *c.ExitCode == 0
+}
+
+func (c *Container) hasCrashed() bool {
+	return c.Status == ContainerRestarting || c.Status == ContainerExited || c.Restarts > 0
+}
+
+func (c *Container) crashProblem() *AppProblem {
+	code := ProblemExited
+	if c.OutOfMemory {
+		code = ProblemOutOfMemory
+	}
+	return &AppProblem{Code: code, Container: c.Name, ExitCode: c.ExitCode}
+}
+
+func (c *Container) holdsAnyPort(wanted []PortSpec) bool {
+	return slices.ContainsFunc(c.Ports, func(held PortSpec) bool {
+		return slices.ContainsFunc(wanted, func(p PortSpec) bool { return p.HostPort == held.HostPort && p.Protocol == held.Protocol })
+	})
+}
+
+func (c *Container) sharesVolumeWith(other *Container) bool {
+	return slices.ContainsFunc(c.Volumes, func(volume string) bool { return slices.Contains(other.Volumes, volume) })
+}
+
 type ContainerState struct {
 	Name      string
 	Status    ContainerStatus
@@ -67,8 +94,6 @@ const (
 	ContainerUnhealthy  ContainerStatus = "unhealthy"
 	ContainerRestarting ContainerStatus = "restarting"
 	ContainerExited     ContainerStatus = "exited"
-
-	containerDeleted ContainerStatus = "deleted"
 )
 
 func (s ContainerStatus) Up() bool {

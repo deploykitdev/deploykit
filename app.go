@@ -134,6 +134,22 @@ func (a *AppSpec) PortsOf(container string) []PortSpec {
 	return ports
 }
 
+func (a *AppSpec) dependencyDepth(name string) int {
+	return a.dependencyDepthWithin(len(a.Containers), name)
+}
+
+func (a *AppSpec) dependencyDepthWithin(limit int, name string) int {
+	c := a.Container(name)
+	if c == nil || limit == 0 {
+		return 0
+	}
+	depth := 0
+	for _, d := range c.DependsOn {
+		depth = max(depth, 1+a.dependencyDepthWithin(limit-1, d.Container))
+	}
+	return depth
+}
+
 func (a *AppSpec) canOverlap(c *TemplateContainer) bool {
 	return len(c.writableVolumes()) == 0 && len(a.PortsOf(c.Name)) == 0
 }
@@ -222,27 +238,4 @@ type LogLine struct {
 	Container string
 	Stderr    bool
 	Text      string
-}
-
-type AppRecordStore interface {
-	LoadAppRecord(id AppID) (*AppRecord, error)
-
-	SaveAppRecord(id AppID, record *AppRecord) error
-
-	DeleteAppRecord(id AppID) error
-}
-
-type AppRecord struct {
-	Live        DeploymentID
-	Deploying   DeploymentID
-	Good        map[string]string
-	GoodVolumes []string
-	Done        []string
-	Problem     *AppProblem
-	Late        *LateDeployment
-}
-
-type LateDeployment struct {
-	Problem       *AppProblem
-	SlowContainer string
 }
