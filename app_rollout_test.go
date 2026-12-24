@@ -158,4 +158,20 @@ func TestReconciler_Rollout(t *testing.T) {
 		mustApply(t, r, app)
 		mustReach(t, r, app, deploykit.AppFailed)
 	})
+
+	testReconciler(t, "RemovedServiceStaysUpUntilTheNewVersionIsLive", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+		app := newShop()
+		mustApply(t, r, app)
+		mustReach(t, r, app, deploykit.AppRunning)
+		e.behave("db", "postgres:18", deploykit.ContainerRestarting)
+		next := newVersion(app, "shop:2")
+		next.Container("db").Image = "postgres:18"
+		next.Containers = slices.DeleteFunc(next.Containers, func(c deploykit.TemplateContainer) bool { return c.Name == "worker" })
+		e.clearLog()
+		mustApply(t, r, next)
+		mustReach(t, r, next, deploykit.AppFailed)
+		if logged := e.logged(); slices.Contains(logged, "stop worker") {
+			t.Errorf("logged=%q, want worker never stopped", logged)
+		}
+	})
 }

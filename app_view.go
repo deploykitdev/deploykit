@@ -130,11 +130,13 @@ func (v *appView) mustStopBefore(old *Container, x *TemplateContainer) bool {
 	if !old.Status.Up() {
 		return false
 	}
-	successor := v.spec.Container(old.Name)
-	if successor == nil || successor.Name == x.Name {
+	if old.Name == x.Name {
 		return true
 	}
-	takesVolume := func(volume string) bool { return x.writes(volume) && !successor.writes(volume) }
+	successor := v.spec.Container(old.Name)
+	takesVolume := func(volume string) bool {
+		return x.writes(volume) && (successor == nil || !successor.writes(volume))
+	}
 	return old.holdsAnyPort(v.spec.PortsOf(x.Name)) || slices.ContainsFunc(old.Volumes, takesVolume)
 }
 
