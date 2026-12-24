@@ -23,11 +23,13 @@ type connection struct {
 	oneOfMany bool
 }
 
-func (m connection) String() string {
+func (m connection) String() string { return printable(m.Name) + m.atProvider() }
+
+func (m connection) atProvider() string {
 	if m.Name == m.provider.Title {
-		return printable(m.Name)
+		return ""
 	}
-	return printable(m.Name + ", " + m.provider.Title)
+	return printable(", " + m.provider.Title)
 }
 
 func (o *organization) findConnections(ctx context.Context) ([]connection, error) {
@@ -84,7 +86,7 @@ func (o *organization) chooseConnection(ctx context.Context, stdin *input, wante
 	if wanted == "" && stdin.interactive {
 		choices := make([]choice, len(conns))
 		for i, m := range conns {
-			choices[i] = choice{m.ID.String(), m.Name, []string{m.String()}}
+			choices[i] = choice{m.ID.String(), m.Name, []string{strong(printable(m.Name)) + m.atProvider()}}
 		}
 		if wanted, err = stdin.choose(ctx, "Connection", choices, ""); err != nil {
 			return connection{}, err
