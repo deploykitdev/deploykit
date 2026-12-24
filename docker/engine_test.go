@@ -74,6 +74,15 @@ func TestEngine(t *testing.T) {
 		t.Parallel()
 		app := newApp(t, engine, "nslookup web; exec sleep 60")
 		c := mustStart(t, engine, app)
+		lookups := func() (found int) {
+			mustReadLogs(t, engine, c, deploykit.LogFilter{}, func(line *deploykit.LogLine) {
+				if strings.HasPrefix(line.Text, "Name:") {
+					found++
+				}
+			})
+			return found
+		}
+		waitFor(t, "its own name to be found", func() bool { return lookups() == 1 })
 		if err := engine.StopContainer(t.Context(), c, 0); err != nil {
 			t.Fatal(err)
 		}
@@ -86,15 +95,7 @@ func TestEngine(t *testing.T) {
 		if c := mustFind(t, engine, app); c.Status != deploykit.ContainerRunning {
 			t.Errorf("container=%+v", c)
 		}
-		waitFor(t, "its own name to be found again", func() bool {
-			found := 0
-			mustReadLogs(t, engine, c, deploykit.LogFilter{}, func(line *deploykit.LogLine) {
-				if strings.HasPrefix(line.Text, "Name:") {
-					found++
-				}
-			})
-			return found == 2
-		})
+		waitFor(t, "its own name to be found again", func() bool { return lookups() == 2 })
 	})
 
 	t.Run("ErrStartDeletedContainerMakesNoNetwork", func(t *testing.T) {
