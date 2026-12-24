@@ -20,7 +20,7 @@ import (
 
 const defaultContext = "default"
 
-func runLogin(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr *terminal) error {
+func runLogin(ctx context.Context, args []string, getenv func(string) string, stdin *input, stdout, stderr *terminal) error {
 	fs := newFlags("login", "[url]", "Log in to a deploykit. You approve the login in its dashboard.")
 	contextFlag := fs.String("context", "", "Save this login under a `name`, to keep several")
 	withToken := fs.Bool("with-token", false, "Read a token made in the dashboard, typed or piped in")
@@ -45,10 +45,10 @@ func runLogin(ctx context.Context, args []string, getenv func(string) string, st
 		return err
 	}
 	previous := place.login
-	next := login{URL: place.URL, InsecureHTTP: *insecureHTTP || previous.InsecureHTTP}
+	next := login{URL: place.URL, InsecureHTTP: *insecureHTTP || previous.InsecureHTTP, OrganizationID: previous.OrganizationID}
 
 	if *withToken {
-		next.Token, err = readToken(ctx, stdin, stderr)
+		next.Token, err = readToken(ctx, stdin.Reader, stderr)
 	} else {
 		next.Token, err = approveInDashboard(ctx, next, stdout)
 		next.OwnsToken = true

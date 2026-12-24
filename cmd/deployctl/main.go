@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"unicode"
@@ -25,6 +26,20 @@ var catalogCommands = []command{
 	{"catalog run", "<app>", "Try an app on this computer"},
 }
 
+var serverCommands = []command{
+	{"server", "", "List your servers"},
+	{"server show", "<name>", "Show a server, its agent and its usage"},
+	{"server options", "[region]", "List where and in what sizes you can make one"},
+	{"server create", "[name]", "Make a server at a provider"},
+	{"server add", "[name]", "Add a Linux server of your own"},
+	{"server delete", "<name>", "Delete a server, or remove your own"},
+}
+
+var serverAgentCommands = []command{
+	{"server agent install", "<name>", "Get a new command to install a server's agent"},
+	{"server agent upgrade", "<name>", "Upgrade a server's agent now"},
+}
+
 var commandGroups = [][]command{
 	{
 		{"login", "[url]", "Log in to a deploykit"},
@@ -35,6 +50,11 @@ var commandGroups = [][]command{
 		{"context", "", "List your logins"},
 		{"context use", "<name>", "Switch to another login"},
 	},
+	{
+		{"org", "", "List your organizations"},
+		{"org use", "<name>", "Switch to another organization"},
+	},
+	slices.Concat(serverCommands, serverAgentCommands),
 	catalogCommands,
 	{
 		{"version", "", "Print the version"},
@@ -57,14 +77,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	defer stop()
 
 	stdout, stderr := newTerminal(outw, getenv), newTerminal(errw, getenv)
-	err := dispatch(ctx, args, getenv, stdin, stdout, stderr)
+	err := dispatch(ctx, args, getenv, newInput(stdin, stderr), stdout, stderr)
 	if (err == nil || errors.Is(err, flag.ErrHelp)) && (stdout.started || stderr.started) {
 		stdout.end()
 	}
 	return err
 }
 
-func dispatch(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr *terminal) error {
+func dispatch(ctx context.Context, args []string, getenv func(string) string, stdin *input, stdout, stderr *terminal) error {
 	if len(args) < 2 {
 		printHelp(stdout, "deployctl", commandGroups...)
 		return nil
@@ -78,6 +98,10 @@ func dispatch(ctx context.Context, args []string, getenv func(string) string, st
 		return runWhoami(ctx, args[2:], getenv, stdout)
 	case "context":
 		return runContext(args[2:], getenv, stdout, stderr)
+	case "org":
+		return runOrg(ctx, args[2:], getenv, stdout, stderr)
+	case "server":
+		return runServer(ctx, args[2:], getenv, stdin, stdout, stderr)
 	case "catalog":
 		return runCatalog(ctx, args[2:], stdout, stderr)
 	case "version":

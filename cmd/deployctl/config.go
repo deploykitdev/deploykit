@@ -28,6 +28,8 @@ type login struct {
 
 	OwnsToken    bool `json:"ownsToken"`
 	InsecureHTTP bool `json:"insecureHttp,omitempty"`
+
+	OrganizationID deploykit.OrganizationID `json:"organizationId,omitzero"`
 }
 
 func (l login) client() *http.Client {

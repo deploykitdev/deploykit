@@ -19,14 +19,8 @@ func runWhoami(ctx context.Context, args []string, getenv func(string) string, s
 		return err
 	}
 	user, err := t.client().FindCurrentUser(ctx)
-	if http.APIErrorCode(err) == deploykit.EUNAUTHORIZED {
-		return errLoginEnded(t, contextFlag)
-	}
-	if refused := (http.PublicHTTPError{}); t.context == "" && errors.As(err, &refused) {
-		return &adviceError{problem: refused.Error(), note: "use an https:// address"}
-	}
 	if err != nil {
-		return explainUnreachable(err)
+		return explainFailure(t, contextFlag, err)
 	}
 	where := " at " + t.URL
 	if t.context != "" && t.context != defaultContext {
@@ -34,6 +28,16 @@ func runWhoami(ctx context.Context, args []string, getenv func(string) string, s
 	}
 	stdout.block(strong(printable(user.Email)) + where)
 	return nil
+}
+
+func explainFailure(t target, contextFlag string, err error) error {
+	if http.APIErrorCode(err) == deploykit.EUNAUTHORIZED {
+		return errLoginEnded(t, contextFlag)
+	}
+	if refused := (http.PublicHTTPError{}); t.context == "" && errors.As(err, &refused) {
+		return &adviceError{problem: refused.Error(), note: "use an https:// address"}
+	}
+	return explainUnreachable(err)
 }
 
 func errLoginEnded(t target, contextFlag string) error {

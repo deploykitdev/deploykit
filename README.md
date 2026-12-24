@@ -87,7 +87,7 @@ go build ./cmd/deploykit
 
 ## Install the CLI
 
-`deployctl` is for your own computer, macOS or Linux. Today it logs in to your deploykit, checks apps for the [catalog](https://github.com/deploykitdev/catalog) and runs them with Docker, so you can try one before you share it.
+`deployctl` is for your own computer, macOS or Linux. Today it manages your servers, checks apps for the [catalog](https://github.com/deploykitdev/catalog) and runs them with Docker, so you can try one before you share it.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/deploykitdev/deploykit/main/cmd/deployctl/install.sh | sh
@@ -100,6 +100,18 @@ Log in with your deploykit's address, then open the link it shows and approve th
 ```sh
 deployctl login https://deploykit.example.com
 ```
+
+Then manage your servers:
+
+```sh
+deployctl server                     # list them
+deployctl server create              # make one at a provider; it asks for the rest
+deployctl server add nas             # add a Linux server of your own
+deployctl server show nas            # its status, agent and usage
+deployctl server delete nas
+```
+
+`deployctl server help` lists the rest. In scripts, give every answer as a flag, `--yes` to confirm, and `--json` to read the result.
 
 <details>
 <summary><b>More than one deploykit, and CI</b></summary>
@@ -116,6 +128,8 @@ deployctl whoami --context work      # use one for a single command
 ```
 
 `DEPLOYCTL_CONTEXT` picks one for a whole terminal. In CI, make a token in the dashboard and set `DEPLOYCTL_URL` and `DEPLOYCTL_TOKEN` instead of logging in.
+
+If you're in several organizations, `deployctl org` lists them and `deployctl org use <name>` switches. `--org` or `DEPLOYCTL_ORG` picks one without switching.
 
 </details>
 
