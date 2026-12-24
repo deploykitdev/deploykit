@@ -116,9 +116,12 @@ func dispatch(ctx context.Context, args []string, getenv func(string) string, st
 	return &adviceError{problem: fmt.Sprintf("there is no command %q", args[1]), command: "deployctl help"}
 }
 
-func errNoCommand(group, name string, commands []command, help string) error {
-	if i := slices.IndexFunc(commands, func(c command) bool { return c.name == group+" "+name }); i >= 0 {
-		return &adviceError{problem: "flags go after the command", command: strings.TrimSpace("deployctl " + commands[i].name + " " + commands[i].arguments)}
+func errNoCommand(group, name, help string) error {
+	exists := slices.ContainsFunc(slices.Concat(commandGroups...), func(c command) bool {
+		return strings.HasPrefix(c.name+" ", group+" "+name+" ")
+	})
+	if exists || strings.HasPrefix(name, "-") {
+		return &adviceError{problem: "flags go after the command", note: "put them at the end"}
 	}
 	return &adviceError{problem: fmt.Sprintf("there is no command %q", group+" "+name), command: help}
 }

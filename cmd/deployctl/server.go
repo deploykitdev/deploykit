@@ -37,7 +37,7 @@ func runServer(ctx context.Context, args []string, getenv func(string) string, s
 	case "agent":
 		return runServerAgent(ctx, args[1:], getenv, stdin, stdout, stderr)
 	}
-	return errNoCommand("server", args[0], nil, "deployctl server help")
+	return errNoCommand("server", args[0], "deployctl server help")
 }
 
 func runServerList(ctx context.Context, args []string, getenv func(string) string, stdout *terminal) error {
@@ -48,7 +48,7 @@ func runServerList(ctx context.Context, args []string, getenv func(string) strin
 		return err
 	}
 	if len(names) != 0 {
-		return errNoCommand("server", names[0], serverCommands, "deployctl server help")
+		return errNoCommand("server", names[0], "deployctl server help")
 	}
 	return fs.inOrganization(ctx, getenv, func(o *organization) error {
 		servers, err := o.client.FindServers(ctx, o.ID)
@@ -93,7 +93,9 @@ func runServerShow(ctx context.Context, args []string, getenv func(string) strin
 		}
 		shown := serverDetails{ServerResponse: s}
 		if s.Connected {
-			shown.askAgent(ctx, o)
+			if err := shown.askAgent(ctx, o); err != nil {
+				return err
+			}
 		}
 		if *asJSON {
 			return stdout.json(shown)
@@ -125,15 +127,19 @@ type serverDetails struct {
 
 const agentAnswerTime = 5 * time.Second
 
-func (d *serverDetails) askAgent(ctx context.Context, o *organization) {
-	ctx, cancel := context.WithTimeout(ctx, agentAnswerTime)
+func (d *serverDetails) askAgent(ctx context.Context, o *organization) error {
+	inTime, cancel := context.WithTimeout(ctx, agentAnswerTime)
 	defer cancel()
-	agent, agentErr := o.client.FindAgentInfo(ctx, o.ID, d.ID)
-	readings, usageErr := o.client.FindLiveMetrics(ctx, o.ID, d.ID)
-	d.Agent, d.silent = agent, agentErr != nil || usageErr != nil
+	d.Agent, _ = o.client.FindAgentInfo(inTime, o.ID, d.ID)
+	readings, err := o.client.FindLiveMetrics(inTime, o.ID, d.ID)
+	if ctx.Err() != nil {
+		return err
+	}
+	d.silent = err != nil
 	if len(readings) > 0 {
 		d.Usage = readings[len(readings)-1]
 	}
+	return nil
 }
 
 func (d *serverDetails) print(t *terminal, o *organization, account, release string) {

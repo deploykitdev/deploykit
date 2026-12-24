@@ -25,7 +25,7 @@ func runServerAgent(ctx context.Context, args []string, getenv func(string) stri
 	case "upgrade":
 		return runServerAgentUpgrade(ctx, args[1:], getenv, stdout, stderr)
 	}
-	return errNoCommand("server agent", args[0], nil, "deployctl server agent help")
+	return errNoCommand("server agent", args[0], "deployctl server agent help")
 }
 
 func runServerAgentInstall(ctx context.Context, args []string, getenv func(string) string, stdin *input, stdout, stderr *terminal) error {

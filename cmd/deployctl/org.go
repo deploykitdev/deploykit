@@ -163,7 +163,7 @@ func runOrg(ctx context.Context, args []string, getenv func(string) string, stdo
 		return err
 	}
 	if len(names) != 0 {
-		return errNoCommand("org", names[0], orgCommands, "deployctl help")
+		return errNoCommand("org", names[0], "deployctl help")
 	}
 	t, err := findTarget(getenv, *contextFlag)
 	if err != nil {

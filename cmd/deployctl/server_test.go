@@ -388,12 +388,14 @@ func TestServerShow(t *testing.T) {
 		}
 	}
 	out, err := c.run(t, "server", "show", "nas", "--json")
-	var shown serverDetails
-	if err != nil || json.Unmarshal([]byte(out), &shown) != nil || shown.Name != "nas" || shown.Usage == nil || shown.Agent == nil {
+	var got serverDetails
+	if err != nil || json.Unmarshal([]byte(out), &got) != nil || got.Name != "nas" || got.Usage == nil || got.Agent == nil {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
 	c.mustFail(t, "There is no server \"web\"\n  Run  deployctl server\n", "server", "show", "web")
-	c.mustFail(t, "Flags go after the command\n  Run  deployctl server show <name>\n", "server", "--org", "Jo", "show", "nas")
+	c.mustFail(t, "Flags go after the command\n  Put them at the end\n", "server", "--org", "Jo", "show", "nas")
+	c.mustFail(t, "Flags go after the command", "server", "--org", "Jo", "agent", "install", "nas")
+	c.mustFail(t, "Flags go after the command", "server", "agent", "--org", "Jo", "install", "nas")
 	c.mustFail(t, `There is no command "server shw"`, "server", "--org", "Jo", "shw")
 
 	d.agents.LiveMetricsFn = func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ time.Time) (*deploykit.LiveMetrics, error) {
@@ -402,6 +404,16 @@ func TestServerShow(t *testing.T) {
 	}
 	if out, err := c.run(t, "server", "show", "nas"); err != nil || !strings.Contains(out, "System  Debian 13, amd64\n") || !strings.HasSuffix(out, "\n! Its agent didn't answer, so its usage is missing\n") {
 		t.Fatalf("err=%v\n%s", err, out)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	d.agents.LiveMetricsFn = func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ time.Time) (*deploykit.LiveMetrics, error) {
+		stop()
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	var half bytes.Buffer
+	if err := c.runWith(ctx, "", &half, "server", "show", "nas", "--json"); shown(err) != "Stopped\n" || half.Len() != 0 {
+		t.Fatalf("err=%v\n%s", err, half.String())
 	}
 }
 
@@ -539,7 +551,7 @@ func TestOrganizations(t *testing.T) {
 	c.mustFail(t, "Choose the one to use, or name it with --org\n  Run  deployctl org use <name>\n", "server")
 	c.mustFail(t, "Run  deployctl org use <name> --context default\n", "server", "--context", "default")
 	c.mustFail(t, "Run  deployctl org --context default\n", "server", "--context", "default", "--org", "Nope")
-	c.mustFail(t, "Flags go after the command\n  Run  deployctl org use <name>\n", "org", "--context", "default", "use", "Jo")
+	c.mustFail(t, "Flags go after the command\n  Put them at the end\n", "org", "--context", "default", "use", "Jo")
 	c.mustFail(t, "--org is empty", "server", "--org", "")
 	c.mustRun(t, "  Jo        "+jo.ID.String()+"\n  Acme Inc  "+acme.ID.String()+"\n", "org")
 
