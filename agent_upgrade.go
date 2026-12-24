@@ -12,7 +12,7 @@ import (
 
 const (
 	agentUpgradePoll       = 10 * time.Second
-	agentUpgradeTimeout    = 5 * time.Minute
+	AgentUpgradeTimeout    = 5 * time.Minute
 	agentUpgradeRetryDelay = 15 * time.Minute
 )
 
@@ -123,7 +123,7 @@ func (u *AgentUpgrader) candidates(servers []*Server) []*Server {
 }
 
 func (u *AgentUpgrader) upgrade(ctx context.Context, s *Server) error {
-	sending, cancel := context.WithTimeout(ctx, agentUpgradeTimeout)
+	sending, cancel := context.WithTimeout(ctx, AgentUpgradeTimeout)
 	defer cancel()
 	err := u.agents.Upgrade(sending, s.OrganizationID, s.ID)
 	if ctx.Err() != nil {
@@ -151,7 +151,7 @@ func (u *AgentUpgrader) settle(ctx context.Context, servers []*Server) error {
 	}
 	s := servers[i]
 	connected := !s.ConnectedAt.IsZero()
-	timedOut := time.Since(u.pending.since) >= agentUpgradeTimeout
+	timedOut := time.Since(u.pending.since) >= AgentUpgradeTimeout
 	switch {
 	case s.AgentVersion == u.version:
 		u.Logger.Info("agent upgraded", "server", s.ID, "to", u.version)

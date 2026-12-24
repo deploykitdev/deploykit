@@ -7,12 +7,12 @@ import (
 	"strings"
 )
 
-type agentRelease struct {
+type AgentRelease struct {
 	URL     string `json:"url"`
 	Version string `json:"version"`
 }
 
-func handleAgentView(logger *slog.Logger, agent agentRelease) http.Handler {
+func handleAgentView(logger *slog.Logger, agent AgentRelease) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := encode(w, r, http.StatusOK, agent); err != nil {
 			logger.ErrorContext(r.Context(), "encode response", "err", err)

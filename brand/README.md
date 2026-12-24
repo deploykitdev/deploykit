@@ -494,3 +494,5 @@ The shapes screens repeat, built from the components above.
 - **Waiting is one faint line** with a spinner, the time and how to stop, replaced by its result. Another program's output shows only when it holds the cause of a failure.
 - **Stopping on purpose isn't a failure,** so Ctrl-C never gets a cross.
 - **Problems last,** nearest the prompt: apps that passed, then those that failed, then the count.
+- **A question is one line,** with the answer Enter gives in faint brackets: `Size [cx23]:`. Choices come first, as a numbered table, and take the number or the name. A wrong answer gets an amber line and the question again. Enter never spends money or deletes anything.
+- **A list is a table without a header,** one row each, with its state as a symbol before the name.

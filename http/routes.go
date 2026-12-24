@@ -36,7 +36,7 @@ func newHandler(
 	publicFiles, privateFiles deploykit.FileStorage,
 	signer *deploykit.FileURLSigner,
 	agentHandler http.Handler,
-	agent agentRelease,
+	agent AgentRelease,
 ) http.Handler {
 	mux := http.NewServeMux()
 	addRoutes(mux, logger, cookie, loginLimit, dist, sessions, tokens, deviceLogins, logins, signups, users, credentials, avatars, organizations, members, connections, servers, clouds, agents, metrics, catalog, limiter, publicFiles, privateFiles, signer, agentHandler, agent)
@@ -77,7 +77,7 @@ func addRoutes(
 	publicFiles, privateFiles deploykit.FileStorage,
 	signer *deploykit.FileURLSigner,
 	agentHandler http.Handler,
-	agent agentRelease,
+	agent AgentRelease,
 ) {
 	mux.Handle("GET /healthz", handleHealthz())
 
