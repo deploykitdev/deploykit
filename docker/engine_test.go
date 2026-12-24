@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,10 +16,11 @@ import (
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/docker"
+	"github.com/deploykitdev/deploykit/internal/enginetest"
 	"github.com/deploykitdev/deploykit/linux"
 )
 
-const busybox = "busybox:1.37"
+const busybox = enginetest.Image
 
 func TestEngine(t *testing.T) {
 	t.Parallel()
@@ -105,7 +104,7 @@ func TestEngine(t *testing.T) {
 		if err := errors.Join(engine.DeleteContainer(t.Context(), c), engine.DeleteNetworkAndFiles(t.Context(), app.AppID)); err != nil {
 			t.Fatal(err)
 		}
-		mustRefuse(t, engine.StartContainer(t.Context(), c), deploykit.ProblemRefused)
+		mustRefuse(t, engine.StartContainer(t.Context(), c), deploykit.ProblemContainerGone)
 		if out, err := exec.Command("docker", "network", "ls", "-q", "--filter", "name="+app.AppID.String()).Output(); err != nil || len(out) > 0 {
 			t.Errorf("networks=%q err=%v", out, err)
 		}
@@ -148,34 +147,6 @@ func TestEngine(t *testing.T) {
 		mustReadLogs(t, engine, c, deploykit.LogFilter{}, func(line *deploykit.LogLine) { lengths = append(lengths, len(line.Text)) })
 		if !slices.Equal(lengths, []int{40000, 3}) {
 			t.Errorf("lengths=%v", lengths)
-		}
-	})
-
-	t.Run("ErrPortTaken", func(t *testing.T) {
-		t.Parallel()
-		loopback := netip.MustParseAddr("127.0.0.1")
-		publish := []deploykit.PortSpec{{Container: "web", Port: 80, Protocol: deploykit.ProtocolTCP, HostIP: loopback, HostPort: freePort(t)}}
-		first, second := newApp(t, engine, "exec sleep 60"), newApp(t, engine, "exec sleep 60")
-		first.Ports, second.Ports = publish, publish
-		mustStart(t, engine, first)
-		c, err := engine.CreateContainer(t.Context(), second, "web")
-		if err == nil {
-			err = engine.StartContainer(t.Context(), c)
-		}
-		mustRefuse(t, err, deploykit.ProblemPortTaken)
-	})
-
-	t.Run("KnowsWhatItHolds", func(t *testing.T) {
-		t.Parallel()
-		app := newApp(t, engine, "exec sleep 60")
-		app.Containers[0].Mounts = []deploykit.TemplateMount{{Volume: "data", Path: "/data"}, {Volume: "seen", Path: "/seen", ReadOnly: true}}
-		app.Ports = []deploykit.PortSpec{{Container: "web", Port: 80, Protocol: deploykit.ProtocolTCP, HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: freePort(t)}}
-		c := mustStart(t, engine, app)
-		if !slices.Equal(c.Volumes, []string{"data"}) {
-			t.Errorf("volumes=%q", c.Volumes)
-		}
-		if len(c.Ports) != 1 || c.Ports[0].HostPort != app.Ports[0].HostPort || c.Ports[0].Protocol != deploykit.ProtocolTCP {
-			t.Errorf("ports=%+v", c.Ports)
 		}
 	})
 
@@ -236,6 +207,17 @@ func TestEngine(t *testing.T) {
 			t.Error("opened without Docker")
 		}
 	})
+}
+
+func TestEngine_KeepsPromises(t *testing.T) {
+	t.Parallel()
+	engine, _ := mustOpenEngine(t)
+	for _, promise := range enginetest.Promises() {
+		t.Run(promise.Name, func(t *testing.T) {
+			t.Parallel()
+			promise.Keep(t, engine)
+		})
+	}
 }
 
 func TestEngine_PullImage(t *testing.T) {
@@ -399,16 +381,6 @@ func mustHaveNoFiles(tb testing.TB, files string, app *deploykit.AppSpec) {
 	if err != nil || len(left) > 0 {
 		tb.Errorf("files left=%v err=%v", left, err)
 	}
-}
-
-func freePort(tb testing.TB) int {
-	tb.Helper()
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		tb.Fatal(err)
-	}
-	defer l.Close()
-	return int(netip.MustParseAddrPort(l.Addr().String()).Port())
 }
 
 var ids deploykit.IDGenerator

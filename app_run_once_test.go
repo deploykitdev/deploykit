@@ -89,6 +89,69 @@ func TestReconciler_RunOnce(t *testing.T) {
 		}
 	})
 
+	testReconciler(t, "HalfFinishedMigrationNeverRunsAgainAfterPrune", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+		e.behave("migrate", "shop:1", deploykit.ContainerRunning)
+		app := newShop()
+		mustApply(t, r, app)
+		time.Sleep(time.Minute)
+		stopped := *app
+		stopped.Want = deploykit.WantStopped
+		mustApply(t, r, &stopped)
+		mustReach(t, r, app, deploykit.AppStopped)
+		e.prune()
+		e.clearLog()
+		mustApply(t, r, app)
+		if p := mustReach(t, r, app, deploykit.AppFailed).Problem; p.Code != deploykit.ProblemContainerGone || p.Container != "migrate" {
+			t.Errorf("problem=%v", p)
+		}
+		time.Sleep(time.Hour)
+		if logged := e.logged(); slices.Contains(logged, "start migrate") {
+			t.Errorf("logged=%q", logged)
+		}
+	})
+
+	testReconciler(t, "MigrationPrunedOnFullDiskNeverRunsAgain", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+		e.behave("migrate", "shop:1", deploykit.ContainerRunning)
+		app := newShop()
+		mustApply(t, r, app)
+		time.Sleep(time.Minute)
+		e.fillDisk(true)
+		e.finishRunOnce("migrate")
+		time.Sleep(time.Minute)
+		e.prune()
+		e.fillDisk(false)
+		e.clearLog()
+		mustReach(t, r, app, deploykit.AppRunning)
+		if logged := e.logged(); slices.Contains(logged, "start migrate") {
+			t.Errorf("logged=%q", logged)
+		}
+	})
+
+	testReconciler(t, "MigrationWaitsUntilItsStartIsSaved", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+		e.fillDisk(true)
+		app := newShop()
+		mustApply(t, r, app)
+		time.Sleep(time.Hour)
+		if logged := e.logged(); slices.Contains(logged, "start migrate") {
+			t.Errorf("logged=%q", logged)
+		}
+		if p := lastState(t, r, app.AppID).Problem; p == nil || p.Code != deploykit.ProblemNoRecord {
+			t.Errorf("problem=%v", p)
+		}
+		e.fillDisk(false)
+		mustReach(t, r, app, deploykit.AppRunning)
+	})
+
+	testReconciler(t, "MigrationGoneBeforeItsStartIsMadeAgain", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+		e.refuse("start migrate", &deploykit.AppProblem{Code: deploykit.ProblemContainerGone})
+		app := newShop()
+		mustApply(t, r, app)
+		time.Sleep(time.Minute)
+		e.lose("migrate")
+		e.refuse("start migrate", nil)
+		mustReach(t, r, app, deploykit.AppRunning)
+	})
+
 	testReconciler(t, "RunOnceEndedAfterFailureNeverRunsAgain", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
 		app := newShop()
 		app.Containers = append(app.Containers, deploykit.TemplateContainer{Name: "seed", Image: "shop:1", RunOnce: true})
@@ -141,6 +204,28 @@ func TestReconciler_RunOnce(t *testing.T) {
 		e.mustRun(t, "db postgres:17", "migrate shop:2", "web shop:1", "worker shop:1")
 		e.finishRunOnce("migrate")
 		mustReach(t, r, next, deploykit.AppRunning)
+	})
+
+	testReconciler(t, "LongMigrationOfRetryIsNoTimeout", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+		app := newShop()
+		mustApply(t, r, app)
+		mustReach(t, r, app, deploykit.AppRunning)
+		e.behave("worker", "shop:2", deploykit.ContainerRestarting)
+		first := newVersion(app, "shop:2")
+		mustApply(t, r, first)
+		mustReach(t, r, first, deploykit.AppFailed)
+		time.Sleep(time.Minute)
+
+		e.behave("worker", "shop:2", deploykit.ContainerRunning)
+		e.behave("migrate", "shop:2", deploykit.ContainerRunning)
+		retry := newVersion(first, "shop:2")
+		mustApply(t, r, retry)
+		time.Sleep(time.Hour)
+		if !e.runs("migrate") {
+			t.Errorf("the migration was stopped, state=%+v", lastState(t, r, app.AppID))
+		}
+		e.finishRunOnce("migrate")
+		mustReach(t, r, retry, deploykit.AppRunning)
 	})
 
 	testReconciler(t, "LiveAppNeverRunsItsMigrationAgain", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {

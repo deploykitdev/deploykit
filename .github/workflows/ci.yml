@@ -30,6 +30,8 @@ jobs:
           test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
+      - name: go test -run TestSimulator (more scenarios than with -race)
+        run: go test -run '^TestSimulator$' -scenarios 5000 .
       - name: go test ./ximage (memory test, left out with -race)
         run: go test ./ximage
 

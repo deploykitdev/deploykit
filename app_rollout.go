@@ -151,6 +151,10 @@ func (w *appWorker) startMissing(ctx context.Context, v *appView) error {
 			continue
 		}
 		c, err := w.start(ctx, v, x)
+		if isGone(err) {
+			delete(v.current, x.Name)
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -177,11 +181,24 @@ func (w *appWorker) start(ctx context.Context, v *appView, x *TemplateContainer)
 			}
 		}
 	}
+	if x.RunOnce {
+		if err := w.rememberBegun(ctx, c); err != nil {
+			return nil, err
+		}
+	}
 	if err := w.r.engine.StartContainer(ctx, c); err != nil {
+		if x.RunOnce && isGone(err) {
+			w.forgetBegun(c)
+		}
 		return nil, inContainer(x.Name, fmt.Errorf("start %s: %w", x.Name, err))
 	}
 	c.Status = ContainerStarting
 	return c, nil
+}
+
+func isGone(err error) bool {
+	var p *AppProblem
+	return errors.As(err, &p) && p.Code == ProblemContainerGone
 }
 
 func inContainer(name string, err error) error {

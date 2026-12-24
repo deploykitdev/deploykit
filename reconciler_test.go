@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -139,68 +138,6 @@ func TestReconciler_InterruptedAtEveryStep(t *testing.T) {
 	}
 }
 
-func TestReconciler_AnySequenceEndsWhole(t *testing.T) {
-	t.Parallel()
-	images := []string{"shop:a", "shop:b", "shop:badweb", "shop:badworker", "shop:slow"}
-	for seed := range uint64(sequences) {
-		t.Run(fmt.Sprint(seed), func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				rnd := rand.New(rand.NewPCG(seed, 1))
-				e := newFakeEngine()
-				e.behave("web", "shop:slow", deploykit.ContainerUnhealthy)
-				e.behave("web", "shop:badweb", deploykit.ContainerRestarting)
-				e.behave("worker", "shop:badworker", deploykit.ContainerRestarting)
-				r := mustOpenReconciler(t, e)
-				defer func() { r.Close() }()
-				app := newShop()
-				mustApply(t, r, app)
-				mustReach(t, r, app, deploykit.AppRunning)
-
-				for range 2 + rnd.IntN(5) {
-					if rnd.IntN(3) == 0 {
-						e.goDownAfter(1 + rnd.IntN(8))
-					}
-					if rnd.IntN(5) == 0 {
-						stopped := *app
-						stopped.Want = deploykit.WantStopped
-						mustApply(t, r, &stopped)
-						time.Sleep(time.Duration(rnd.IntN(100)) * time.Second)
-					} else {
-						app = newVersion(app, images[rnd.IntN(len(images))])
-					}
-					e.fillDisk(rnd.IntN(4) == 0)
-					mustApply(t, r, app)
-					time.Sleep([]time.Duration{0, time.Second, 3 * time.Second, time.Hour}[rnd.IntN(4)])
-					if rnd.IntN(3) == 0 {
-						r.Close()
-						r = mustOpenReconciler(t, e)
-						mustApply(t, r, app)
-					}
-					e.recover()
-				}
-				e.fillDisk(false)
-				time.Sleep(time.Hour)
-
-				image := app.Container("web").Image
-				if image == "shop:slow" {
-					if state := lastState(t, r, app.AppID); state.Phase != deploykit.AppFailed || e.imageOf("web") != image {
-						t.Errorf("web=%s state=%+v", e.imageOf("web"), state)
-					}
-					return
-				}
-				if state := lastState(t, r, app.AppID); strings.HasPrefix(image, "shop:bad") {
-					if image = e.imageOf("web"); strings.HasPrefix(image, "shop:bad") {
-						t.Errorf("%s was left running", image)
-					}
-				} else if state.Phase != deploykit.AppRunning {
-					t.Errorf("state=%+v", state)
-				}
-				e.mustRun(t, "db postgres:17", "web "+image, "worker "+image)
-			})
-		})
-	}
-}
-
 type interruption string
 
 const (
@@ -256,8 +193,6 @@ func runInterruptedAt(t *testing.T, step int, by interruption, versions, want []
 	})
 	return interrupted
 }
-
-const sequences = 100
 
 func testReconciler(t *testing.T, name string, test func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler)) {
 	t.Run(name, func(t *testing.T) {

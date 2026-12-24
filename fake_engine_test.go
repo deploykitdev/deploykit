@@ -198,6 +198,9 @@ func writtenBy(spec *deploykit.TemplateContainer) []string {
 func (e *fakeEngine) StartContainer(_ context.Context, c *deploykit.Container) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if !slices.ContainsFunc(e.containers, func(x *fakeContainer) bool { return x.ID == c.ID }) {
+		return &deploykit.AppProblem{Code: deploykit.ProblemContainerGone}
+	}
 	x := e.find(c)
 	if x.Status.Up() {
 		return nil

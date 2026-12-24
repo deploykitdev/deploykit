@@ -56,6 +56,19 @@ func TestReconciler_Rollout(t *testing.T) {
 		}
 	})
 
+	testReconciler(t, "ContainerGoneBeforeItsStartIsMadeAgain", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+		e.refuse("start web", &deploykit.AppProblem{Code: deploykit.ProblemContainerGone})
+		app := newShop()
+		mustApply(t, r, app)
+		time.Sleep(time.Minute)
+		if state := lastState(t, r, app.AppID); state.Phase != deploykit.AppStarting {
+			t.Errorf("state=%+v", state)
+		}
+		e.lose("web")
+		e.refuse("start web", nil)
+		mustReach(t, r, app, deploykit.AppRunning)
+	})
+
 	testReconciler(t, "UnhealthyDependencyFailsAtOnce", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
 		e.behave("db", "postgres:17", deploykit.ContainerUnhealthy)
 		app := newShop()
