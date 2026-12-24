@@ -27,7 +27,7 @@ func (f *flags) parse(args []string, stdout *terminal) ([]string, error) {
 			f.printHelp(stdout)
 			return nil, err
 		} else if err != nil {
-			return nil, &adviceError{problem: f.explain(err), command: "deployctl " + f.Name() + " --help"}
+			return nil, &adviceError{problem: explainFlag(err, args), command: "deployctl " + f.Name() + " --help"}
 		}
 		if f.NArg() == 0 {
 			return names, nil
@@ -37,10 +37,16 @@ func (f *flags) parse(args []string, stdout *terminal) ([]string, error) {
 	}
 }
 
-func (f *flags) explain(err error) string {
+func explainFlag(err error, args []string) string {
 	said := err.Error()
 	if name, ok := strings.CutPrefix(said, "flag provided but not defined: -"); ok {
-		return "there is no flag --" + name
+		typed := "--" + name
+		for _, arg := range args {
+			if flag, _, _ := strings.Cut(arg, "="); flag == "-"+name {
+				typed = flag
+			}
+		}
+		return "there is no flag " + typed
 	}
 	if name, ok := strings.CutPrefix(said, "flag needs an argument: -"); ok {
 		return fmt.Sprintf("--%s needs a value", name)

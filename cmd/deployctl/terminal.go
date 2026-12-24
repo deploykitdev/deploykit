@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -127,7 +128,10 @@ func (t *terminal) fail(err error) {
 		lines = append(lines, "  "+t.wrap(rest, 2))
 	}
 	if len(advice.details) > 0 {
-		lines = append(lines, "", indent(t.table(advice.details)), "")
+		lines = append(lines, "", indent(t.table(advice.details)))
+		if advice.note != "" || advice.command != "" || advice.aside != "" {
+			lines = append(lines, "")
+		}
 	}
 	if advice.note != "" {
 		lines = append(lines, "  "+t.wrap(sentence(printableLines(advice.note)), 2))
@@ -158,6 +162,36 @@ func sentence(s string) string {
 		s = strings.TrimSuffix(s, ".")
 	}
 	return s
+}
+
+func (t *terminal) json(v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(t, printableLines(string(b)))
+	return err
+}
+
+func columns(rows [][]string) string {
+	var widths []int
+	for _, cells := range rows {
+		for i, cell := range cells {
+			if i == len(widths) {
+				widths = append(widths, 0)
+			}
+			widths[i] = max(widths[i], lipgloss.Width(cell))
+		}
+	}
+	lines := make([]string, len(rows))
+	for i, cells := range rows {
+		var b strings.Builder
+		for j, cell := range cells {
+			b.WriteString(cell + strings.Repeat(" ", widths[j]-lipgloss.Width(cell)) + columnGap)
+		}
+		lines[i] = strings.TrimRight(b.String(), " ")
+	}
+	return strings.Join(lines, "\n")
 }
 
 type row struct{ label, value string }

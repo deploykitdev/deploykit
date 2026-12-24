@@ -2,6 +2,8 @@ package main
 
 import "fmt"
 
+const contextUsage = "Use the login with this `name`, not the current one"
+
 func runContext(args []string, getenv func(string) string, stdout, stderr *terminal) error {
 	if len(args) > 0 && args[0] == "use" {
 		return runContextUse(args[1:], getenv, stdout, stderr)
@@ -79,7 +81,7 @@ func runContextUse(args []string, getenv func(string) string, stdout, stderr *te
 
 func parseContextFlag(command, about string, args []string, stdout *terminal) (string, error) {
 	fs := newFlags(command, "", about)
-	contextFlag := fs.String("context", "", "Use the login with this `name`, not the current one")
+	contextFlag := fs.String("context", "", contextUsage)
 	names, err := fs.parse(args, stdout)
 	if err != nil {
 		return "", err

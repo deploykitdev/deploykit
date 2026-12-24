@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,14 +20,8 @@ func runWhoami(ctx context.Context, args []string, getenv func(string) string, s
 		return err
 	}
 	user, err := t.client().FindCurrentUser(ctx)
-	if http.APIErrorCode(err) == deploykit.EUNAUTHORIZED {
-		return errLoginEnded(t, contextFlag)
-	}
-	if refused := (http.PublicHTTPError{}); t.context == "" && errors.As(err, &refused) {
-		return &adviceError{problem: refused.Error(), note: "use an https:// address"}
-	}
 	if err != nil {
-		return explainUnreachable(err)
+		return explainFailure(t, contextFlag, err)
 	}
 	where := " at " + t.URL
 	if t.context != "" && t.context != defaultContext {
@@ -34,6 +29,37 @@ func runWhoami(ctx context.Context, args []string, getenv func(string) string, s
 	}
 	stdout.block(strong(printable(user.Email)) + where)
 	return nil
+}
+
+func explainFailure(t target, contextFlag string, err error) error {
+	if http.APIErrorCode(err) == deploykit.EUNAUTHORIZED {
+		return errLoginEnded(t, contextFlag)
+	}
+	if refused := (http.PublicHTTPError{}); t.context == "" && errors.As(err, &refused) {
+		return &adviceError{problem: refused.Error(), note: "use an https:// address"}
+	}
+	return explainUnreachable(err)
+}
+
+var flagOfField = map[string]string{
+	"connectionId": "--connection",
+	"region":       "--region",
+	"size":         "--size",
+	"address":      "--address",
+	"sshPort":      "--ssh-port",
+	"listenPort":   "--listen-port",
+}
+
+func explainRefusedValues(err error) error {
+	refusal := (*http.APIError)(nil)
+	if !errors.As(err, &refusal) || len(refusal.Fields) == 0 {
+		return err
+	}
+	advice := &adviceError{problem: "deploykit refused these values"}
+	for _, f := range refusal.Fields {
+		advice.details = append(advice.details, row{cmp.Or(flagOfField[f.Field], printable(f.Field)), printableLines(f.Message)})
+	}
+	return advice
 }
 
 func errLoginEnded(t target, contextFlag string) error {
