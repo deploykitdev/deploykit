@@ -11,12 +11,11 @@ import (
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/catalog"
-	"github.com/deploykitdev/deploykit/docker"
 )
 
 const dirUsage = "Catalog `directory`, the one with catalog.yaml in it"
 
-func runCatalog(ctx context.Context, args []string, stdout, stderr *terminal) error {
+func runCatalog(ctx context.Context, args []string, getenv func(string) string, stdout, stderr *terminal) error {
 	if len(args) == 0 {
 		printHelp(stdout, "deployctl catalog", catalogCommands)
 		return nil
@@ -28,7 +27,11 @@ func runCatalog(ctx context.Context, args []string, stdout, stderr *terminal) er
 	case "check":
 		return runCatalogCheck(args[1:], stdout)
 	case "run":
-		return runCatalogRun(ctx, args[1:], stdout, stderr)
+		return runCatalogRun(ctx, args[1:], getenv, stdout, stderr)
+	case "logs":
+		return runCatalogLogs(ctx, args[1:], getenv, stdout)
+	case "stop":
+		return runCatalogStop(ctx, args[1:], getenv, stdout, stderr)
 	}
 	return &adviceError{problem: fmt.Sprintf("there is no command %q", "catalog "+args[0]), command: "deployctl catalog help"}
 }
@@ -97,7 +100,7 @@ func describeProblems(t *terminal, slug string, err error) string {
 	return strings.Join(lines, "\n")
 }
 
-func runCatalogRun(ctx context.Context, args []string, stdout, stderr *terminal) error {
+func runCatalogRun(ctx context.Context, args []string, getenv func(string) string, stdout, stderr *terminal) error {
 	answers := map[string]string{}
 	fs := newFlags("catalog run", "<app>", "Run an app on this computer as deploykit would, to try it.")
 	dir := fs.String("dir", ".", dirUsage)
@@ -115,10 +118,10 @@ func runCatalogRun(ctx context.Context, args []string, stdout, stderr *terminal)
 	if err != nil {
 		return err
 	}
-	if len(slugs) != 1 {
-		return fs.errUsage("name one app")
+	slug, err := fs.oneApp(slugs)
+	if err != nil {
+		return err
 	}
-	slug := slugs[0]
 
 	c, closeCatalog, err := openCatalog(*dir)
 	if err != nil {
@@ -134,12 +137,120 @@ func runCatalogRun(ctx context.Context, args []string, stdout, stderr *terminal)
 		return errAnswers(template, err)
 	}
 
-	app := docker.NewApp(template, answers)
+	file, err := runningFile(getenv, template.Slug)
+	if err != nil {
+		return err
+	}
+	release, err := holdRun(file)
+	if errors.Is(err, errRunning) {
+		return errAlreadyRunning(template)
+	}
+	if err != nil {
+		return err
+	}
+	defer release()
+	engine, err := openEngine(getenv)
+	if err != nil {
+		return err
+	}
+	defer engine.Close()
+	app := newTrial(engine, template, answers)
 	app.StartTimeout = *timeout
 	return showApp(ctx, app, template, *test, stdout, stderr)
 }
 
-func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test bool, stdout, stderr *terminal) error {
+func (f *flags) oneApp(slugs []string) (string, error) {
+	if len(slugs) != 1 {
+		return "", f.errUsage("name one app")
+	}
+	return slugs[0], nil
+}
+
+func runCatalogLogs(ctx context.Context, args []string, getenv func(string) string, stdout *terminal) error {
+	fs := newFlags("catalog logs", "<app>", "Follow the logs of an app started with catalog run.")
+	service := fs.String("service", "", "Only this `service`")
+	slugs, err := fs.parse(args, stdout)
+	if err != nil {
+		return err
+	}
+	slug, err := fs.oneApp(slugs)
+	if err != nil {
+		return err
+	}
+	engine, err := openEngine(getenv)
+	if err != nil {
+		return err
+	}
+	defer engine.Close()
+	found, err := engine.FindContainers(ctx, trialID(slug))
+	if err != nil {
+		return err
+	}
+	if len(found) == 0 {
+		return errNotRunning(slug)
+	}
+	if *service != "" && !slices.ContainsFunc(found, func(c *deploykit.Container) bool { return c.Name == *service }) {
+		return fs.errUsage(slug + " has no service " + *service)
+	}
+	filter := deploykit.LogFilter{Container: *service, Tail: followedLogLines}
+	err = newReconciler(engine).FollowLogs(ctx, trialID(slug), filter, func(line *deploykit.LogLine) error {
+		stdout.lines(muted(line.Container) + columnGap + printableLines(line.Text))
+		return nil
+	})
+	if ctx.Err() != nil {
+		stdout.clearInterrupt()
+		return nil
+	}
+	return err
+}
+
+func runCatalogStop(ctx context.Context, args []string, getenv func(string) string, stdout, stderr *terminal) error {
+	fs := newFlags("catalog stop", "<app>", "Delete an app started with catalog run, and its data.")
+	slugs, err := fs.parse(args, stdout)
+	if err != nil {
+		return err
+	}
+	slug, err := fs.oneApp(slugs)
+	if err != nil {
+		return err
+	}
+	engine, err := openEngine(getenv)
+	if err != nil {
+		return err
+	}
+	defer engine.Close()
+	file, err := runningFile(getenv, slug)
+	if err != nil {
+		return err
+	}
+	progress := &stages{t: stderr}
+	progress.show("Deleting " + slug + " and its data")
+	defer progress.end()
+	interrupted, err := interruptRun(ctx, file)
+	if err != nil {
+		return err
+	}
+	left, err := isLeft(ctx, engine, trialID(slug))
+	if err != nil {
+		return err
+	}
+	if !left && !interrupted {
+		return errNotRunning(slug)
+	}
+	err = deleteTrial(ctx, engine, trialID(slug))
+	progress.end()
+	if err != nil {
+		return err
+	}
+	stdout.success("Deleted " + slug + " and its data")
+	return nil
+}
+
+func errNotRunning(slug string) error {
+	return &adviceError{problem: slug + " isn't running on this computer", command: "deployctl catalog run " + slug}
+}
+
+func showApp(ctx context.Context, app *trial, t *deploykit.Template, test bool, stdout, stderr *terminal) error {
 	var warnings []string
 	progress := &stages{t: stderr, hint: stopHint}
 	app.Stage = progress.show
@@ -160,7 +271,7 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 		printRunning(stdout, app, t)
 		if !test {
 			stdout.block(stdout.table([]row{
-				{muted("Logs"), "docker compose -p " + app.Project() + " logs -f"},
+				{muted("Logs"), "deployctl catalog logs " + t.Slug},
 				{muted("Ctrl-C"), "stops " + t.Name + " and deletes its data"},
 			}))
 			<-ctx.Done()
@@ -175,15 +286,16 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 	if closeErr != nil {
 		err = errors.Join(err, closeErr)
 	}
-	var left *docker.LeftoverError
+	var left *adviceError
 	if errors.As(err, &left) {
-		return &adviceError{problem: err.Error(), note: left.Remedy, command: left.Command}
+		left.problem = err.Error()
+		return left
 	}
 	if closeErr != nil {
 		return err
 	}
 	stopped := "Stopped " + t.Name + " and deleted its data"
-	var failedStart *docker.StartError
+	var failedStart *startError
 	switch {
 	case err == nil:
 		stdout.success(stopped)
@@ -195,7 +307,7 @@ func showApp(ctx context.Context, app *docker.App, t *deploykit.Template, test b
 		if showedLogs {
 			remedies = append(remedies, "fix what its logs show")
 		}
-		if failedStart.TimedOut {
+		if failedStart.timedOut {
 			remedies = append(remedies, "wait longer with --timeout")
 		}
 		return &adviceError{problem: err.Error(), note: strings.Join(remedies, ", or "), aside: "Deleted " + t.Name + " and its data"}
@@ -234,7 +346,7 @@ func describeQuestion(name string, ask *deploykit.TemplateQuestion) string {
 	return hint + strings.Join(values, ", ")
 }
 
-func printRunning(w *terminal, app *docker.App, t *deploykit.Template) {
+func printRunning(w *terminal, app *trial, t *deploykit.Template) {
 	w.success(strong(t.Name) + " " + t.Version + " is running")
 	var rows []row
 	for _, d := range t.Domains {

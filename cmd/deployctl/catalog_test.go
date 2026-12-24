@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,8 +13,13 @@ const testCatalog = "testdata/catalog"
 
 func runCommand(tb testing.TB, args ...string) (string, error) {
 	tb.Helper()
+	return runCommandIn(tb, func(string) string { return "" }, args...)
+}
+
+func runCommandIn(tb testing.TB, getenv func(string) string, args ...string) (string, error) {
+	tb.Helper()
 	var stdout bytes.Buffer
-	err := run(tb.Context(), append([]string{"deployctl"}, args...), func(string) string { return "" }, strings.NewReader(""), &stdout, io.Discard)
+	err := run(tb.Context(), append([]string{"deployctl"}, args...), getenv, strings.NewReader(""), &stdout, io.Discard)
 	return stdout.String(), err
 }
 
@@ -56,19 +60,24 @@ func TestCatalogRun(t *testing.T) {
 
 	t.Run("OK", func(t *testing.T) {
 		t.Parallel()
-		if testing.Short() {
-			t.Skip("starts containers")
-		}
-		if err := exec.Command("docker", "compose", "ls").Run(); err != nil {
-			t.Skip("Docker isn't running")
-		}
-		out, err := runCommand(t, "catalog", "run", "--dir", testCatalog, "notes", "--set", "TITLE=Mine", "--test")
+		mustOpenEngine(t)
+		out, err := runCommandIn(t, os.Getenv, "catalog", "run", "--dir", testCatalog, "notes", "--set", "TITLE=Mine", "--test")
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		for _, want := range []string{"✓ Notes 1.0.0 is running\n", "web  http://localhost:", "Log in\nUse this password.\n", "ADMIN_PASSWORD  "} {
 			if !strings.Contains(out, want) {
 				t.Errorf("output lacks %q:\n%s", want, out)
+			}
+		}
+	})
+
+	t.Run("ErrNotRunning", func(t *testing.T) {
+		t.Parallel()
+		mustOpenEngine(t)
+		for _, command := range []string{"logs", "stop"} {
+			if _, err := runCommandIn(t, os.Getenv, "catalog", command, "never-started"); err == nil || !strings.Contains(shown(err), "Never-started isn't running on this computer") {
+				t.Errorf("%s: err=%v", command, err)
 			}
 		}
 	})
