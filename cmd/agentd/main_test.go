@@ -82,7 +82,7 @@ func TestRun_KeepsAppsRunning(t *testing.T) {
 	})
 	errRunning := errors.New("running")
 	if err := d.apps.WatchApps(t.Context(), func(states []*deploykit.AppState) error {
-		if states[0].Phase == deploykit.AppRunning {
+		if len(states) > 0 && states[0].Phase == deploykit.AppRunning {
 			return errRunning
 		}
 		return nil

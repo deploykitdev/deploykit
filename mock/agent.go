@@ -11,18 +11,22 @@ import (
 var _ deploykit.AgentService = (*AgentService)(nil)
 
 type AgentService struct {
-	CreateServerFn func(ctx context.Context, orgID deploykit.OrganizationID, server *deploykit.Server) error
-	ReissueJoinFn  func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.Server, error)
-	InstallFn      func(server *deploykit.Server, fallbackURL string) (*deploykit.AgentInstall, error)
-	DisconnectFn   func(orgID deploykit.OrganizationID, id deploykit.ServerID)
-	InfoFn         func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.AgentInfo, error)
-	LiveMetricsFn  func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, after time.Time) (*deploykit.LiveMetrics, error)
-	ExecFn         func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, argv []string, stdout, stderr io.Writer) (int, error)
-	PutFn          func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, upload *deploykit.Upload) error
-	StartJobFn     func(ctx context.Context, orgID deploykit.OrganizationID, job *deploykit.Job) error
-	CancelJobFn    func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.JobID) (*deploykit.Job, error)
-	UpgradeFn      func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error
-	AppsFn         func(orgID deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner
+	CreateServerFn   func(ctx context.Context, orgID deploykit.OrganizationID, server *deploykit.Server) error
+	ReissueJoinFn    func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.Server, error)
+	InstallFn        func(server *deploykit.Server, fallbackURL string) (*deploykit.AgentInstall, error)
+	DisconnectFn     func(orgID deploykit.OrganizationID, id deploykit.ServerID)
+	InfoFn           func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.AgentInfo, error)
+	LiveMetricsFn    func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, after time.Time) (*deploykit.LiveMetrics, error)
+	ExecFn           func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, argv []string, stdout, stderr io.Writer) (int, error)
+	PutFn            func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, upload *deploykit.Upload) error
+	StartJobFn       func(ctx context.Context, orgID deploykit.OrganizationID, job *deploykit.Job) error
+	CancelJobFn      func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.JobID) (*deploykit.Job, error)
+	UpgradeFn        func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error
+	UpkeepFn         func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.Upkeep, error)
+	InstallUpdatesFn func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.Job, error)
+	RebootFn         func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error
+	AppsFn           func(orgID deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner
+	WatchBaselineFn  func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, report func([]*deploykit.BaselineReport) error) error
 }
 
 func (s *AgentService) CreateServer(ctx context.Context, orgID deploykit.OrganizationID, server *deploykit.Server) error {
@@ -69,6 +73,22 @@ func (s *AgentService) Upgrade(ctx context.Context, orgID deploykit.Organization
 	return s.UpgradeFn(ctx, orgID, id)
 }
 
+func (s *AgentService) Upkeep(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.Upkeep, error) {
+	return s.UpkeepFn(ctx, orgID, id)
+}
+
+func (s *AgentService) InstallUpdates(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.Job, error) {
+	return s.InstallUpdatesFn(ctx, orgID, id)
+}
+
+func (s *AgentService) Reboot(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error {
+	return s.RebootFn(ctx, orgID, id)
+}
+
 func (s *AgentService) Apps(orgID deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner {
 	return s.AppsFn(orgID, id)
+}
+
+func (s *AgentService) WatchBaseline(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, report func([]*deploykit.BaselineReport) error) error {
+	return s.WatchBaselineFn(ctx, orgID, id, report)
 }

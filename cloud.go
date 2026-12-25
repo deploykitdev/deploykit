@@ -35,6 +35,8 @@ type CloudService interface {
 
 	CreateServer(ctx context.Context, orgID OrganizationID, server *Server) error
 
+	ChangeServer(ctx context.Context, orgID OrganizationID, id ServerID, change ServerChange) (*Server, error)
+
 	DeleteServer(ctx context.Context, orgID OrganizationID, id ServerID) (*Server, error)
 
 	// ForgetServer removes a failed server of orgID from deploykit
@@ -58,6 +60,7 @@ type Clouds struct {
 	connections ConnectionService
 	servers     ServerService
 	agents      AgentService
+	sender      *ServerSender
 
 	// PollInterval is how often the worker looks for servers to move on,
 	// besides when a change asks it to. Defaults to 5 seconds.
@@ -93,12 +96,13 @@ type Clouds struct {
 	busy map[ServerID]bool
 }
 
-func NewClouds(providers *Providers, connections ConnectionService, servers ServerService, agents AgentService) *Clouds {
+func NewClouds(providers *Providers, connections ConnectionService, servers ServerService, agents AgentService, sender *ServerSender) *Clouds {
 	return &Clouds{
 		providers:     providers,
 		connections:   connections,
 		servers:       servers,
 		agents:        agents,
+		sender:        sender,
 		PollInterval:  5 * time.Second,
 		StartTimeout:  15 * time.Minute,
 		MaxRetryDelay: 5 * time.Minute,
@@ -248,6 +252,15 @@ func (c *Clouds) createBrought(ctx context.Context, orgID OrganizationID, server
 		return err
 	}
 	return c.agents.CreateServer(ctx, orgID, server)
+}
+
+func (c *Clouds) ChangeServer(ctx context.Context, orgID OrganizationID, id ServerID, change ServerChange) (*Server, error) {
+	server, err := c.servers.UpdateServer(ctx, orgID, id, ServerUpdate{SecurityUpdates: change.SecurityUpdates})
+	if err != nil {
+		return nil, err
+	}
+	c.sender.Wake(id)
+	return server, nil
 }
 
 func (c *Clouds) DeleteServer(ctx context.Context, orgID OrganizationID, id ServerID) (*Server, error) {

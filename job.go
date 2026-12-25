@@ -9,6 +9,7 @@ type Job struct {
 	ID             JobID          `json:"id"`
 	OrganizationID OrganizationID `json:"organizationId"`
 	ServerID       ServerID       `json:"serverId"`
+	Kind           JobKind        `json:"kind,omitempty"`
 	Argv           []string       `json:"argv"`
 	State          JobState       `json:"state"`
 
@@ -32,6 +33,10 @@ const (
 	MaxJobOutput  = 16 << 20
 	JobOutputHead = MaxJobOutput / 2
 )
+
+type JobKind string
+
+const JobUpdates JobKind = "updates"
 
 type JobState string
 
@@ -57,6 +62,8 @@ func (s JobState) Done() bool { return s.Valid() && s != JobRunning }
 type JobService interface {
 	FindJobByID(ctx context.Context, orgID OrganizationID, id JobID) (*Job, error)
 
+	FindJobs(ctx context.Context, orgID OrganizationID, filter JobFilter) ([]*Job, int, error)
+
 	FindRunningJobs(ctx context.Context) ([]*Job, error)
 
 	CreateJob(ctx context.Context, orgID OrganizationID, job *Job) error
@@ -66,6 +73,15 @@ type JobService interface {
 	AppendJobOutput(ctx context.Context, orgID OrganizationID, id JobID, offset int64, output []byte) error
 
 	FindJobOutput(ctx context.Context, orgID OrganizationID, id JobID, offset int64) ([]byte, error)
+}
+
+type JobFilter struct {
+	ServerID *ServerID
+	Kind     *JobKind
+	State    *JobState
+
+	Offset int
+	Limit  int
 }
 
 type JobUpdate struct {

@@ -363,6 +363,7 @@ func runServerCreate(ctx context.Context, args []string, getenv func(string) str
 	fs := newOrgFlags("server create", "[name]", "Make a server at a provider. In a terminal, it asks for what you leave out.")
 	region := fs.String("region", "", "Make it in this `region`, such as fsn1")
 	size := fs.String("size", "", "Make it this `size`, such as cx23")
+	skipUpdates := fs.Bool("skip-security-updates", false, skipUpdatesUsage)
 	connection := fs.String("connection", "", connectionUsage)
 	yes := fs.Bool("yes", false, "Don't ask to confirm the price")
 	noWait := fs.Bool("no-wait", false, noWaitUsage)
@@ -396,7 +397,7 @@ func runServerCreate(ctx context.Context, args []string, getenv func(string) str
 			return err
 		}
 		offer := serverOffer{ServerOptions: opts, from: m}
-		wanted := http.CreateServerRequest{ConnectionID: m.ID, Region: *region, Size: *size}
+		wanted := http.CreateServerRequest{ConnectionID: m.ID, Region: *region, Size: *size, SecurityUpdates: new(!*skipUpdates)}
 		if wanted.Region != "" {
 			if err := offer.checkRegion(wanted.Region); err != nil {
 				return err
@@ -570,6 +571,8 @@ func askName(ctx context.Context, stdin *input, taken map[string]bool, preferred
 	}
 }
 
+const skipUpdatesUsage = "Don't have the server install security updates by itself"
+
 func setPort(port **int) func(string) error {
 	return func(s string) error {
 		n, err := strconv.Atoi(s)
@@ -585,6 +588,7 @@ func runServerAdd(ctx context.Context, args []string, getenv func(string) string
 	var wanted http.CreateServerRequest
 	fs := newOrgFlags("server add", "[name]", "Add a Linux server of your own. It shows a command to run on the server, which installs deploykit's agent.")
 	fs.StringVar(&wanted.Address, "address", "", "The server's `IP`, so deploykit can connect to it too")
+	skipUpdates := fs.Bool("skip-security-updates", false, skipUpdatesUsage)
 	fs.Func("ssh-port", "Connect over SSH on this `port`, not 22, or 0 for never", setPort(&wanted.SSHPort))
 	fs.Func("listen-port", "Have the agent listen on this `port`, such as 8722", setPort(&wanted.ListenPort))
 	noWait := fs.Bool("no-wait", false, "Don't wait for the agent to connect")
@@ -619,6 +623,7 @@ func runServerAdd(ctx context.Context, args []string, getenv func(string) string
 		if wanted.Address == "" && (wanted.SSHPort != nil || wanted.ListenPort != nil) {
 			return &adviceError{problem: "deploykit can only connect to a port at an address", note: "give the server's too, with --address"}
 		}
+		wanted.SecurityUpdates = new(!*skipUpdates)
 		s, err := o.client.CreateServer(context.WithoutCancel(ctx), o.ID, wanted)
 		if err != nil {
 			return err

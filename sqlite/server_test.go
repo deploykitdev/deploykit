@@ -809,10 +809,16 @@ func TestServerAgentService_ReissueJoin(t *testing.T) {
 		now := storedNow()
 		server := mustBroughtServer(t, db, org.ID, "web-1", []byte("old"), now.Add(time.Hour))
 		mustEnrollAgent(t, s, org.ID, server.ID, []byte("old"), "ssh-ed25519 OLD", now)
+		if err := sqlite.NewServerAppService(db, nil).RecordBaseline(ctx, org.ID, server.ID, []*deploykit.BaselineReport{{Item: deploykit.BaselineDocker, Want: deploykit.BaselineOn, State: deploykit.BaselineOK}}); err != nil {
+			t.Fatal(err)
+		}
 
 		got, err := s.ReissueJoin(ctx, org.ID, server.ID, []byte("new"), now.Add(2*time.Hour))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if got.Baseline != nil {
+			t.Errorf("baseline=%+v, want what the old machine reported forgotten", got.Baseline)
 		}
 		if got.AgentKey != "" || string(got.JoinNonce) != "new" || !got.JoinExpiresAt.Equal(now.Add(2*time.Hour)) {
 			t.Fatalf("got %+v, want the old agent forgotten and a new join", got)

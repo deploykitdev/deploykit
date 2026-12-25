@@ -6,7 +6,7 @@ import { BackLink } from "../../components/BackLink";
 import { Button, buttonClass, IconButton } from "../../components/Button";
 import { Card, CardHeader } from "../../components/Card";
 import { EmptyState } from "../../components/EmptyState";
-import { AddIcon, MoreIcon, ServerIcon, TerminalIcon } from "../../components/icons";
+import { AddIcon, DownloadIcon, MoreIcon, RebootIcon, ServerIcon, TerminalIcon } from "../../components/icons";
 import { CopyButton } from "../../components/CopyField";
 import { KeyValueList, type KeyValue } from "../../components/KeyValueList";
 import { LinkButton } from "../../components/Link";
@@ -19,7 +19,7 @@ import { Time } from "../../components/Time";
 import { useToast } from "../../components/Toast";
 import { formatDuration } from "../../format";
 import { t } from "../../lang";
-import { MockedApps, MockedUpkeep, useMockedReading } from "../../mocks/server/ServerMocks";
+import { MockedApps, useMockedReading } from "../../mocks/server/ServerMocks";
 import { useOrganization } from "../organization/OrganizationLayout";
 import { canChangeServers } from "../organization/roles";
 import { useShellHeader } from "../Shell";
@@ -27,9 +27,13 @@ import { providerTitle } from "../settings/providers";
 import { brought, canUpgrade, carrierName, carrierRows, enrolled, offersInstall, upgradeFailed, type CarrierRow } from "./agent";
 import { AgentInstallCard } from "./AgentInstall";
 import { forgetInstall, rememberedInstall, rememberInstall } from "./installs";
+import { isSettingUp, reportOf } from "./baseline";
 import { ServerDialogs, type Confirming } from "./ServerDialogs";
+import { UpkeepCard, UpkeepTab } from "./UpkeepCards";
+import { isRebooting, listsAreOld, rebootTimeoutMs, type Reboot } from "./upkeep";
 import { UsageCard } from "./UsageCard";
 import { clockIsOff } from "./usage";
+import { useUpkeep, type UpkeepState } from "./useUpkeep";
 import { STRIP_SECONDS, useUsage, type Usage } from "./useUsage";
 import { inProgress, serverNote, serverStatus } from "./status";
 
@@ -42,11 +46,26 @@ function agentLeftBetweenReads(err: unknown) {
   return err instanceof ApiError && err.code === "conflict";
 }
 
+function failureTitle(action: Confirming["action"], name: string) {
+  switch (action) {
+    case "reissue":
+      return t("Couldn't reissue the join for {name}", { name });
+    case "delete":
+      return t("Couldn't delete {name}", { name });
+    case "forget":
+      return t("Couldn't remove {name}", { name });
+    case "reboot":
+      return t("Couldn't reboot {name}", { name });
+    case "update":
+      return t("Couldn't install updates on {name}", { name });
+  }
+}
+
 export type AgentInfoState = { info?: AgentInfo; error?: ApiError };
 
 const notLoaded: Usage = { period: "live", updating: false };
 
-export type ServerPlace = "overview" | "agent";
+export type ServerPlace = "overview" | "upkeep" | "agent";
 
 export type ServerViewProps = {
   place?: ServerPlace;
@@ -63,6 +82,8 @@ export type ServerViewProps = {
   release?: AgentRelease;
   agent?: AgentInfoState;
   usage?: Usage;
+  upkeep?: UpkeepState;
+  rebooting?: boolean;
   install?: AgentInstall;
   joined?: boolean;
   now?: Date;
@@ -74,6 +95,7 @@ export type ServerViewProps = {
   onConfirm?: () => void;
   onCancel?: () => void;
   onUpgrade?: () => void;
+  onSecurityUpdates?: (on: boolean) => void;
 };
 
 export function ServerView({
@@ -91,6 +113,8 @@ export function ServerView({
   release,
   agent,
   usage = notLoaded,
+  upkeep = {},
+  rebooting = false,
   install,
   joined,
   now = new Date(),
@@ -102,6 +126,7 @@ export function ServerView({
   onConfirm,
   onCancel,
   onUpgrade,
+  onSecurityUpdates,
 }: ServerViewProps) {
   const admin = canChangeServers(role);
   const list = `/${organizationId}/servers`;
@@ -115,10 +140,11 @@ export function ServerView({
           servers: (servers.length > 0 ? servers : s ? [s] : []).map(linkTo),
           tabs: [
             { label: t("Overview"), to: base },
+            { label: t("Upkeep"), to: `${base}/upkeep` },
             { label: t("Agent"), to: `${base}/agent` },
           ],
           tabsLabel: t("Server"),
-          current: place === "agent" ? `${base}/agent` : base,
+          current: place === "overview" ? base : `${base}/${place}`,
         }
       : null,
   );
@@ -160,19 +186,26 @@ export function ServerView({
   }
 
   const own = brought(s);
-  const status = serverStatus(s, now);
+  const status = rebooting ? { kind: "running" as const, label: t("Rebooting") } : serverStatus(s, now);
   const note = serverNote(s, now);
+  const docker = reportOf(s, "docker")?.state;
+  const timeSync = reportOf(s, "time_sync")?.state;
   const provider = connection ? providerTitle(providers, connection.provider) : undefined;
   const details = <DetailsCard server={s} agent={agent} release={release} provider={provider} connection={connection} />;
   const upgradable = admin && canUpgrade(s, release);
   const reissuable = admin && enrolled(s);
   const reissue = () => onAsk?.({ server: s, action: "reissue" });
+  const updates = upkeep.report?.updates;
+  const installable = updates && (updates.packages.length > 0 || listsAreOld(updates.checkedAt, now));
+  const installing = upkeep.run?.job.state === "running";
+  const reboot = () => onAsk?.({ server: s, action: "reboot" });
+  const maintainable = admin && s.connected && !rebooting;
   return (
     <>
       <PageHeader
         mono
         title={s.name}
-        documentTitle={place === "agent" ? [t("Agent"), s.name] : [s.name, t("Servers")]}
+        documentTitle={place === "agent" ? [t("Agent"), s.name] : place === "upkeep" ? [t("Upkeep"), s.name] : [s.name, t("Servers")]}
         status={<StatusLabel kind={status.kind}>{status.label}</StatusLabel>}
         facts={[
           s.ipv4 && <span className="font-mono">{s.ipv4}</span>,
@@ -195,6 +228,18 @@ export function ServerView({
                 </RouterLink>
               </>
             )}
+            {place === "upkeep" && maintainable && !installing && (
+              <Button onClick={reboot}>
+                <RebootIcon aria-hidden />
+                {t("Reboot server")}
+              </Button>
+            )}
+            {place === "upkeep" && maintainable && (installing || installable) && (
+              <Button variant="primary" onClick={() => onAsk?.({ server: s, action: "update" })} busy={installing} busyLabel={t("Installing updates")}>
+                <DownloadIcon aria-hidden />
+                {t("Install updates")}
+              </Button>
+            )}
             {place === "agent" && reissuable && <Button onClick={reissue}>{t("Reissue join")}</Button>}
             {place === "agent" && upgradable && (
               <Button variant="primary" onClick={onUpgrade} busy={upgrading} busyLabel={t("Upgrading agent")}>
@@ -212,6 +257,9 @@ export function ServerView({
                   )}
                   {place === "overview" && reissuable && (
                     <>
+                      <MenuItem disabled={!maintainable || installing} reason={rebootRefusal(s, { rebooting, installing })} onClick={reboot}>
+                        {t("Reboot server")}
+                      </MenuItem>
                       <MenuItem onClick={reissue}>{t("Reissue join")}</MenuItem>
                       <MenuSeparator />
                     </>
@@ -247,7 +295,12 @@ export function ServerView({
             {note}
           </Alert>
         )}
-        {enrolled(s) && !s.connected && (
+        {rebooting && (
+          <Alert status="info" title={t("Rebooting")}>
+            {t("The agent connects again on its own once the server is back up.")}
+          </Alert>
+        )}
+        {enrolled(s) && !s.connected && !rebooting && (
           <Alert status="warning" title={t("Disconnected")}>
             {note}
           </Alert>
@@ -276,21 +329,42 @@ export function ServerView({
         {place === "overview" && clockIsOff(usage.clockOffsetSeconds) && (
           <Alert status="warning" title={t("This server's clock is wrong")}>
             {usage.clockOffsetSeconds > 0
-              ? t("It is {duration} ahead, so its usage history is kept under the wrong time. Turn on time sync on the server.", { duration: formatDuration(usage.clockOffsetSeconds) })
-              : t("It is {duration} behind, so its usage history is kept under the wrong time. Turn on time sync on the server.", { duration: formatDuration(-usage.clockOffsetSeconds) })}
+              ? t("It is {duration} ahead, so its usage history is kept under the wrong time.", { duration: formatDuration(usage.clockOffsetSeconds) })
+              : t("It is {duration} behind, so its usage history is kept under the wrong time.", { duration: formatDuration(-usage.clockOffsetSeconds) })}{" "}
+            {timeSync === "ok" && t("Time sync is on, so check that the server can reach a time server.")}
+            {(!timeSync || timeSync === "unsupported") && t("Turn on time sync on the server.")}
           </Alert>
         )}
         {place === "overview" && joined && enrolled(s) && (
           <Alert status="success" title={t("The agent joined")}>
-            {t("deploykit can run apps on this server now.")}
+            {docker === "ok"
+              ? t("deploykit can run apps on this server now.")
+              : docker !== "failed" && t("deploykit is setting up Docker, then it can run apps on this server.")}
           </Alert>
         )}
-        {place === "agent" ? (
+        {place === "upkeep" ? (
+          enrolled(s) ? (
+            <UpkeepTab server={s} release={release} admin={admin} state={upkeep} now={now} onSecurityUpdates={onSecurityUpdates} />
+          ) : (
+            <Card>
+              <EmptyState icon={ServerIcon} title={t("No agent yet")}>
+                {t("Updates, SSH access and open ports show here once the agent joins.")}
+              </EmptyState>
+            </Card>
+          )
+        ) : place === "agent" ? (
           <Columns side={<AgentCard server={s} now={now} release={release} />}>
             <CarriersCard server={s} />
           </Columns>
         ) : enrolled(s) ? (
-          <RunningServer key={s.id} live={s.connected} usage={usage} now={now} details={details} />
+          <RunningServer
+            key={s.id}
+            live={s.connected}
+            usage={usage}
+            now={now}
+            upkeep={<UpkeepCard server={s} state={upkeep} now={now} to={`${base}/upkeep`} />}
+            details={details}
+          />
         ) : (
           <Columns side={details}>
             {offersInstall(s, now) && (
@@ -308,9 +382,15 @@ export function ServerView({
           </Columns>
         )}
       </div>
-      <ServerDialogs confirming={confirming} providerOf={() => provider} agentUrl={release?.url} busy={busy} onConfirm={onConfirm} onCancel={onCancel} />
+      <ServerDialogs confirming={confirming} providerOf={() => provider} agentUrl={release?.url} updates={updates?.packages} busy={busy} onConfirm={onConfirm} onCancel={onCancel} />
     </>
   );
+}
+
+function rebootRefusal(s: Server, { rebooting, installing }: { rebooting: boolean; installing: boolean }) {
+  if (rebooting) return t("It is rebooting.");
+  if (!s.connected) return t("Its agent isn't connected.");
+  return installing ? t("Updates are being installed.") : undefined;
 }
 
 function accountName(connection: Connection, provider: string | undefined) {
@@ -326,7 +406,7 @@ function Columns({ side, children }: { side: ReactNode; children: ReactNode }) {
   );
 }
 
-function RunningServer({ live, usage, now, details }: { live: boolean; usage: Usage; now: Date; details: ReactNode }) {
+function RunningServer({ live, usage, now, upkeep, details }: { live: boolean; usage: Usage; now: Date; upkeep: ReactNode; details: ReactNode }) {
   const reading = useMockedReading(live);
   return (
     <>
@@ -334,7 +414,7 @@ function RunningServer({ live, usage, now, details }: { live: boolean; usage: Us
       <Columns
         side={
           <>
-            <MockedUpkeep live={live} />
+            {upkeep}
             {details}
           </>
         }
@@ -521,6 +601,8 @@ function LoadedServer({ id, place }: { id: string; place: ServerPlace }) {
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   const [busy, setBusy] = useState(false);
   const [upgrading, setUpgrading] = useState(false);
+  const [reboot, setReboot] = useState<Reboot | null>(null);
+  const rebooting = isRebooting(reboot, server, Date.now());
 
   function leaveOn401(err: unknown) {
     if (err instanceof ApiError && err.status === 401) {
@@ -556,7 +638,7 @@ function LoadedServer({ id, place }: { id: string; place: ServerPlace }) {
 
   useEffect(() => {
     if (!server) return;
-    const delay = inProgress(server.status) || server.status === "running" ? fastPollMs : slowPollMs;
+    const delay = inProgress(server.status) || server.status === "running" || rebooting || isSettingUp(server) ? fastPollMs : slowPollMs;
     let cancelled = false;
     const timer = setTimeout(() => {
       api
@@ -576,7 +658,13 @@ function LoadedServer({ id, place }: { id: string; place: ServerPlace }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [server, missed, organization.id, id]);
+  }, [server, missed, rebooting, organization.id, id]);
+
+  useEffect(() => {
+    if (!reboot || rebooting || !server) return;
+    setReboot(null);
+    if (Date.now() - reboot.askedAt <= rebootTimeoutMs) toast.add({ title: t("{name} is back up", { name: server.name }) });
+  }, [reboot, rebooting, server]);
 
   const ready = server ? enrolled(server) : false;
   useEffect(() => {
@@ -590,6 +678,7 @@ function LoadedServer({ id, place }: { id: string; place: ServerPlace }) {
   const connected = server?.connected ?? false;
   const usage = useUsage(organization.id, id, { shown: ready && place === "overview", connected });
   const session = `${server?.connectedAt ?? ""}${server?.agentVersion ?? ""}`;
+  const upkeep = useUpkeep(organization.id, id, { shown: ready && place !== "agent", connected, session });
   useEffect(() => {
     if (!connected) {
       setAgent(undefined);
@@ -631,6 +720,11 @@ function LoadedServer({ id, place }: { id: string; place: ServerPlace }) {
           setServer(updated);
           toast.add({ title: t("Deleting {name}", { name: s.name }) });
         }
+      } else if (action === "reboot") {
+        await api.rebootServer(organization.id, s.id);
+        setReboot({ askedAt: Date.now(), session: s.connectedAt });
+      } else if (action === "update") {
+        upkeep.started(await api.installUpdates(organization.id, s.id));
       } else {
         await api.forgetServer(organization.id, s.id);
         toast.add({ title: t("Removed {name} from deploykit", { name: s.name }) });
@@ -640,15 +734,8 @@ function LoadedServer({ id, place }: { id: string; place: ServerPlace }) {
     } catch (err) {
       if (leaveOn401(err)) return;
       setConfirming(null);
-      setFailure({
-        title:
-          action === "reissue"
-            ? t("Couldn't reissue the join for {name}", { name: s.name })
-            : action === "delete"
-              ? t("Couldn't delete {name}", { name: s.name })
-              : t("Couldn't remove {name}", { name: s.name }),
-        error: toApiError(err),
-      });
+      setFailure({ title: failureTitle(action, s.name), error: toApiError(err) });
+      if (action === "reboot" || action === "update") upkeep.refused();
     } finally {
       setBusy(false);
     }
@@ -666,6 +753,23 @@ function LoadedServer({ id, place }: { id: string; place: ServerPlace }) {
       setFailure({ title: t("Couldn't upgrade the agent on {name}", { name: server.name }), error: toApiError(err) });
     } finally {
       setUpgrading(false);
+    }
+  }
+
+  async function setSecurityUpdates(on: boolean) {
+    if (!server) return;
+    const before = server.securityUpdates;
+    setServer({ ...server, securityUpdates: on });
+    setFailure(null);
+    try {
+      setServer(await api.updateServer(organization.id, server.id, { securityUpdates: on }));
+    } catch (err) {
+      if (leaveOn401(err)) return;
+      setServer((s) => s && { ...s, securityUpdates: before });
+      setFailure({
+        title: on ? t("Couldn't turn on security updates on {name}", { name: server.name }) : t("Couldn't turn off security updates on {name}", { name: server.name }),
+        error: toApiError(err),
+      });
     }
   }
 
@@ -688,6 +792,8 @@ function LoadedServer({ id, place }: { id: string; place: ServerPlace }) {
       release={release}
       agent={agent}
       usage={usage}
+      upkeep={upkeep.state}
+      rebooting={rebooting}
       install={install}
       joined={joined}
       failure={failure}
@@ -701,6 +807,7 @@ function LoadedServer({ id, place }: { id: string; place: ServerPlace }) {
       onConfirm={confirm}
       onCancel={() => !busy && setConfirming(null)}
       onUpgrade={upgrade}
+      onSecurityUpdates={setSecurityUpdates}
     />
   );
 }

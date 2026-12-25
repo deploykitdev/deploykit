@@ -62,7 +62,7 @@ import {
   sizeIn,
 } from "./sizes";
 
-export type NewServerValues = { connectionId: string; region: string; size: string; name: string };
+export type NewServerValues = { connectionId: string; region: string; size: string; name: string; securityUpdates: boolean };
 
 export type ServerKind = "provider" | "own";
 
@@ -216,6 +216,7 @@ function NewServerForm({
   // null until typed in, while it follows the location.
   const [typedName, setTypedName] = useState<string | null>(null);
   const [nameError, setNameError] = useState<string>();
+  const [securityUpdates, setSecurityUpdates] = useState(true);
   const choice: Choice = stored.connectionId === connection.id ? stored : { connectionId: connection.id };
   const provider = providerTitle(providers, connection.provider);
   const taken = new Set(servers.map((s) => s.name));
@@ -242,7 +243,7 @@ function NewServerForm({
     const wrong = checkServerName(name).name;
     setNameError(wrong);
     if (wrong || !region || !size) return;
-    onCreate?.({ connectionId: connection.id, region: region.id, size: size.id, name });
+    onCreate?.({ connectionId: connection.id, region: region.id, size: size.id, name, securityUpdates });
   }
 
   return (
@@ -333,6 +334,7 @@ function NewServerForm({
               spellCheck={false}
             />
           </Field>
+          <SecurityUpdatesCheckbox checked={securityUpdates} onCheckedChange={setSecurityUpdates} />
         </div>
         <div className="border-t border-line px-5 py-3">
           <KeyValueList items={summary(connection, provider, region, size)} />
@@ -416,6 +418,18 @@ function KindCard({ organizationId, kind, canMake, onKindChange }: { organizatio
 
 const bringKeys = ["name", "address", "sshPort", "listenPort"] as const;
 
+function SecurityUpdatesCheckbox({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+  return (
+    <Checkbox
+      label={t("Automatic security updates")}
+      hint={t("The server installs them on its own, every day. You can change this later.")}
+      checked={checked}
+      onCheckedChange={onCheckedChange}
+      className="mt-4"
+    />
+  );
+}
+
 function BringServerForm({
   list,
   servers,
@@ -440,6 +454,7 @@ function BringServerForm({
   const [sshPort, setSSHPort] = useState(initial.sshPort ?? String(defaultSSHPort));
   const [listen, setListen] = useState(initial.listen ?? false);
   const [advanced, setAdvanced] = useState(initial.advanced ?? false);
+  const [securityUpdates, setSecurityUpdates] = useState(true);
   const [errors, setErrors] = useState<{ name?: string; address?: string; sshPort?: string }>({});
   const name = typedName ?? defaultServerName("server", taken);
   const shown = formErrors(error, bringKeys);
@@ -461,6 +476,7 @@ function BringServerForm({
     if (next.name || next.address || next.sshPort) return;
     onBring?.({
       name,
+      securityUpdates,
       ...(reachable && {
         address: trimmed,
         sshPort: ssh ? Number(sshPort.trim()) : 0,
@@ -546,6 +562,7 @@ function BringServerForm({
               spellCheck={false}
             />
           </Field>
+          <SecurityUpdatesCheckbox checked={securityUpdates} onCheckedChange={setSecurityUpdates} />
         </div>
         <div className="border-t border-line px-5 py-3">
           <KeyValueList

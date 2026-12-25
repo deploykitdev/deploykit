@@ -13,7 +13,7 @@ import {
 
 export type StatusKind = "healthy" | "finished" | "running" | "queued" | "warning" | "error" | "unreachable" | "stopped";
 
-const kinds: Record<StatusKind, { icon: Icon; iconClass: string; word: string }> = {
+export const statusLooks: Record<StatusKind, { icon: Icon; iconClass: string; word: string }> = {
   healthy: { icon: HealthyIcon, iconClass: "text-success", word: "text-muted" },
   finished: { icon: HealthyIcon, iconClass: "text-muted", word: "text-muted" },
   running: { icon: RunningIcon, iconClass: "text-muted animate-spin", word: "text-fg" },
@@ -25,7 +25,7 @@ const kinds: Record<StatusKind, { icon: Icon; iconClass: string; word: string }>
 };
 
 export function StatusLabel({ kind, size = "md", className, children }: { kind: StatusKind; size?: "md" | "sm"; className?: string; children: ReactNode }) {
-  const { icon: Icon, iconClass, word } = kinds[kind];
+  const { icon: Icon, iconClass, word } = statusLooks[kind];
   return (
     <span
       className={cx(

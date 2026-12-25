@@ -181,9 +181,9 @@ func (r *Reconciler) keep(app *AppSpec) error {
 
 func (r *Reconciler) WatchApps(ctx context.Context, report func([]*AppState) error) error {
 	var seen uint64
-	for {
+	for first := true; ; first = false {
 		states, latest, news := r.reportsAfter(seen)
-		if len(states) > 0 {
+		if first || len(states) > 0 {
 			if err := report(states); err != nil {
 				return err
 			}

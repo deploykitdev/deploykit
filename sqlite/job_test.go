@@ -70,6 +70,50 @@ func TestJobService_FindJobByID(t *testing.T) {
 	mustJobUnchanged(t, s, jobB)
 }
 
+func TestJobService_FindJobs(t *testing.T) {
+	t.Parallel()
+
+	db := sqlitetest.MustOpenDB(t)
+	ctx := context.Background()
+	a, inA := mustOrganizationWithConnection(t, db, "jo@example.com")
+	b, inB := mustOrganizationWithConnection(t, db, "bo@example.com")
+	web, data := mustServer(t, db, a.ID, inA.ID, "web-1"), mustServer(t, db, a.ID, inA.ID, "db-1")
+	s := sqlite.NewJobService(db)
+	first := mustJob(t, db, a.ID, web.ID)
+	updates := &deploykit.Job{ServerID: web.ID, Kind: deploykit.JobUpdates, Argv: []string{"true"}}
+	if err := s.CreateJob(ctx, a.ID, updates); err != nil {
+		t.Fatal(err)
+	}
+	mustJobUnchanged(t, s, updates)
+	updates = mustUpdateJob(t, s, a.ID, updates.ID, deploykit.JobUpdate{State: ptr(deploykit.JobSucceeded)})
+	onData := mustJob(t, db, a.ID, data.ID)
+	theirs := mustJob(t, db, b.ID, mustServer(t, db, b.ID, inB.ID, "web-1").ID)
+
+	for name, tt := range map[string]struct {
+		orgID  deploykit.OrganizationID
+		filter deploykit.JobFilter
+		want   []deploykit.JobID
+		n      int
+	}{
+		"NewestFirst":          {a.ID, deploykit.JobFilter{}, []deploykit.JobID{onData.ID, updates.ID, first.ID}, 3},
+		"Server":               {a.ID, deploykit.JobFilter{ServerID: &web.ID}, []deploykit.JobID{updates.ID, first.ID}, 2},
+		"Kind":                 {a.ID, deploykit.JobFilter{Kind: ptr(deploykit.JobUpdates)}, []deploykit.JobID{updates.ID}, 1},
+		"State":                {a.ID, deploykit.JobFilter{ServerID: &web.ID, State: ptr(deploykit.JobRunning)}, []deploykit.JobID{first.ID}, 1},
+		"Page":                 {a.ID, deploykit.JobFilter{Offset: 1, Limit: 1}, []deploykit.JobID{updates.ID}, 3},
+		"AnotherOrganizations": {a.ID, deploykit.JobFilter{ServerID: &theirs.ServerID}, nil, 0},
+		"ZeroOrganization":     {deploykit.OrganizationID{}, deploykit.JobFilter{}, nil, 0},
+		"ZeroServer":           {a.ID, deploykit.JobFilter{ServerID: &deploykit.ServerID{}}, nil, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			jobs, n, err := s.FindJobs(ctx, tt.orgID, tt.filter)
+			if err != nil || n != tt.n {
+				t.Fatalf("n=%d, %v; want %d", n, err, tt.n)
+			}
+			mustJobIDs(t, jobs, tt.want...)
+		})
+	}
+}
+
 func TestJobService_FindRunningJobs(t *testing.T) {
 	t.Parallel()
 

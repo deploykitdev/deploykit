@@ -22,7 +22,7 @@ import (
 func TestServer_ReadTimeout(t *testing.T) {
 	t.Parallel()
 
-	s := NewServer(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, inmem.NewRateLimiter())
+	s := NewServer(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, inmem.NewRateLimiter())
 	s.Addr = "127.0.0.1:0"
 	s.ReadTimeout = 200 * time.Millisecond
 	if err := s.Open(); err != nil {

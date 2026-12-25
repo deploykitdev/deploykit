@@ -41,10 +41,10 @@ type Deployer struct {
 	catalog     CatalogService
 	apps        AppService
 	deployments DeploymentService
-	sender      *AppSender
+	sender      *ServerSender
 }
 
-func NewDeployer(catalog CatalogService, apps AppService, deployments DeploymentService, sender *AppSender) *Deployer {
+func NewDeployer(catalog CatalogService, apps AppService, deployments DeploymentService, sender *ServerSender) *Deployer {
 	return &Deployer{catalog: catalog, apps: apps, deployments: deployments, sender: sender}
 }
 

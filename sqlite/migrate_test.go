@@ -358,14 +358,14 @@ func TestDB_migrate_ServerAgents(t *testing.T) {
 	want := []*deploykit.Server{
 		{
 			ID: running, OrganizationID: orgA, ConnectionID: connA, Name: "web-1", Region: "fsn1", Size: "cx22",
-			Status: deploykit.ServerRunning, CloudID: "4711",
+			Status: deploykit.ServerRunning, CloudID: "4711", SecurityUpdates: true,
 			IPv4: netip.MustParseAddr("203.0.113.7"), IPv6: netip.MustParseAddr("2001:db8::1"),
 			CreatedAt: created, UpdatedAt: created,
 		},
 		{
 			ID: failed, OrganizationID: orgA, ConnectionID: connA, Name: "web-2", Region: "fsn1", Size: "cx22",
 			Status: deploykit.ServerFailed, Problem: &deploykit.Error{Code: deploykit.EINVALID, Text: "Refused."},
-			Attempts: 2, NextAttemptAt: next,
+			Attempts: 2, NextAttemptAt: next, SecurityUpdates: true,
 			CreatedAt: created, UpdatedAt: created,
 		},
 	}

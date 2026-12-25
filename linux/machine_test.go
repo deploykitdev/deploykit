@@ -167,12 +167,10 @@ func TestMachine_Put(t *testing.T) {
 
 func TestMachine_Info(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
 	m := linux.NewMachine()
-	m.OSRelease = filepath.Join(dir, "os-release")
-	m.KernelRelease = filepath.Join(dir, "osrelease")
-	os.WriteFile(m.OSRelease, []byte("NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04.5 LTS\"\n"), 0o644)
-	os.WriteFile(m.KernelRelease, []byte("6.8.0-51-generic\n"), 0o644)
+	m.Root = t.TempDir()
+	mustWriteUnder(t, m.Root, "etc/os-release", "NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04.5 LTS\"\n")
+	mustWriteUnder(t, m.Root, "proc/sys/kernel/osrelease", "6.8.0-51-generic\n")
 	m.DockerVersion = func(context.Context) (string, error) { return "29.1.0", nil }
 	info, err := m.Info(context.Background())
 	if err != nil {

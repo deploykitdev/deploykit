@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { ApiError, type AgentInfo, type AgentInstall, type Connection, type Provider, type Server, type ServerMetrics, type ServerOptions, type User } from "../api";
+import { ApiError, type AgentInfo, type AgentInstall, type BaselineReport, type Connection, type Provider, type Server, type ServerMetrics, type ServerOptions, type Upkeep, type User } from "../api";
 import { screenOrganization } from "../mocks/data";
 import { NewServerView } from "../pages/servers/NewServer";
 import { ServerView } from "../pages/servers/Server";
 import { ServersView } from "../pages/servers/Servers";
+import type { UpdatesRun } from "../pages/servers/useUpkeep";
 import type { Usage } from "../pages/servers/useUsage";
 import { ShellView } from "../pages/Shell";
 
@@ -23,10 +24,25 @@ const server = (id: string, name: string, minutes: number, s: Partial<Server>): 
   status: "ready",
   connected: true,
   attempts: 0,
+  securityUpdates: true,
   createdAt: ago(minutes),
   updatedAt: ago(minutes),
   ...s,
 });
+
+const kept = (item: BaselineReport["item"], r: Partial<BaselineReport> = {}): BaselineReport => ({ item, want: "on", state: "ok", since: ago(3 * 1440), ...r });
+const inOrder = [kept("docker"), kept("security_updates"), kept("time_sync")];
+const settingUp = [kept("docker", { state: "fixing" })];
+const withoutApt = [kept("docker"), kept("security_updates", { state: "unsupported" }), kept("time_sync")];
+const dockerFailure = `Err:3 https://download.docker.com/linux/ubuntu noble InRelease
+  Could not resolve 'download.docker.com'
+E: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?
+`;
+const dockerFailed = [
+  kept("docker", { state: "failed", problem: { code: "install_failed", message: "The server couldn't install it." }, output: dockerFailure, nextAttemptAt: ago(-16) }),
+  kept("security_updates", { want: "off" }),
+  kept("time_sync", { state: "not_needed" }),
+];
 
 const web1 = server("01mabt5jjjev4rjy9xrjq2nbq1", "web-1", 40 * 1440, {
   ipv4: "203.0.113.10",
@@ -35,6 +51,7 @@ const web1 = server("01mabt5jjjev4rjy9xrjq2nbq1", "web-1", 40 * 1440, {
   connectedAt: ago(3 * 1440 + 200),
   via: "direct",
   agentVersion: "0.4.1",
+  baseline: inOrder,
   carriers: [
     { carrier: "direct", available: true },
     { carrier: "ssh", available: true },
@@ -50,6 +67,8 @@ const db1 = server("01mabt5jjjev4rjy9xrjq2nbq2", "db-1", 12 * 1440, {
   connected: false,
   via: "ssh",
   agentVersion: "0.4.1",
+  securityUpdates: false,
+  baseline: inOrder,
   carriers: [
     { carrier: "direct", available: false, problem: { code: "conflict", message: "The agent can't reach deploykit's address." } },
     { carrier: "ssh", available: false, problem: { code: "conflict", message: "The server refused the connection on port 2222." } },
@@ -73,7 +92,8 @@ const failed = server("01mabt5jjjev4rjy9xrjq2nbq6", "worker-1", 30, {
   size: "cax11",
   problem: { code: "conflict", message: "Hetzner has no cax11 left in Helsinki right now." },
 });
-const servers = [web1, db1, web2, web3, edge1, failed];
+const web4 = server("01mabt5jjjev4rjy9xrjq2nbq7", "web-4", 2 * 1440, { ...web1, id: "srv_01mabt5jjjev4rjy9xrjq2nbq7", name: "web-4", securityUpdates: false, baseline: dockerFailed });
+const servers = [web1, web4, db1, web2, web3, edge1, failed];
 
 const join = "dkj_01mabt5jjjev4rjy9xrjq2nbq5.Q7ZA5JQ2W7XMBR4TNVK3HC6YDPN4BD";
 const install: AgentInstall = {
@@ -123,6 +143,99 @@ const liveReadings = Array.from({ length: 60 }, (_, i) => reading((59 - i) / 30,
 const usage: Usage = { readings: liveReadings, period: "live", updating: true, week, clockOffsetSeconds: 0 };
 const dayReadings = Array.from({ length: 1440 }, (_, i) => reading(1440 - i + 200, i, 31.2));
 const stoppedUsage: Usage = { readings: dayReadings, period: "day", updating: false };
+
+const updated = (name: string, installed: string | undefined, available: string, security = false) => ({ name, installed, available, security });
+const upkeep: Upkeep = {
+  rebootNeeded: true,
+  rebootPackages: ["linux-image-6.8.0-88-generic", "libc6"],
+  updates: {
+    checkedAt: ago(130),
+    packages: [
+      updated("base-files", "13ubuntu10.2", "13ubuntu10.3"),
+      updated("containerd.io", "2.1.4-1", "2.2.0-1"),
+      updated("curl", "8.5.0-2ubuntu10.6", "8.5.0-2ubuntu10.7", true),
+      updated("docker-ce", "5:28.5.1-1~ubuntu.24.04~noble", "5:29.0.2-1~ubuntu.24.04~noble"),
+      updated("libssl3t64", "3.0.13-0ubuntu3.5", "3.0.13-0ubuntu3.7", true),
+      updated("linux-image-6.8.0-90-generic", undefined, "6.8.0-90.91"),
+      updated("openssh-server", "1:9.6p1-3ubuntu13.13", "1:9.6p1-3ubuntu13.14", true),
+      updated("openssl", "3.0.13-0ubuntu3.5", "3.0.13-0ubuntu3.7", true),
+      updated("python3-urllib3", "2.0.7-1ubuntu0.2", "2.0.7-1ubuntu0.3", true),
+      updated("snapd", "2.71", "2.72"),
+      updated("systemd", "255.4-1ubuntu8.10", "255.4-1ubuntu8.11"),
+      updated("tzdata", "2025b-0ubuntu0.24.04.1", "2026c-0ubuntu0.24.04"),
+    ],
+  },
+  sshLogins: [
+    {
+      user: "root",
+      password: false,
+      keys: [
+        { type: "ssh-ed25519", fingerprint: "SHA256:9Qe1sVx0bT7kq2mWc4LhZr8yN5uJdFpA3iRoGgE6XtM", oneCommand: false, deploykit: true },
+        { type: "ssh-ed25519", fingerprint: "SHA256:mB4zT1yVq8Kc6WnXj2RfHs9pLd0GuEo7AaIi5kNtJxY", comment: "marta@macbook", oneCommand: false, deploykit: false },
+      ],
+    },
+    {
+      user: "deploykit",
+      password: false,
+      keys: [{ type: "ssh-ed25519", fingerprint: "SHA256:Tz7uYh2QeXb5vLkRj0Wn8MsCc4PfGdA1oIi9EgU3aKt", oneCommand: true, deploykit: true }],
+    },
+  ],
+  ports: [
+    { port: 22, process: "sshd" },
+    { port: 80, process: "docker-proxy" },
+    { port: 443, process: "docker-proxy" },
+  ],
+};
+const quietUpkeep: Upkeep = { ...upkeep, rebootNeeded: false, rebootPackages: [], updates: { ...upkeep.updates!, packages: [] } };
+const oldLists: Upkeep = { ...quietUpkeep, updates: { ...quietUpkeep.updates!, checkedAt: ago(40 * 1440) } };
+const exposedUpkeep: Upkeep = {
+  ...upkeep,
+  rebootNeeded: false,
+  rebootPackages: [],
+  sshLogins: [
+    {
+      user: "ubuntu",
+      password: true,
+      keys: [{ type: "ssh-rsa", fingerprint: "SHA256:Jw3bNn6TtRr9XxVv1LlPp4HhFfDdBb8ZzYyGg2CcMmK", oneCommand: false, deploykit: false }],
+    },
+  ],
+  ports: [...upkeep.ports!, { port: 5432, process: "postgres" }, { port: 8722, address: "10.0.0.4", process: "deploykit-agent" }],
+};
+const unreadUpkeep: Upkeep = { ...upkeep, rebootNeeded: false, rebootPackages: [], updates: null, sshLogins: null, ports: null };
+const run = (state: UpdatesRun["job"]["state"], began: number, ended: number | undefined, output: string): UpdatesRun => ({
+  job: { id: "job_01mabt5jjjev4rjy9xrjq2nbq1", serverId: web1.id, kind: "updates", state, outputOmitted: 0, createdAt: ago(began), endedAt: ended === undefined ? undefined : ago(ended) },
+  output,
+});
+const aptOutput = `Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease
+Get:2 http://security.ubuntu.com/ubuntu noble-security InRelease [126 kB]
+Fetched 126 kB in 1s (118 kB/s)
+Reading package lists...
+Building dependency tree...
+The following NEW packages will be installed:
+  linux-image-6.8.0-90-generic
+The following packages will be upgraded:
+  base-files containerd.io curl docker-ce libssl3t64 openssh-server openssl
+  python3-urllib3 snapd systemd tzdata
+11 upgraded, 1 newly installed, 0 to remove and 0 not upgraded.
+Preparing to unpack .../base-files_13ubuntu10.3_amd64.deb ...
+Unpacking base-files (13ubuntu10.3) over (13ubuntu10.2) ...
+Setting up base-files (13ubuntu10.3) ...
+Setting up libssl3t64:amd64 (3.0.13-0ubuntu3.7) ...
+`;
+const aptFailure = `Err:3 https://download.docker.com/linux/ubuntu noble InRelease
+  Could not resolve 'download.docker.com'
+W: Failed to fetch https://download.docker.com/linux/ubuntu/dists/noble/InRelease  Could not resolve 'download.docker.com'
+E: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?
+apt-get upgrade: exit status 100
+`;
+
+const aptOneRepositoryGone = `Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease
+Err:2 https://ppa.example.com noble Release
+  404  Not Found
+E: The repository 'https://ppa.example.com noble Release' does not have a Release file.
+Reading package lists...
+12 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+`;
 
 const unreachable = new ApiError(0, "Can't reach deploykit. Check your connection and try again.");
 
@@ -178,11 +291,37 @@ export function serverScreens(user: User): Record<string, { page: ReactNode; val
     "server-install-offline": { page: page({ server: edge1, connection: undefined, install: offline }) },
     "server-install-reload": { page: page({ server: edge1, connection: undefined }) },
     "server-install-expired": { page: page({ server: { ...edge1, joinExpiresAt: ago(5) }, connection: undefined, install }) },
+    "server-ready-docker-failed": { page: page({ server: web4, agent: { info: { ...info, docker: undefined } }, usage, upkeep: { report: quietUpkeep } }) },
+    "server-upkeep-docker-failed": { page: page({ place: "upkeep", server: web4, upkeep: { report: quietUpkeep } }) },
+    "server-upkeep-setting-up": { page: page({ place: "upkeep", server: { ...web1, baseline: settingUp }, upkeep: { report: quietUpkeep } }) },
+    "server-upkeep-without-apt": { page: page({ place: "upkeep", server: { ...web1, baseline: withoutApt }, upkeep: { report: { ...quietUpkeep, updates: null } } }) },
+    "server-upkeep-turning-off": { page: page({ place: "upkeep", server: { ...web1, securityUpdates: false }, upkeep: { report: quietUpkeep } }) },
+    "server-upkeep-before-baseline": { page: page({ place: "upkeep", server: { ...web1, baseline: [] }, upkeep: { report: upkeep } }) },
     "server-joined": {
-      page: page({ server: { ...edge1, status: "ready", connected: true, via: "direct", agentVersion: "0.5.0", connectedAt: ago(0.2) }, connection: undefined, joined: true }),
+      page: page({ server: { ...edge1, status: "ready", connected: true, via: "direct", agentVersion: "0.5.0", connectedAt: ago(0.2), baseline: settingUp }, connection: undefined, joined: true }),
     },
-    "server-ready": { page: page({ server: web1, agent: { info }, usage }) },
-    "server-ready-member": { page: page({ server: web1, agent: { info }, role: "member", usage }) },
+    "server-ready": { page: page({ server: web1, agent: { info }, usage, upkeep: { report: upkeep } }) },
+    "server-ready-member": { page: page({ server: web1, agent: { info }, role: "member", usage, upkeep: { report: quietUpkeep } }) },
+    "server-exposed": { page: page({ server: web1, agent: { info }, usage, upkeep: { report: exposedUpkeep } }) },
+    "server-rebooting": { page: page({ server: { ...web1, connected: false }, rebooting: true, usage: stoppedUsage }) },
+    "server-upkeep": { page: page({ place: "upkeep", server: web1, upkeep: { report: upkeep, run: run("succeeded", 9 * 1440, 9 * 1440 - 2, aptOutput) } }) },
+    "server-upkeep-quiet": { page: page({ place: "upkeep", server: web1, upkeep: { report: quietUpkeep, run: run("succeeded", 12, 10, aptOutput) } }) },
+    "server-old-lists": { page: page({ server: web1, agent: { info }, usage, upkeep: { report: { ...oldLists, sshLogins: null } } }) },
+    "server-upkeep-old-lists": { page: page({ place: "upkeep", server: web1, upkeep: { report: oldLists } }) },
+    "server-upkeep-warned": { page: page({ place: "upkeep", server: web1, upkeep: { report: quietUpkeep, run: run("succeeded", 12, 10, aptOneRepositoryGone) } }) },
+    "server-update-old-lists": { page: page({ place: "upkeep", server: web1, upkeep: { report: oldLists }, confirming: { server: web1, action: "update" } }) },
+    "server-upkeep-exposed": { page: page({ place: "upkeep", server: web1, upkeep: { report: exposedUpkeep } }) },
+    "server-upkeep-member": { page: page({ place: "upkeep", server: web1, role: "member", upkeep: { report: upkeep } }) },
+    "server-upkeep-installing": { page: page({ place: "upkeep", server: web1, upkeep: { report: upkeep, run: run("running", 0.8, undefined, aptOutput) } }) },
+    "server-upkeep-failed": { page: page({ place: "upkeep", server: web1, upkeep: { report: upkeep, run: run("failed", 5, 4, aptFailure) } }) },
+    "server-upkeep-unread": { page: page({ place: "upkeep", server: web1, upkeep: { report: unreadUpkeep } }) },
+    "server-upkeep-loading": { page: page({ place: "upkeep", server: web1 }) },
+    "server-upkeep-old-agent": {
+      page: page({ place: "upkeep", server: { ...web1, baseline: [] }, upkeep: { error: new ApiError(409, "The server's agent is too old to do this. Upgrade it first.") } }),
+    },
+    "server-upkeep-disconnected": { page: page({ place: "upkeep", server: db1, connection: undefined }) },
+    "server-update": { page: page({ place: "upkeep", server: web1, upkeep: { report: upkeep }, confirming: { server: web1, action: "update" } }) },
+    "server-reboot": { page: page({ place: "upkeep", server: web1, upkeep: { report: upkeep }, confirming: { server: web1, action: "reboot" } }) },
     "server-agent": { page: page({ place: "agent", server: web1, agent: { info } }) },
     "server-agent-disconnected": { page: page({ place: "agent", server: db1, connection: undefined }) },
     "server-disconnected": { page: page({ server: db1, connection: undefined, usage: stoppedUsage }) },

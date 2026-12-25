@@ -11,8 +11,9 @@ import (
 )
 
 var (
-	errChangeServers = deploykit.Errorf(deploykit.EFORBIDDEN, "Only owners and admins can make and delete servers.")
-	errChangeAgents  = deploykit.Errorf(deploykit.EFORBIDDEN, "Only owners and admins can install and upgrade agents.")
+	errChangeServers        = deploykit.Errorf(deploykit.EFORBIDDEN, "Only owners and admins can make and delete servers.")
+	errChangeServerSettings = deploykit.Errorf(deploykit.EFORBIDDEN, "Only owners and admins can change a server's settings.")
+	errChangeAgents         = deploykit.Errorf(deploykit.EFORBIDDEN, "Only owners and admins can install and upgrade agents.")
 )
 
 type CreateServerRequest struct {
@@ -23,12 +24,15 @@ type CreateServerRequest struct {
 	Address      string                 `json:"address,omitempty"`
 	SSHPort      *int                   `json:"sshPort,omitempty"`
 	ListenPort   *int                   `json:"listenPort,omitempty"`
+
+	SecurityUpdates *bool `json:"securityUpdates,omitempty"`
 }
 
 type ServerResponse struct {
 	*deploykit.Server
 	Connected bool                    `json:"connected"`
 	Carriers  []carrierResponse       `json:"carriers"`
+	Baseline  []BaselineResponse      `json:"baseline"`
 	Problem   *errorBody              `json:"problem,omitempty"`
 	Install   *deploykit.AgentInstall `json:"install,omitempty"`
 }
@@ -38,8 +42,30 @@ func newServerResponse(s *deploykit.Server) ServerResponse {
 		Server:    s,
 		Connected: !s.ConnectedAt.IsZero(),
 		Carriers:  newCarrierResponses(s.Carriers),
+		Baseline:  newBaselineResponses(s.Baseline),
 		Problem:   problemBody(s.Problem),
 	}
+}
+
+type BaselineResponse struct {
+	*deploykit.BaselineReport
+	Problem *baselineProblem `json:"problem,omitempty"`
+}
+
+type baselineProblem struct {
+	Code    deploykit.BaselineProblem `json:"code"`
+	Message deploykit.Text            `json:"message"`
+}
+
+func newBaselineResponses(reports []*deploykit.BaselineReport) []BaselineResponse {
+	resp := make([]BaselineResponse, len(reports))
+	for i, r := range reports {
+		resp[i].BaselineReport = r
+		if r.Problem != "" {
+			resp[i].Problem = &baselineProblem{Code: r.Problem, Message: r.Problem.Message()}
+		}
+	}
+	return resp
 }
 
 type carrierResponse struct {
@@ -100,6 +126,7 @@ func handleServerCreate(logger *slog.Logger, clouds deploykit.CloudService, agen
 		}
 
 		server := &deploykit.Server{ConnectionID: req.ConnectionID, Name: req.Name, Region: req.Region, Size: req.Size}
+		server.SecurityUpdates = req.SecurityUpdates == nil || *req.SecurityUpdates
 		brought := req.ConnectionID.IsZero()
 		if brought {
 			if err := setBrought(server, req.Address, req.SSHPort, req.ListenPort); err != nil {
@@ -239,6 +266,35 @@ func handleServerView(logger *slog.Logger, servers deploykit.ServerService) http
 			return
 		}
 		server, err := servers.FindServerByID(r.Context(), memberFromContext(r.Context()).OrganizationID, id)
+		if err != nil {
+			writeError(w, r, logger, err)
+			return
+		}
+		if err := encode(w, r, http.StatusOK, newServerResponse(server)); err != nil {
+			logger.ErrorContext(r.Context(), "encode response", "err", err)
+		}
+	})
+}
+
+func handleServerUpdate(logger *slog.Logger, clouds deploykit.CloudService) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		member := memberFromContext(r.Context())
+		if !deploykit.CanChangeServers(member) {
+			writeError(w, r, logger, errChangeServerSettings)
+			return
+		}
+		id, err := deploykit.ParseID[deploykit.Server](r.PathValue("server"))
+		if err != nil {
+			writeError(w, r, logger, err)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
+		change, err := decode[deploykit.ServerChange](w, r)
+		if err != nil {
+			writeError(w, r, logger, deploykit.Errorf(deploykit.EINVALID, "Invalid JSON body."))
+			return
+		}
+		server, err := clouds.ChangeServer(r.Context(), member.OrganizationID, id, change)
 		if err != nil {
 			writeError(w, r, logger, err)
 			return

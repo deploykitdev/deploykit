@@ -16,6 +16,7 @@ const server: Server = {
   status: "creating",
   connected: false,
   attempts: 0,
+  securityUpdates: true,
   createdAt: created,
   updatedAt: created,
 };
@@ -36,6 +37,10 @@ test("only a ready server with its agent connected is healthy", () => {
   const kind = (s: Partial<Server>, minutes = 1) => serverStatus({ ...server, ...s }, at(minutes)).kind;
   assert.equal(kind({ status: "ready", connected: true }), "healthy");
   assert.equal(kind({ status: "ready", connected: false }), "unreachable");
+  const docker = { item: "docker" as const, want: "on" as const, since: created };
+  assert.equal(kind({ status: "ready", connected: true, baseline: [{ ...docker, state: "fixing" }] }), "healthy");
+  assert.equal(kind({ status: "ready", connected: true, baseline: [{ ...docker, state: "failed" }] }), "warning");
+  assert.equal(kind({ status: "ready", connected: false, baseline: [{ ...docker, state: "failed" }] }), "unreachable");
   assert.equal(kind({ status: "running" }), "running");
   assert.equal(kind({ status: "running" }, 6), "warning");
   assert.equal(kind({ status: "running", connectionId: undefined }, 60), "queued");

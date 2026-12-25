@@ -39,6 +39,10 @@ An access token can't do this. Log in to the dashboard instead.
   in: http/middleware.go
   → An access token can't do this. Log in to the dashboard instead.
 
+An app on this server is running a task that can't be interrupted, such as a migration. Try again once it has finished.
+  in: ssh/upkeep.go
+  → An app on this server is running a task that can't be interrupted, such as a migration. Try again once it has finished.
+
 An earlier Match or Include in the server's sshd config overrides deploykit's.
   in: ssh/carrier.go
   → An earlier Match or Include in the server's sshd config overrides deploykit's.
@@ -415,6 +419,10 @@ Invalid or expired access token.
   in: http/middleware.go
   → Invalid or expired access token.
 
+It is installed, but the server couldn't start it.
+  in: baseline.go
+  → It is installed, but the server couldn't start it.
+
 It's turned off.
   in: ssh/carrier.go
   → It's turned off.
@@ -547,6 +555,10 @@ Only a failed server can be removed from deploykit.
   in: cloud.go
   → Only a failed server can be removed from deploykit.
 
+Only owners and admins can change a server's settings.
+  in: http/server.go
+  → Only owners and admins can change a server's settings.
+
 Only owners and admins can change connections.
   in: http/connection.go
   → Only owners and admins can change connections.
@@ -566,6 +578,10 @@ Only owners and admins can make and delete servers.
 Only owners and admins can remove apps.
   in: http/app.go
   → Only owners and admins can remove apps.
+
+Only owners and admins can update and reboot servers.
+  in: http/upkeep.go
+  → Only owners and admins can update and reboot servers.
 
 Only postgres takes extensions and a locale.
   in: template.go
@@ -638,6 +654,10 @@ Server not found.
 Session not found.
   in: sqlite/session.go
   → Session not found.
+
+Something is still running on this server. Try again once it has finished.
+  in: ssh/upkeep.go
+  → Something is still running on this server. Try again once it has finished.
 
 Something went wrong on the server.
   in: app.go
@@ -732,8 +752,20 @@ The server can't read the app's logs now. Check that Docker is running on it.
   → The server can't read the app's logs now. Check that Docker is running on it.
 
 The server couldn't be told what to run. deploykit keeps trying.
-  in: app_sender.go
+  in: server_sender.go
   → The server couldn't be told what to run. deploykit keeps trying.
+
+The server couldn't check it.
+  in: baseline.go
+  → The server couldn't check it.
+
+The server couldn't install it.
+  in: baseline.go
+  → The server couldn't install it.
+
+The server couldn't put it right.
+  in: baseline.go
+  → The server couldn't put it right.
 
 The server couldn't run the command.
   in: ssh/ops.go
@@ -743,13 +775,29 @@ The server didn't start in time.
   in: cloud.go
   → The server didn't start in time.
 
+The server doesn't follow the setting deploykit wrote.
+  in: baseline.go
+  → The server doesn't follow the setting deploykit wrote.
+
 The server has no record of the job.
   in: systemd/job.go
   → The server has no record of the job.
 
+The server is installing packages, and stopping that halfway could break it. Try again once it has finished.
+  in: ssh/upkeep.go
+  → The server is installing packages, and stopping that halfway could break it. Try again once it has finished.
+
+The server is installing packages.
+  in: linux/upkeep.go
+  → The server is installing packages.
+
 The server refused the file.
   in: ssh/ops.go
   → The server refused the file.
+
+The server stopped before it was done.
+  in: baseline.go
+  → The server stopped before it was done.
 
 The server was deleted at the provider.
   in: cloud.go
@@ -796,7 +844,7 @@ The server's agent refused its new build.
   → The server's agent refused its new build.
 
 The server's disk is full.
-  in: app.go
+  in: app.go, baseline.go
   → The server's disk is full.
 
 The server's sshd config has an error.
@@ -952,6 +1000,10 @@ Too many attempts. Try again in {seconds, plural, one {# second} other {# second
   seconds=1 → Too many attempts. Try again in 1 second.
   seconds=2 → Too many attempts. Try again in 2 seconds.
 
+Updates are already being installed on this server.
+  in: ssh/upkeep.go
+  → Updates are already being installed on this server.
+
 Use a JPEG, PNG or WebP picture.
   in: ximage/ximage.go
   → Use a JPEG, PNG or WebP picture.
@@ -1011,6 +1063,10 @@ Use a shorter password.
 Use a time such as 2026-12-22T09:30:00Z.
   in: http/metric.go
   → Use a time such as 2026-12-22T09:30:00Z.
+
+Use a whole number from {min} to {max}.
+  in: http/job.go
+  → Use a whole number from ‹min› to ‹max›.
 
 Use an IP address, or a hostname in lower case, without http:// or a port.
   in: app.go

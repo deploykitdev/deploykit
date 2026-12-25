@@ -4,6 +4,7 @@ import { OpenIcon } from "./icons";
 import { LogLines, type LogLine } from "./LogLines";
 import { StepIcon, stepTime, warningWord, type RunStep } from "./Pipeline";
 import { StatusLabel } from "./StatusLabel";
+import { t } from "../lang";
 
 export type LogFoldStep = RunStep & {
   lines: LogLine[];
@@ -76,7 +77,7 @@ export function LogFold({ steps, defaultOpen, className }: { steps: LogFoldStep[
                   {step.name}
                 </span>
                 <span className="flex shrink-0 items-center gap-3 text-xs text-muted tabular-nums">
-                  {count > 0 && <span>{count === 1 ? "1 line" : `${count.toLocaleString("en-GB")} lines`}</span>}
+                  {count > 0 && <span>{t("{n, plural, one {# line} other {# lines}}", { n: count })}</span>}
                   {step.warnings ? (
                     <StatusLabel kind="warning" size="sm">
                       {warningWord(step.warnings)}
@@ -92,7 +93,7 @@ export function LogFold({ steps, defaultOpen, className }: { steps: LogFoldStep[
                   lines={step.lines}
                   live={step.state === "running"}
                   follow={step.state === "running" || step.state === "failed"}
-                  aria-label={`${step.name} log`}
+                  aria-label={t("{step}, log", { step: step.name })}
                   className="max-h-80 border-t border-line"
                 />
               </div>

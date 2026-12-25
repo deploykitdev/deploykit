@@ -196,6 +196,19 @@ func (st *store) FindJobByID(_ context.Context, orgID deploykit.OrganizationID, 
 	return &c, nil
 }
 
+func (st *store) FindJobs(_ context.Context, orgID deploykit.OrganizationID, f deploykit.JobFilter) ([]*deploykit.Job, int, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var out []*deploykit.Job
+	for _, j := range st.jobs {
+		if j.OrganizationID == orgID && (f.ServerID == nil || *f.ServerID == j.ServerID) && (f.Kind == nil || *f.Kind == j.Kind) && (f.State == nil || *f.State == j.State) {
+			c := *j
+			out = append(out, &c)
+		}
+	}
+	return out, len(out), nil
+}
+
 func (st *store) FindRunningJobs(context.Context) ([]*deploykit.Job, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()

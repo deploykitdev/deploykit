@@ -428,3 +428,51 @@ func TestServer_BeforeAgents(t *testing.T) {
 		return mustDo(t, admin, http.MethodGet, serverURL, "").StatusCode == http.StatusNotFound
 	})
 }
+
+func TestServerSecurityUpdates(t *testing.T) {
+	t.Parallel()
+
+	o := startOrganizationWith(t, noEnv)
+	admin := mustLogIn(t, o.url, "ana@example.com", password)
+	servers := o.url + "/api/organizations/" + o.org.ID.String() + "/servers"
+	type response struct {
+		ID              deploykit.ServerID `json:"id"`
+		SecurityUpdates bool               `json:"securityUpdates"`
+		Baseline        []struct {
+			Item    string `json:"item"`
+			State   string `json:"state"`
+			Output  string `json:"output"`
+			Problem *struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"problem"`
+		} `json:"baseline"`
+	}
+	must := func(method, url, body string, want bool) response {
+		t.Helper()
+		var got response
+		mustDecode(t, mustDo(t, admin, method, url, body), &got)
+		if got.ID.IsZero() || got.SecurityUpdates != want || got.Baseline == nil {
+			t.Fatalf("%s %s: %+v, want security updates %v and a baseline that is a list", method, url, got, want)
+		}
+		return got
+	}
+
+	must(http.MethodPost, servers, `{"name":"web-1","securityUpdates":false}`, false)
+	server := must(http.MethodPost, servers, `{"name":"web-2"}`, true)
+	url := servers + "/" + server.ID.String()
+	must(http.MethodPatch, url, `{}`, true)
+	must(http.MethodPatch, url, `{"securityUpdates":false}`, false)
+	must(http.MethodGet, url, "", false)
+
+	if err := sqlite.NewServerAppService(o.db, nil).RecordBaseline(context.Background(), o.org.ID, server.ID, []*deploykit.BaselineReport{
+		{Item: deploykit.BaselineDocker, Want: deploykit.BaselineOn, State: deploykit.BaselineFailed, Since: time.Now(), Problem: deploykit.BaselineNoSpace, Output: "df"},
+		{Item: deploykit.BaselineTimeSync, Want: deploykit.BaselineOn, State: deploykit.BaselineOK, Since: time.Now()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := must(http.MethodGet, url, "", false).Baseline
+	if len(got) != 2 || got[0].State != "failed" || got[0].Output != "df" || got[0].Problem == nil || got[0].Problem.Code != "no_space" || got[0].Problem.Message != "The server's disk is full." || got[1].Problem != nil {
+		t.Errorf("baseline=%+v", got)
+	}
+}

@@ -30,7 +30,15 @@ type AgentService interface {
 
 	Upgrade(ctx context.Context, orgID OrganizationID, id ServerID) error
 
+	Upkeep(ctx context.Context, orgID OrganizationID, id ServerID) (*Upkeep, error)
+
+	InstallUpdates(ctx context.Context, orgID OrganizationID, id ServerID) (*Job, error)
+
+	Reboot(ctx context.Context, orgID OrganizationID, id ServerID) error
+
 	Apps(orgID OrganizationID, id ServerID) AppRunner
+
+	WatchBaseline(ctx context.Context, orgID OrganizationID, id ServerID, report func([]*BaselineReport) error) error
 }
 
 type AgentInstall struct {

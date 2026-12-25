@@ -176,8 +176,9 @@ func (d *serverDetails) print(t *terminal, o *organization, account, release str
 	add("Agent", describeAgent(d.ServerResponse, release))
 	if d.Agent != nil {
 		add("System", d.Agent.OS+", "+d.Agent.Arch)
-		add("Docker", d.Agent.Docker)
+		add("Docker", describeDocker(d.ServerResponse, d.Agent))
 	}
+	add("Updates", describeSecurityUpdates(d.ServerResponse))
 	if u := d.Usage; u != nil {
 		add("CPU", fmt.Sprintf("%.0f%% of %s", u.CPU*100, plural(u.Cores, "core")))
 		add("Memory", amountOf(u.MemoryUsed, u.MemoryTotal))
@@ -187,6 +188,13 @@ func (d *serverDetails) print(t *terminal, o *organization, account, release str
 		rows = rows[:len(rows)-1]
 	}
 	t.block(t.table(rows))
+
+	for _, r := range baselineFailures(d.ServerResponse) {
+		t.block(t.marked(caution("!"), "Deploykit couldn't "+baselineTask(r.Item, r.Want)+". "+sentence(printableLines(string(r.Problem.Message)))+", and it keeps trying"))
+		if r.Output != "" {
+			t.lines(muted(printableLines(r.Output)))
+		}
+	}
 
 	switch {
 	case d.Problem != nil:
@@ -204,6 +212,66 @@ func (d *serverDetails) print(t *terminal, o *organization, account, release str
 	case d.silent:
 		t.block(t.marked(caution("!"), "Its agent didn't answer, so its usage is missing"))
 	}
+}
+
+func baselineFailures(s *http.ServerResponse) []http.BaselineResponse {
+	var failures []http.BaselineResponse
+	for _, r := range s.Baseline {
+		if r.State == deploykit.BaselineFailed && r.Problem != nil && followsSetting(s, r) {
+			failures = append(failures, r)
+		}
+	}
+	return failures
+}
+
+func followsSetting(s *http.ServerResponse, r http.BaselineResponse) bool {
+	return deploykit.NewBaseline(s.Server)[r.Item] == r.Want
+}
+
+func findBaseline(s *http.ServerResponse, item deploykit.BaselineItem) (r http.BaselineResponse, found bool) {
+	i := slices.IndexFunc(s.Baseline, func(r http.BaselineResponse) bool { return r.Item == item })
+	if i < 0 {
+		return r, false
+	}
+	return s.Baseline[i], true
+}
+
+func describeDocker(s *http.ServerResponse, agent *deploykit.AgentInfo) string {
+	if r, found := findBaseline(s, deploykit.BaselineDocker); found && r.State == deploykit.BaselineFixing {
+		return "being set up"
+	}
+	return agent.Docker
+}
+
+func describeSecurityUpdates(s *http.ServerResponse) string {
+	r, found := findBaseline(s, deploykit.BaselineSecurityUpdates)
+	switch {
+	case !found:
+		return ""
+	case r.State == deploykit.BaselineUnsupported:
+		return "security updates can't be automatic on this system"
+	case followsSetting(s, r) && r.State == deploykit.BaselineOK && s.SecurityUpdates:
+		return "security updates install by themselves"
+	case followsSetting(s, r) && r.State == deploykit.BaselineOK:
+		return "security updates are up to you"
+	case s.SecurityUpdates:
+		return "security updates aren't automatic yet"
+	}
+	return "automatic security updates aren't off yet"
+}
+
+func baselineTask(item deploykit.BaselineItem, want deploykit.BaselineWant) string {
+	switch {
+	case item == deploykit.BaselineDocker:
+		return "keep Docker running"
+	case item == deploykit.BaselineSecurityUpdates && want == deploykit.BaselineOff:
+		return "turn automatic security updates off"
+	case item == deploykit.BaselineSecurityUpdates:
+		return "turn automatic security updates on"
+	case item == deploykit.BaselineTimeSync:
+		return "keep the clock right"
+	}
+	return "set the server up"
 }
 
 func describeAgent(s *http.ServerResponse, release string) string {
@@ -276,6 +344,9 @@ func serverStatus(s *http.ServerResponse) (mark, status string) {
 	case deploykit.ServerReady:
 		if !s.Connected {
 			return caution("!"), "Disconnected"
+		}
+		if len(baselineFailures(s)) > 0 {
+			return caution("!"), "Needs attention"
 		}
 		return good("✓"), "Ready"
 	case deploykit.ServerFailed:

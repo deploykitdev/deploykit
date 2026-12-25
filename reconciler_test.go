@@ -98,6 +98,20 @@ func TestReconciler(t *testing.T) {
 		mustReach(t, r, app, deploykit.AppRunning)
 	})
 
+	testReconciler(t, "WatchSaysAtOnceThatNothingRuns", func(t *testing.T, _ *fakeEngine, r *deploykit.Reconciler) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		errSeen := errors.New("seen")
+		if err := r.WatchApps(ctx, func(states []*deploykit.AppState) error {
+			if len(states) != 0 {
+				t.Errorf("states=%+v, want none", states)
+			}
+			return errSeen
+		}); !errors.Is(err, errSeen) {
+			t.Errorf("err=%v, want a first report without waiting for an app", err)
+		}
+	})
+
 	testReconciler(t, "ErrUnknownWant", func(t *testing.T, _ *fakeEngine, r *deploykit.Reconciler) {
 		app := newShop()
 		app.Want = ""

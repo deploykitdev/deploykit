@@ -12,6 +12,10 @@ type Machine interface {
 	Exec(ctx context.Context, argv []string, stdout, stderr io.Writer) (exitCode int, err error)
 
 	Put(ctx context.Context, upload *Upload) error
+
+	Upkeep(ctx context.Context) *Upkeep
+
+	Reboot(ctx context.Context) error
 }
 
 type JobRunner interface {

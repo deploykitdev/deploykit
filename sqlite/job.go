@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"github.com/deploykitdev/deploykit"
 )
@@ -28,6 +29,26 @@ func (s *JobService) FindJobByID(ctx context.Context, orgID deploykit.Organizati
 	return findJobByID(ctx, tx, orgID, id)
 }
 
+func (s *JobService) FindJobs(ctx context.Context, orgID deploykit.OrganizationID, filter deploykit.JobFilter) ([]*deploykit.Job, int, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+
+	where, args := []string{"organization_id = ?"}, []any{nullID(&orgID)}
+	if v := filter.ServerID; v != nil {
+		where, args = append(where, "server_id = ?"), append(args, nullID(v))
+	}
+	if v := filter.Kind; v != nil {
+		where, args = append(where, "kind = ?"), append(args, *v)
+	}
+	if v := filter.State; v != nil {
+		where, args = append(where, "state = ?"), append(args, *v)
+	}
+	return findJobs(ctx, tx, strings.Join(where, " AND ")+" ORDER BY id DESC "+formatLimitOffset(filter.Limit, filter.Offset), args...)
+}
+
 func (s *JobService) FindRunningJobs(ctx context.Context) ([]*deploykit.Job, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -35,7 +56,8 @@ func (s *JobService) FindRunningJobs(ctx context.Context) ([]*deploykit.Job, err
 	}
 	defer tx.Rollback()
 
-	return findJobs(ctx, tx, "state = ?", deploykit.JobRunning)
+	jobs, _, err := findJobs(ctx, tx, "state = ? ORDER BY id ASC", deploykit.JobRunning)
+	return jobs, err
 }
 
 func (s *JobService) CreateJob(ctx context.Context, orgID deploykit.OrganizationID, job *deploykit.Job) error {
@@ -102,12 +124,13 @@ func createJob(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, job 
 	job.ID = newID[deploykit.Job](tx)
 
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO jobs (id, organization_id, server_id, argv, state, exit_code, agent_key, started, output_len, output_omitted, created_at, ended_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO jobs (id, organization_id, server_id, kind, argv, state, exit_code, agent_key, started, output_len, output_omitted, created_at, ended_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		nullID(&job.ID),
 		nullID(&job.OrganizationID),
 		nullID(&job.ServerID),
+		job.Kind,
 		argv,
 		job.State,
 		nullInt(job.ExitCode),
@@ -123,19 +146,18 @@ func createJob(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, job 
 	return nil
 }
 
-func findJobs(ctx context.Context, tx *Tx, where string, args ...any) ([]*deploykit.Job, error) {
+func findJobs(ctx context.Context, tx *Tx, whereAndOrder string, args ...any) ([]*deploykit.Job, int, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, organization_id, server_id, argv, state, exit_code, agent_key, started, output_len, output_omitted, created_at, ended_at
+		SELECT id, organization_id, server_id, kind, argv, state, exit_code, agent_key, started, output_len, output_omitted, created_at, ended_at, COUNT(*) OVER()
 		FROM jobs
-		WHERE `+where+`
-		ORDER BY id ASC
-	`, args...)
+		WHERE `+whereAndOrder, args...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 
 	var jobs []*deploykit.Job
+	var n int
 	for rows.Next() {
 		var job deploykit.Job
 		var argv string
@@ -144,6 +166,7 @@ func findJobs(ctx context.Context, tx *Tx, where string, args ...any) ([]*deploy
 			nullID(&job.ID),
 			nullID(&job.OrganizationID),
 			nullID(&job.ServerID),
+			&job.Kind,
 			&argv,
 			&job.State,
 			&exitCode,
@@ -153,11 +176,12 @@ func findJobs(ctx context.Context, tx *Tx, where string, args ...any) ([]*deploy
 			&job.OutputOmitted,
 			(*NullTime)(&job.CreatedAt),
 			(*NullTime)(&job.EndedAt),
+			&n,
 		); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if job.Argv, err = decodeStrings(argv); err != nil {
-			return nil, fmt.Errorf("job %s: argv: %w", job.ID, err)
+			return nil, 0, fmt.Errorf("job %s: argv: %w", job.ID, err)
 		}
 		if exitCode.Valid {
 			code := int(exitCode.Int64)
@@ -166,13 +190,13 @@ func findJobs(ctx context.Context, tx *Tx, where string, args ...any) ([]*deploy
 		jobs = append(jobs, &job)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return jobs, nil
+	return jobs, n, nil
 }
 
 func findJobByID(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, id deploykit.JobID) (*deploykit.Job, error) {
-	jobs, err := findJobs(ctx, tx, "id = ? AND organization_id = ?", nullID(&id), nullID(&orgID))
+	jobs, _, err := findJobs(ctx, tx, "id = ? AND organization_id = ?", nullID(&id), nullID(&orgID))
 	if err != nil {
 		return nil, err
 	}

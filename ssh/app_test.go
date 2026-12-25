@@ -117,6 +117,20 @@ func TestAgentService_Apps_Watch(t *testing.T) {
 
 	waitFor(t, "the agent to end a watch nobody reads", func() bool { return !a.apps.isWatched() })
 
+	a.apps.states = nil
+	ctx, cancel := context.WithTimeout(t.Context(), hang)
+	defer cancel()
+	err = d.Apps(org, srv.ID).WatchApps(ctx, func(states []*deploykit.AppState) error {
+		if len(states) != 0 {
+			t.Errorf("states=%+v, want none", states)
+		}
+		return errEnough
+	})
+	if !errors.Is(err, errEnough) {
+		t.Errorf("err=%v, want a report at once from a server without apps", err)
+	}
+	waitFor(t, "that watch to end", func() bool { return !a.apps.isWatched() })
+
 	ended := make(chan error, 1)
 	go func() {
 		ended <- d.Apps(org, srv.ID).WatchApps(context.Background(), func([]*deploykit.AppState) error { return nil })

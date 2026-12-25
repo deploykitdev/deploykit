@@ -245,7 +245,7 @@ func TestDeployer_InstallApp_RealApps(t *testing.T) {
 			}
 		}
 
-		deployer := deploykit.NewDeployer(catalogOf(template), sqlite.NewAppService(db, sealer), sqlite.NewDeploymentService(db, sealer), deploykit.NewAppSender(nil, nil))
+		deployer := deploykit.NewDeployer(catalogOf(template), sqlite.NewAppService(db, sealer), sqlite.NewDeploymentService(db, sealer), deploykit.NewServerSender(nil, nil))
 		app, _, err := deployer.InstallApp(ctx, org.ID, user.ID, install)
 		if err != nil {
 			t.Errorf("%s: %v %v", slug, err, deploykit.ErrorFields(err))
@@ -508,7 +508,7 @@ func newInstalledWiki(t *testing.T) *installedWiki {
 	}
 	f.deployer = deploykit.NewDeployer(&mock.CatalogService{FindCatalogFn: func(context.Context) (*deploykit.Catalog, error) {
 		return f.catalog, nil
-	}}, sqlite.NewAppService(db, sealer), f.deployments, deploykit.NewAppSender(nil, nil))
+	}}, sqlite.NewAppService(db, sealer), f.deployments, deploykit.NewServerSender(nil, nil))
 
 	install := newWikiInstall()
 	install.ServerID = f.server.ID
@@ -609,7 +609,7 @@ func newDeployerFixture(template *deploykit.Template) *deployerFixture {
 			f.orgID, f.app, f.first, f.plan = orgID, app, first, plan
 			return f.err
 		},
-	}, nil, deploykit.NewAppSender(nil, nil))
+	}, nil, deploykit.NewServerSender(nil, nil))
 	return f
 }
 

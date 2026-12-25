@@ -2,8 +2,9 @@ import type { Server, ServerStatus } from "../../api.ts";
 import type { StatusKind } from "../../components/StatusLabel.tsx";
 import { t } from "../../lang/index.ts";
 import { agentGraceMs, agentOverdueSinceCreation, brought, upgradeFailed } from "./agent.ts";
+import { baselineFailures } from "./baseline.ts";
 
-export function serverStatus(s: Pick<Server, "status" | "connected" | "connectionId" | "createdAt">, now: Date): { kind: StatusKind; label: string } {
+export function serverStatus(s: Pick<Server, "status" | "connected" | "connectionId" | "createdAt" | "securityUpdates" | "baseline">, now: Date): { kind: StatusKind; label: string } {
   switch (s.status) {
     case "creating":
       return { kind: "running", label: t("Creating") };
@@ -14,7 +15,8 @@ export function serverStatus(s: Pick<Server, "status" | "connected" | "connectio
       if (agentOverdueSinceCreation(s, now)) return { kind: "warning", label: t("Agent not connected") };
       return { kind: "running", label: t("Installing the agent") };
     case "ready":
-      return s.connected ? { kind: "healthy", label: t("Ready") } : { kind: "unreachable", label: t("Disconnected") };
+      if (!s.connected) return { kind: "unreachable", label: t("Disconnected") };
+      return baselineFailures(s).length > 0 ? { kind: "warning", label: t("Needs attention") } : { kind: "healthy", label: t("Ready") };
     case "failed":
       return { kind: "error", label: t("Failed") };
     case "deleting":
@@ -41,6 +43,8 @@ export function serverNote(s: Server, now: Date): string | undefined {
   }
   if (agentOverdueSinceCreation(s, now)) return t("No agent within {n, plural, one {# minute} other {# minutes}} of creating it.", { n: agentGraceMs / 60_000 });
   if (s.status === "ready" && !s.connected) return t("deploykit keeps trying to reach its agent.");
+  const [failure] = baselineFailures(s);
+  if (failure) return failure;
   if (s.failedAgentVersion && upgradeFailed(s)) return t("Its agent couldn't be upgraded to {version}.", { version: s.failedAgentVersion });
   return undefined;
 }

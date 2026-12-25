@@ -195,6 +195,8 @@ type testAgent struct {
 	updater *fakeUpdater
 	metrics *fakeMetrics
 	apps    *fakeApps
+
+	baseline *fakeBaseline
 }
 
 func newAgent(t testing.TB, join string, edit func(*config)) *testAgent {
@@ -229,11 +231,11 @@ func newAgentAt(t testing.TB, p Paths, join string, edit func(*config)) *testAge
 }
 
 func agentOn(t testing.TB, p Paths, m *fakeMachine, j *fakeJobs, u *fakeUpdater) *testAgent {
-	metrics, apps := &fakeMetrics{}, &fakeApps{}
-	a := NewAgent(p, "0.0.1-test", m, j, u, metrics, apps)
+	metrics, apps, baseline := &fakeMetrics{}, &fakeApps{}, &fakeBaseline{}
+	a := NewAgent(p, "0.0.1-test", m, j, u, metrics, apps, baseline)
 	a.Logger = testLogger(t)
 	a.HandshakeTimeout, a.listenHelloTimeout = noTimeout, noTimeout
-	return &testAgent{Agent: a, paths: p, machine: m, jobs: j, updater: u, metrics: metrics, apps: apps}
+	return &testAgent{Agent: a, paths: p, machine: m, jobs: j, updater: u, metrics: metrics, apps: apps, baseline: baseline}
 }
 
 func (a *testAgent) run(t testing.TB) (stop func()) {
@@ -361,6 +363,27 @@ type fakeMachine struct {
 	execs [][]string
 
 	putErr func(path string) error
+
+	upkeep    *deploykit.Upkeep
+	rebootErr error
+	reboots   int
+}
+
+func (m *fakeMachine) Upkeep(context.Context) *deploykit.Upkeep { return m.upkeep }
+
+func (m *fakeMachine) Reboot(context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.rebootErr == nil {
+		m.reboots++
+	}
+	return m.rebootErr
+}
+
+func (m *fakeMachine) rebootCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.reboots
 }
 
 func (m *fakeMachine) Info(context.Context) (*deploykit.AgentInfo, error) {
@@ -694,4 +717,41 @@ func (f *fakeApps) FollowLogs(ctx context.Context, id deploykit.AppID, filter de
 	}
 	<-ctx.Done()
 	return ctx.Err()
+}
+
+type fakeBaseline struct {
+	mu      sync.Mutex
+	applied []deploykit.Baseline
+	err     error
+	fixing  bool
+	reports []*deploykit.BaselineReport
+}
+
+func (f *fakeBaseline) ApplyBaseline(baseline deploykit.Baseline) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err == nil {
+		f.applied = append(f.applied, baseline)
+	}
+	return f.err
+}
+
+func (f *fakeBaseline) WatchBaseline(ctx context.Context, report func([]*deploykit.BaselineReport) error) error {
+	if err := report(f.reports); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (f *fakeBaseline) IsFixing() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.fixing
+}
+
+func (f *fakeBaseline) set(change func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change()
 }

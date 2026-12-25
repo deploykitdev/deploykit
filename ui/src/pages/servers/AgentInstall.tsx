@@ -107,7 +107,7 @@ function InstallSteps({ server, install, expires, now, defaultWay }: { server: S
           </Alert>
         )}
         <p className="text-ui text-fg">
-          <MonoText>{t("Run this on {name} as root. It installs Docker and the agent, which then connects to deploykit.", { name: mono(server.name) })}</MonoText>
+          <MonoText>{t("Run this on {name} as root. It installs the agent, which then connects to deploykit.", { name: mono(server.name) })}</MonoText>
         </p>
         <div className="flex flex-col gap-1.5">
           <Segmented aria-label={t("How to install")} options={ways} value={shown} onValueChange={setWay} className="self-start" />
@@ -126,6 +126,11 @@ function InstallSteps({ server, install, expires, now, defaultWay }: { server: S
                 : t("Paste it as the user data when you create the server, and it installs the agent on first boot.")}
           </p>
         </div>
+        <p className="text-ui text-muted">
+          {server.securityUpdates
+            ? t("From then on, deploykit keeps Docker running, the clock right and security updates installing on their own.")
+            : t("From then on, deploykit keeps Docker running and the clock right. Security updates are up to you.")}
+        </p>
       </div>
       <div className="flex h-11 items-center gap-2 rounded-b-[7px] border-t border-line bg-page px-4 sm:px-5 max-sm:rounded-none" role="status">
         <StatusLabel kind="running">{t("Waiting for the agent…")}</StatusLabel>
