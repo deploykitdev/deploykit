@@ -16,6 +16,8 @@ import (
 
 const MaxAppNameLen = 100
 
+const chooseHostPort Text = "Choose a port on the server."
+
 type App struct {
 	ID             AppID          `json:"id"`
 	OrganizationID OrganizationID `json:"organizationId"`
@@ -89,7 +91,7 @@ func (a *App) validateAddresses(v *Invalid) {
 			v.Add(field+".protocol", FieldInvalid, "Use tcp or udp.")
 		}
 		if p.HostPort == 0 {
-			v.Add(field+".hostPort", FieldRequired, "Choose a port on the server.")
+			v.Add(field+".hostPort", FieldRequired, chooseHostPort)
 			continue
 		}
 		validatePort(v, field+".hostPort", p.HostPort)
@@ -107,9 +109,16 @@ func (d AppDomain) ThroughProxy() bool { return d.HostPort == 0 }
 
 func (d AppDomain) URL() string {
 	if d.ThroughProxy() {
-		return "https://" + d.Host
+		return d.scheme() + "://" + d.Host
 	}
-	return "http://" + net.JoinHostPort(d.Host, strconv.Itoa(d.HostPort))
+	return d.scheme() + "://" + net.JoinHostPort(d.Host, strconv.Itoa(d.HostPort))
+}
+
+func (d AppDomain) scheme() string {
+	if d.ThroughProxy() {
+		return "https"
+	}
+	return "http"
 }
 
 func (d AppDomain) validateHost(v *Invalid, field string) {

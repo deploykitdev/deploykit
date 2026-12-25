@@ -214,8 +214,9 @@ A server is told what should run and keeps it running. `AppRunner` is what deplo
 
 ## Apps
 
-An `App` is something an organization runs on one of its servers. Its newest `Deployment` is the current one. The records and their storage are built (`AppService`, `DeploymentService`, and `ServerAppService` for what a server is sent and reports). The API, the installer and the sender aren't yet.
+An `App` is something an organization runs on one of its servers. Its newest `Deployment` is the current one. The records and their storage are built (`AppService`, `DeploymentService`, and `ServerAppService` for what a server is sent and reports). `Deployer` makes both from a catalog entry. The API and the sender aren't built yet, nor are changing an installed app's settings and rolling back.
 
+- **`Deployer` is the one way to deploy:** it turns a catalog entry and what a person filled in (`AppInstall`) into an app, its first deployment and the plan, and storage saves all three at once. Every problem comes back at once, under the form's own keys (`domains.web.hostPort`, `answers.TITLE`). A domain without a port is refused until there is a proxy to serve it.
 - **Its server never changes,** since its data is in volumes there. A server with apps can't be deleted, and is refused before it is marked as deleting, or the provider would delete the machine first.
 - **Its name is free text, unique in its organization,** so `deployctl` can find it by name.
 - **Each domain its entry declares is reached one of two ways** (`AppDomain`): through the server's proxy, at a hostname with HTTPS, or straight at a port of the server over plain HTTP, for home networks and Tailscale. `Host` is what people type in both cases, since a brought server may have no address on record, or be reached by another name. `domains.<name>.url` is made from it on every deployment, so moving an app from a port to a domain is a deployment.

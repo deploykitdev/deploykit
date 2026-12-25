@@ -6,6 +6,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/deploykitdev/deploykit"
@@ -56,6 +57,8 @@ func TestTemplate_CompleteAnswers(t *testing.T) {
 		{Name: "COLOR", Ask: &deploykit.TemplateQuestion{Default: "blue", Options: []deploykit.TemplateOption{{Value: "red"}, {Value: "blue"}}}},
 		{Name: "FOOTER", Ask: &deploykit.TemplateQuestion{Optional: true}},
 		{Name: "URL", From: "domains.web.url"},
+		{Name: "EMAIL", Ask: &deploykit.TemplateQuestion{Type: deploykit.QuestionEmail, Optional: true}},
+		{Name: "LIMIT", Ask: &deploykit.TemplateQuestion{Type: deploykit.QuestionNumber, Optional: true}},
 	}}
 
 	t.Run("OK", func(t *testing.T) {
@@ -84,6 +87,26 @@ func TestTemplate_CompleteAnswers(t *testing.T) {
 			t.Fatalf("fields=%v, want %v", got, want)
 		}
 	})
+
+	for _, tt := range []struct{ name, answer, code string }{
+		{"EMAIL", "jo@example.com", ""},
+		{"EMAIL", "jo", deploykit.FieldInvalid},
+		{"LIMIT", "10", ""},
+		{"LIMIT", "-0.5", ""},
+		{"LIMIT", "ten", deploykit.FieldInvalid},
+		{"LIMIT", "1e9", deploykit.FieldInvalid},
+		{"FOOTER", strings.Repeat("é", deploykit.MaxTemplateAnswerLen), ""},
+		{"FOOTER", strings.Repeat("é", deploykit.MaxTemplateAnswerLen+1), deploykit.FieldTooLong},
+	} {
+		_, err := template.CompleteAnswers(map[string]string{"TITLE": "Mine", tt.name: tt.answer})
+		code := ""
+		if fields := deploykit.ErrorFields(err); len(fields) > 0 {
+			code = fields[0].Code
+		}
+		if code != tt.code {
+			t.Errorf("%s=%.20q: %q, want %q", tt.name, tt.answer, code, tt.code)
+		}
+	}
 }
 
 func TestTemplate_NewValues(t *testing.T) {

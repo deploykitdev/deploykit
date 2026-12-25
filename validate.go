@@ -108,6 +108,14 @@ func (v *Invalid) Merge(err error) {
 	v.fields = append(v.fields, e.Fields...)
 }
 
+func (v *Invalid) MergeUnder(parent string, err error) {
+	from := len(v.fields)
+	v.Merge(err)
+	for i := range v.fields[from:] {
+		v.fields[from+i].Field = parent + "." + v.fields[from+i].Field
+	}
+}
+
 // Err returns what was collected as an EINVALID error with Fields, or
 // nil if nothing was.
 func (v *Invalid) Err() error {

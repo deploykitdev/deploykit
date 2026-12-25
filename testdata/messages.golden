@@ -96,7 +96,7 @@ Choose a date in the future.
   → Choose a date in the future.
 
 Choose a port on the server.
-  in: app.go
+  in: app.go, deployer.go
   → Choose a port on the server.
 
 Choose a provider this install can connect to.
@@ -215,6 +215,10 @@ Enter a name.
   in: organization.go, user.go
   → Enter a name.
 
+Enter a number.
+  in: template.go
+  → Enter a number.
+
 Enter a password.
   in: password.go
   → Enter a password.
@@ -244,7 +248,7 @@ Enter an amount such as 512MB or 2GB.
   → Enter an amount such as 512MB or 2GB.
 
 Enter an email address, like you@company.com.
-  in: user.go
+  in: template.go, user.go
   → Enter an email address, like you@company.com.
 
 Enter an email address.
@@ -474,6 +478,14 @@ Name a variable that deploykit generates.
 Name a volume in compose.yaml.
   in: catalog/template.go
   → Name a volume in compose.yaml.
+
+Name each of the app's domains once, as its catalog entry does.
+  in: deployer.go
+  → Name each of the app's domains once, as its catalog entry does.
+
+Name each of the app's ports once, as its catalog entry does.
+  in: deployer.go
+  → Name each of the app's ports once, as its catalog entry does.
 
 Name one of the app's domains.
   in: template.go
@@ -835,6 +847,10 @@ This login was refused or has expired. Log in again.
   in: sqlite/device_login.go
   → This login was refused or has expired. Log in again.
 
+This port uses {protocol}.
+  in: deployer.go
+  → This port uses ‹protocol›.
+
 This request has no access token to delete.
   in: http/token.go
   → This request has no access token to delete.
@@ -981,6 +997,10 @@ Use the condition service_healthy, service_started or service_completed_successf
 Use the condition service_healthy, since this service keeps running.
   in: template.go
   → Use the condition service_healthy, since this service keeps running.
+
+Use {port}. The app works on no other port.
+  in: deployer.go
+  → Use ‹port›. The app works on no other port.
 
 User not found.
   in: sqlite/user.go

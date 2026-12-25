@@ -1,0 +1,48 @@
+package mock
+
+import (
+	"context"
+
+	"github.com/deploykitdev/deploykit"
+)
+
+var (
+	_ deploykit.AppService     = (*AppService)(nil)
+	_ deploykit.CatalogService = (*CatalogService)(nil)
+)
+
+type AppService struct {
+	FindAppByIDFn func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.AppID) (*deploykit.App, error)
+	FindAppsFn    func(ctx context.Context, orgID deploykit.OrganizationID, filter deploykit.AppFilter) ([]*deploykit.App, int, error)
+	CreateAppFn   func(ctx context.Context, orgID deploykit.OrganizationID, app *deploykit.App, first *deploykit.Deployment, plan *deploykit.DeploymentPlan) error
+	UpdateAppFn   func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.AppID, upd deploykit.AppUpdate) (*deploykit.App, error)
+	ForgetAppFn   func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.AppID) error
+}
+
+func (s *AppService) FindAppByID(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.AppID) (*deploykit.App, error) {
+	return s.FindAppByIDFn(ctx, orgID, id)
+}
+
+func (s *AppService) FindApps(ctx context.Context, orgID deploykit.OrganizationID, filter deploykit.AppFilter) ([]*deploykit.App, int, error) {
+	return s.FindAppsFn(ctx, orgID, filter)
+}
+
+func (s *AppService) CreateApp(ctx context.Context, orgID deploykit.OrganizationID, app *deploykit.App, first *deploykit.Deployment, plan *deploykit.DeploymentPlan) error {
+	return s.CreateAppFn(ctx, orgID, app, first, plan)
+}
+
+func (s *AppService) UpdateApp(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.AppID, upd deploykit.AppUpdate) (*deploykit.App, error) {
+	return s.UpdateAppFn(ctx, orgID, id, upd)
+}
+
+func (s *AppService) ForgetApp(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.AppID) error {
+	return s.ForgetAppFn(ctx, orgID, id)
+}
+
+type CatalogService struct {
+	FindCatalogFn func(ctx context.Context) (*deploykit.Catalog, error)
+}
+
+func (s *CatalogService) FindCatalog(ctx context.Context) (*deploykit.Catalog, error) {
+	return s.FindCatalogFn(ctx)
+}

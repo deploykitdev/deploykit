@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -421,8 +421,8 @@ func deleteTrial(ctx context.Context, engine *docker.Engine, id deploykit.AppID)
 }
 
 func (a *trial) newFacts() ([]deploykit.PortSpec, error) {
-	a.facts = map[string]string{}
-	var ports []deploykit.PortSpec
+	var domains []deploykit.AppDomain
+	var ports []deploykit.AppPort
 	var holding []io.Closer
 	defer func() {
 		for _, c := range holding {
@@ -452,29 +452,25 @@ func (a *trial) newFacts() ([]deploykit.PortSpec, error) {
 		if err != nil {
 			return nil, fmt.Errorf("the app needs %s port %d on this computer: %w", p.Protocol, wanted, err)
 		}
-		a.facts["ports."+p.Name+".port"] = strconv.Itoa(port)
-		ports = append(ports, deploykit.PortSpec{Container: p.Container, Port: p.Port, Protocol: p.Protocol, HostIP: loopback, HostPort: port})
+		ports = append(ports, deploykit.AppPort{Name: p.Name, Protocol: p.Protocol, HostPort: port})
 	}
 	for _, d := range a.template.Domains {
 		port, err := hold(deploykit.ProtocolTCP, 0)
 		if err != nil {
 			return nil, err
 		}
-		a.facts["domains."+d.Name+".host"] = "localhost"
-		a.facts["domains."+d.Name+".scheme"] = "http"
-		a.facts["domains."+d.Name+".url"] = "http://" + net.JoinHostPort("localhost", strconv.Itoa(port))
-		ports = append(ports, deploykit.PortSpec{Container: d.Container, Port: d.Port, Protocol: deploykit.ProtocolTCP, HostIP: loopback, HostPort: port})
+		domains = append(domains, deploykit.AppDomain{Name: d.Name, Host: "localhost", HostPort: port})
 	}
+	facts, published := a.template.Publish(domains, ports, loopback)
 	for _, n := range a.template.Needs {
 		port := unusualMySQLPort
 		if n.Engine == deploykit.EnginePostgres {
 			port = unusualPostgresPort
 		}
-		for name, value := range n.NewFacts(port) {
-			a.facts[name] = value
-		}
+		maps.Copy(facts, n.NewFacts(port))
 	}
-	return ports, nil
+	a.facts = facts
+	return published, nil
 }
 
 func listen(protocol deploykit.Protocol, port int) (io.Closer, net.Addr, error) {

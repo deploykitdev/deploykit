@@ -5,10 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"maps"
+	"net/netip"
 	"net/url"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,6 +24,7 @@ const (
 	MaxTemplateFilesLen    = 1 << 20
 	MinTemplateSecretBytes = 16
 	MaxTemplateSecretBytes = 1024
+	MaxTemplateAnswerLen   = 8 << 10
 )
 
 const (
@@ -277,6 +280,7 @@ var (
 	fileRefOrEscape  = regexp.MustCompile(`\$?\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 	envRefOrEscape   = regexp.MustCompile(`\$\$|\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
 	databaseVersion  = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
+	answerNumber     = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 	databaseLocale   = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 )
 
@@ -669,6 +673,7 @@ func (t *Template) CompleteAnswers(given map[string]string) (map[string]string, 
 		if len(x.Ask.Options) > 0 && !x.Ask.hasOption(answer) {
 			v.Add(x.Name, FieldInvalid, "Choose one of the options.")
 		}
+		x.Ask.validateAnswer(&v, x.Name, answer)
 		answers[x.Name] = answer
 	}
 	for _, name := range slices.Sorted(maps.Keys(given)) {
@@ -680,6 +685,44 @@ func (t *Template) CompleteAnswers(given map[string]string) (map[string]string, 
 		return nil, err
 	}
 	return answers, nil
+}
+
+func (q *TemplateQuestion) validateAnswer(v *Invalid, field, answer string) {
+	v.MaxRunes(field, answer, MaxTemplateAnswerLen)
+	switch q.Type {
+	case QuestionEmail:
+		v.Email(field, answer, "Enter an email address, like you@company.com.")
+	case QuestionNumber:
+		if !answerNumber.MatchString(answer) {
+			v.Add(field, FieldInvalid, "Enter a number.")
+		}
+	}
+}
+
+func (t *Template) Publish(domains []AppDomain, ports []AppPort, on netip.Addr) (facts map[string]string, published []PortSpec) {
+	facts = map[string]string{}
+	for _, d := range domains {
+		field := "domains." + d.Name
+		facts[field+".url"], facts[field+".host"], facts[field+".scheme"] = d.URL(), d.Host, d.scheme()
+	}
+	for _, p := range ports {
+		facts["ports."+p.Name+".port"] = strconv.Itoa(p.HostPort)
+	}
+	for _, x := range t.Domains {
+		for _, d := range domains {
+			if d.Name == x.Name && !d.ThroughProxy() {
+				published = append(published, PortSpec{Container: x.Container, Port: x.Port, Protocol: ProtocolTCP, HostIP: on, HostPort: d.HostPort})
+			}
+		}
+	}
+	for _, x := range t.Ports {
+		for _, p := range ports {
+			if p.Name == x.Name {
+				published = append(published, PortSpec{Container: x.Container, Port: x.Port, Protocol: x.Protocol, HostIP: on, HostPort: p.HostPort})
+			}
+		}
+	}
+	return facts, published
 }
 
 func (t *Template) NewValues(facts, answers, keptSecrets map[string]string) (values, secrets map[string]string) {
