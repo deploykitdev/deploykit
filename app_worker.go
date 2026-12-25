@@ -11,6 +11,7 @@ import (
 
 type appWorker struct {
 	r       *Reconciler
+	engine  *changeCounter
 	id      AppID
 	wakeups chan struct{}
 
@@ -23,6 +24,13 @@ type appWorker struct {
 	recordUnsaved bool
 	waitingSince  time.Time
 	pullFailedAt  time.Time
+
+	hashedSpec *AppSpec
+	hashes     map[string]string
+}
+
+func newAppWorker(r *Reconciler, app *AppSpec) *appWorker {
+	return &appWorker{r: r, engine: &changeCounter{ContainerEngine: r.engine}, id: app.AppID, spec: app, wakeups: make(chan struct{}, 1)}
 }
 
 func (w *appWorker) wakeUp() {
@@ -136,11 +144,11 @@ func (w *appWorker) remove(ctx context.Context, spec *AppSpec) (*AppState, time.
 	if err := w.deleteAll(ctx, found); err != nil {
 		return nil, 0, err
 	}
-	if err := w.r.engine.DeleteNetworkAndFiles(ctx, spec.AppID); err != nil {
+	if err := w.engine.DeleteNetworkAndFiles(ctx, spec.AppID); err != nil {
 		return nil, 0, fmt.Errorf("delete network and files: %w", err)
 	}
 	if spec.DeleteVolumes {
-		if err := w.r.engine.DeleteVolumes(ctx, spec.AppID); err != nil {
+		if err := w.engine.DeleteVolumes(ctx, spec.AppID); err != nil {
 			return nil, 0, fmt.Errorf("delete volumes: %w", err)
 		}
 	}
@@ -211,7 +219,7 @@ func (w *appWorker) keepLive(ctx context.Context, v *appView) (*AppState, time.D
 	if err != nil {
 		return nil, 0, err
 	}
-	if v, err = w.look(ctx, v.spec); err != nil {
+	if v, err = w.lookAgainIfChanged(ctx, v); err != nil {
 		return nil, 0, err
 	}
 	if refused == nil && v.allReady() {
@@ -224,7 +232,7 @@ func (w *appWorker) keepLive(ctx context.Context, v *appView) (*AppState, time.D
 }
 
 func (w *appWorker) findContainers(ctx context.Context) ([]*Container, error) {
-	found, err := w.r.engine.FindContainers(ctx, w.id)
+	found, err := w.engine.FindContainers(ctx, w.id)
 	if err != nil {
 		return nil, fmt.Errorf("find containers: %w", err)
 	}
@@ -233,11 +241,28 @@ func (w *appWorker) findContainers(ctx context.Context) ([]*Container, error) {
 }
 
 func (w *appWorker) look(ctx context.Context, spec *AppSpec) (*appView, error) {
+	changes := w.engine.changes.Load()
 	found, err := w.findContainers(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return newAppView(spec, found, w.record, w.r.MinUptime), nil
+	v := newAppView(spec, found, w.hashesOf(spec), w.record, w.r.MinUptime)
+	v.changesSeen = changes
+	return v, nil
+}
+
+func (w *appWorker) lookAgainIfChanged(ctx context.Context, v *appView) (*appView, error) {
+	if v.changesSeen == w.engine.changes.Load() {
+		return v, nil
+	}
+	return w.look(ctx, v.spec)
+}
+
+func (w *appWorker) hashesOf(spec *AppSpec) map[string]string {
+	if w.hashedSpec != spec {
+		w.hashedSpec, w.hashes = spec, spec.containerHashes()
+	}
+	return w.hashes
 }
 
 func (w *appWorker) restartClock() {
@@ -305,7 +330,7 @@ func (w *appWorker) forgetBegun(c *Container) {
 }
 
 func (w *appWorker) stopContainer(ctx context.Context, c *Container) error {
-	if err := w.r.engine.StopContainer(ctx, c, w.r.StopTimeout); err != nil {
+	if err := w.engine.StopContainer(ctx, c, w.r.StopTimeout); err != nil {
 		return fmt.Errorf("stop %s: %w", c.Name, err)
 	}
 	c.Status = ContainerExited
@@ -333,7 +358,7 @@ func (w *appWorker) stopAll(ctx context.Context, spec *AppSpec, containers []*Co
 
 func (w *appWorker) deleteAll(ctx context.Context, containers []*Container) error {
 	return inParallel(containers, func(c *Container) error {
-		if err := w.r.engine.DeleteContainer(ctx, c); err != nil {
+		if err := w.engine.DeleteContainer(ctx, c); err != nil {
 			return fmt.Errorf("delete %s: %w", c.Name, err)
 		}
 		return nil

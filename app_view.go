@@ -10,12 +10,14 @@ type appView struct {
 	current   map[string]*Container
 	notInSpec []*Container
 	minUptime time.Duration
+
+	changesSeen int64
 }
 
-func newAppView(spec *AppSpec, found []*Container, record *AppRecord, minUptime time.Duration) *appView {
+func newAppView(spec *AppSpec, found []*Container, hashes map[string]string, record *AppRecord, minUptime time.Duration) *appView {
 	v := &appView{spec: spec, current: map[string]*Container{}, minUptime: minUptime}
 	for _, c := range found {
-		if x := spec.Container(c.Name); x != nil && v.current[c.Name] == nil && c.Hash == spec.ContainerHash(x) {
+		if hash, wanted := hashes[c.Name]; wanted && v.current[c.Name] == nil && c.Hash == hash {
 			v.current[c.Name] = c
 			continue
 		}
@@ -26,7 +28,7 @@ func newAppView(spec *AppSpec, found []*Container, record *AppRecord, minUptime 
 		if !c.RunOnce || v.current[c.Name] != nil {
 			continue
 		}
-		switch hash := spec.ContainerHash(c); {
+		switch hash := hashes[c.Name]; {
 		case slices.Contains(record.Done, hash):
 			v.current[c.Name] = goneContainer(spec, c.Name, hash, new(0))
 		case slices.Contains(record.Begun, hash):

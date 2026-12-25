@@ -63,14 +63,14 @@ func (r *AppRecord) stageOf(id DeploymentID) deploymentStage {
 }
 
 func newLiveRecord(spec *AppSpec) *AppRecord {
-	record := &AppRecord{Live: spec.DeploymentID, Good: map[string]string{}}
+	record, hashes := &AppRecord{Live: spec.DeploymentID, Good: map[string]string{}}, spec.containerHashes()
 	for i := range spec.Containers {
 		c := &spec.Containers[i]
 		if c.RunOnce {
-			record.Done = append(record.Done, spec.ContainerHash(c))
+			record.Done = append(record.Done, hashes[c.Name])
 			continue
 		}
-		record.Good[c.Name] = spec.ContainerHash(c)
+		record.Good[c.Name] = hashes[c.Name]
 		record.GoodVolumes = append(record.GoodVolumes, c.writableVolumes()...)
 	}
 	return record

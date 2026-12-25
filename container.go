@@ -134,3 +134,12 @@ func (a *AppSpec) ContainerHash(c *TemplateContainer) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
 }
+
+func (a *AppSpec) containerHashes() map[string]string {
+	hashes := make(map[string]string, len(a.Containers))
+	for i := range a.Containers {
+		c := &a.Containers[i]
+		hashes[c.Name] = a.ContainerHash(c)
+	}
+	return hashes
+}
