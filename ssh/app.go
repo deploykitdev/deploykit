@@ -1,10 +1,10 @@
 package ssh
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -53,9 +53,9 @@ func (r *serverApps) Apply(ctx context.Context, spec *deploykit.ServerSpec) erro
 }
 
 func (r *serverApps) WatchApps(ctx context.Context, report func([]*deploykit.AppState) error) error {
-	return r.call(ctx, opAppsWatch, nil, nil, &jsonLines[deploykit.AppState]{each: func(state *deploykit.AppState) error {
+	return r.call(ctx, opAppsWatch, nil, nil, jsonLines(func(state *deploykit.AppState) error {
 		return report([]*deploykit.AppState{state})
-	}})
+	}))
 }
 
 func (r *serverApps) ReadLogs(ctx context.Context, id deploykit.AppID, filter deploykit.LogFilter, each func(*deploykit.LogLine) error) error {
@@ -68,10 +68,10 @@ func (r *serverApps) FollowLogs(ctx context.Context, id deploykit.AppID, filter 
 
 func (r *serverApps) logs(ctx context.Context, id deploykit.AppID, filter deploykit.LogFilter, follow bool, each func(*deploykit.LogLine) error) error {
 	args := logsArgs{AppID: id, Container: filter.Container, After: filter.After, Tail: filter.Tail, Follow: follow}
-	return r.call(ctx, opAppsLogs, args, nil, &jsonLines[deploykit.LogLine]{each: each})
+	return r.call(ctx, opAppsLogs, args, nil, jsonLines(each))
 }
 
-func (r *serverApps) call(ctx context.Context, op string, args any, in io.Reader, out io.Writer) error {
+func (r *serverApps) call(ctx context.Context, op string, args any, in io.Reader, out receive) error {
 	sess, err := r.agents.session(ctx, r.orgID, r.serverID)
 	if err != nil {
 		return err
@@ -92,7 +92,9 @@ func (a *Agent) applySpec(ctx context.Context, body io.Reader) error {
 }
 
 func (a *Agent) sendAppStates(ctx context.Context, ch ssh.Channel) error {
-	enc := json.NewEncoder(ch)
+	out := newBatchWriter(ch)
+	defer out.Flush()
+	enc := json.NewEncoder(out)
 	return a.apps.WatchApps(ctx, func(states []*deploykit.AppState) error {
 		for _, state := range states {
 			if err := enc.Encode(state); err != nil {
@@ -104,7 +106,9 @@ func (a *Agent) sendAppStates(ctx context.Context, ch ssh.Channel) error {
 }
 
 func (a *Agent) sendLogs(ctx context.Context, args logsArgs, ch ssh.Channel) error {
-	enc := json.NewEncoder(ch)
+	out := newBatchWriter(ch)
+	defer out.Flush()
+	enc := json.NewEncoder(out)
 	read := a.apps.ReadLogs
 	if args.Follow {
 		read = a.apps.FollowLogs
@@ -118,31 +122,27 @@ func (a *Agent) sendLogs(ctx context.Context, args logsArgs, ch ssh.Channel) err
 
 const maxJSONLine = 1 << 20
 
-var errLineTooLong = errors.New("the agent sent a line that is too long")
-
-type jsonLines[T any] struct {
-	each    func(*T) error
-	partial []byte
+func jsonLines[T any](each func(*T) error) receive {
+	return func(r io.Reader) error {
+		sc := bufio.NewScanner(r)
+		sc.Buffer(nil, maxJSONLine)
+		sc.Split(endedLines)
+		for sc.Scan() {
+			var v T
+			if err := json.Unmarshal(sc.Bytes(), &v); err != nil {
+				return fmt.Errorf("read a line from the agent: %w", err)
+			}
+			if err := each(&v); err != nil {
+				return err
+			}
+		}
+		return sc.Err()
+	}
 }
 
-func (l *jsonLines[T]) Write(p []byte) (int, error) {
-	written := len(p)
-	for {
-		line, rest, ended := bytes.Cut(p, []byte("\n"))
-		if len(l.partial)+len(line) > maxJSONLine {
-			return 0, errLineTooLong
-		}
-		l.partial = append(l.partial, line...)
-		if !ended {
-			return written, nil
-		}
-		var v T
-		if err := json.Unmarshal(l.partial, &v); err != nil {
-			return 0, fmt.Errorf("read a line from the agent: %w", err)
-		}
-		if err := l.each(&v); err != nil {
-			return 0, err
-		}
-		l.partial, p = l.partial[:0], rest
+func endedLines(data []byte, _ bool) (advance int, line []byte, err error) {
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		return i + 1, data[:i], nil
 	}
+	return 0, nil, nil
 }

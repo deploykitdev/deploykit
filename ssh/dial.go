@@ -21,43 +21,52 @@ import (
 func (s *AgentService) startDialing(id deploykit.ServerID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ctx == nil || s.ctx.Err() != nil || s.dialing[id] {
+	if s.ctx == nil || s.ctx.Err() != nil || s.dialing[id] || s.sessions[id] != nil {
 		return
 	}
 	if s.downSince[id].IsZero() {
 		s.downSince[id] = s.Now()
 	}
 	s.dialing[id] = true
-	s.wg.Go(func() {
-		s.dialLoop(id)
-		s.mu.Lock()
-		delete(s.dialing, id)
-		s.signalLocked(id)
-		s.mu.Unlock()
-	})
+	s.wg.Go(func() { s.dialLoop(id) })
+}
+
+func (s *AgentService) stopDialing(id deploykit.ServerID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopDialingLocked(id)
+}
+
+func (s *AgentService) stopDialingLocked(id deploykit.ServerID) {
+	delete(s.dialing, id)
+	s.signalLocked(id)
+}
+
+func (s *AgentService) stopDialingOnceConnected(id deploykit.ServerID) (down time.Time, changed <-chan struct{}, stopped bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessions[id] != nil {
+		s.stopDialingLocked(id)
+		return time.Time{}, nil, true
+	}
+	return s.downSince[id], s.changedLocked(id), false
 }
 
 func (s *AgentService) dialLoop(id deploykit.ServerID) {
 	const first, most = time.Second, 15 * time.Second
 	backoff := first
 	for s.ctx.Err() == nil {
-		srv, err := s.agents.FindAgentServer(s.ctx, id)
-		if deploykit.ErrorCode(err) == deploykit.ENOTFOUND {
+		down, changed, stopped := s.stopDialingOnceConnected(id)
+		if stopped {
 			return
+		}
+		srv, err := s.agents.FindAgentServer(s.ctx, id)
+		if deploykit.ErrorCode(err) == deploykit.ENOTFOUND || err == nil && !worthDialing(srv) {
+			break
 		}
 		if err != nil {
 			s.Logger.Error("dial: find server", "server", id, "err", err)
 			sleep(s.ctx, most)
-			continue
-		}
-		s.mu.Lock()
-		live, down, changed := s.sessions[id] != nil, s.downSince[id], s.changedLocked(id)
-		s.mu.Unlock()
-		if live {
-			select {
-			case <-s.ctx.Done():
-			case <-changed:
-			}
 			continue
 		}
 		carriers, wait := dialPlan(srv, s.URL != "", down, s.Now(), s.DialAfter)
@@ -93,6 +102,13 @@ func (s *AgentService) dialLoop(id deploykit.ServerID) {
 		sleep(s.ctx, backoff)
 		backoff = min(backoff*2, most)
 	}
+	s.stopDialing(id)
+}
+
+func worthDialing(srv *deploykit.Server) bool {
+	awaitsAddress := srv.Status == deploykit.ServerCreating || srv.Status == deploykit.ServerStarting
+	carriers, _ := dialPlan(srv, false, time.Time{}, time.Time{}, 0)
+	return awaitsAddress || len(carriers) > 0
 }
 
 func (s *AgentService) recordDialProblem(srv *deploykit.Server, c deploykit.Carrier, problem *deploykit.Error) {

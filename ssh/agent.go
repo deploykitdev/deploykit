@@ -193,7 +193,9 @@ func (s *AgentService) Open() error {
 		if !srv.ConnectedAt.IsZero() {
 			s.recordDisconnected(srv.OrganizationID, srv.ID)
 		}
-		s.startDialing(srv.ID)
+		if worthDialing(srv) {
+			s.startDialing(srv.ID)
+		}
 	}
 	for _, job := range jobs {
 		s.follow(job)
@@ -252,7 +254,9 @@ func (s *AgentService) scan() {
 			continue
 		}
 		for _, srv := range servers {
-			s.startDialing(srv.ID)
+			if worthDialing(srv) {
+				s.startDialing(srv.ID)
+			}
 		}
 	}
 }

@@ -1,9 +1,13 @@
 package ssh
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	mrand "math/rand/v2"
 	"time"
 
 	"github.com/deploykitdev/deploykit"
@@ -21,6 +25,8 @@ type liveMetricsArgs struct {
 type metricMinutesArgs struct {
 	After time.Time `json:"after"`
 	Until time.Time `json:"until"`
+
+	Stream bool `json:"stream,omitempty"`
 }
 
 type metricMinutesResult struct {
@@ -72,27 +78,34 @@ func wireMetricsOf(metrics []*deploykit.ServerMetrics) []wireMetrics {
 	return wire
 }
 
-func reportedMetrics(wire []wireMetrics) []*deploykit.ServerMetrics {
-	metrics := make([]*deploykit.ServerMetrics, len(wire))
-	for i, m := range wire {
-		metrics[i] = &deploykit.ServerMetrics{
-			Time:                    m.Time.UTC(),
-			Samples:                 m.Samples,
-			Cores:                   m.Cores,
-			CPU:                     m.CPU,
-			CPUPeak:                 m.CPUPeak,
-			MemoryUsed:              m.MemoryUsed,
-			MemoryPeak:              m.MemoryPeak,
-			MemoryTotal:             m.MemoryTotal,
-			DiskUsed:                m.DiskUsed,
-			DiskTotal:               m.DiskTotal,
-			NetworkInPerSecond:      m.NetworkIn,
-			NetworkInPerSecondPeak:  m.NetworkInPeak,
-			NetworkOutPerSecond:     m.NetworkOut,
-			NetworkOutPerSecondPeak: m.NetworkOutPeak,
+func (m *wireMetrics) metrics() *deploykit.ServerMetrics {
+	return &deploykit.ServerMetrics{
+		Time:                    m.Time.UTC(),
+		Samples:                 m.Samples,
+		Cores:                   m.Cores,
+		CPU:                     m.CPU,
+		CPUPeak:                 m.CPUPeak,
+		MemoryUsed:              m.MemoryUsed,
+		MemoryPeak:              m.MemoryPeak,
+		MemoryTotal:             m.MemoryTotal,
+		DiskUsed:                m.DiskUsed,
+		DiskTotal:               m.DiskTotal,
+		NetworkInPerSecond:      m.NetworkIn,
+		NetworkInPerSecondPeak:  m.NetworkInPeak,
+		NetworkOutPerSecond:     m.NetworkOut,
+		NetworkOutPerSecondPeak: m.NetworkOutPeak,
+	}
+}
+
+func streamMetrics(w io.Writer, minutes []wireMetrics) error {
+	out := bufio.NewWriter(w)
+	enc := json.NewEncoder(out)
+	for i := range minutes {
+		if err := enc.Encode(&minutes[i]); err != nil {
+			return err
 		}
 	}
-	return metrics
+	return out.Flush()
 }
 
 func (s *AgentService) LiveMetrics(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, after time.Time) (*deploykit.LiveMetrics, error) {
@@ -104,14 +117,17 @@ func (s *AgentService) LiveMetrics(ctx context.Context, orgID deploykit.Organiza
 	if err := sess.call(ctx, opMetrics, liveMetricsArgs{After: after}, nil, nil, nil, &live); err != nil {
 		return nil, refusal(err, nil)
 	}
-	return &deploykit.LiveMetrics{
-		Samples:     reportedMetrics(live.Samples),
-		ClockOffset: live.Now.Sub(s.Now()),
-	}, nil
+	samples := make([]*deploykit.ServerMetrics, len(live.Samples))
+	for i := range live.Samples {
+		samples[i] = live.Samples[i].metrics()
+	}
+	return &deploykit.LiveMetrics{Samples: samples, ClockOffset: live.Now.Sub(s.Now())}, nil
 }
 
-func (s *AgentService) collectMetrics(ctx context.Context, sess *session) {
-	for ; ctx.Err() == nil; sleep(ctx, s.MetricInterval) {
+func (s *AgentService) collectMetrics(sess *session) {
+	ctx := sess.ctx
+	phase := mrand.N(s.MetricInterval)
+	for wait := phase; ctx.Err() == nil; wait = s.MetricInterval {
 		err := s.collectMetricMinutes(ctx, sess)
 		if errors.Is(err, errAgentTooOld) {
 			return
@@ -119,34 +135,60 @@ func (s *AgentService) collectMetrics(ctx context.Context, sess *session) {
 		if err != nil && ctx.Err() == nil {
 			s.Logger.Warn("collect metrics", "server", sess.serverID, "err", err)
 		}
+		sleep(ctx, wait)
 	}
 }
 
 func (s *AgentService) collectMetricMinutes(ctx context.Context, sess *session) error {
-	after, err := s.metrics.FindLastMetricMinute(ctx, sess.orgID, sess.serverID)
+	last, err := s.metrics.FindLastMetricMinute(ctx, sess.orgID, sess.serverID)
 	if err != nil {
 		return err
 	}
 	now := s.Now()
-	if oldest := deploykit.OldestMetricMinute(now); after.Before(oldest) {
-		after = oldest.Add(-time.Minute)
+	if oldest := deploykit.OldestMetricMinute(now); last.Before(oldest) {
+		last = oldest.Add(-time.Minute)
 	}
 	for {
-		var page metricMinutesResult
-		if err := sess.call(ctx, opMetricMinutes, metricMinutesArgs{After: after, Until: now}, nil, nil, nil, &page); err != nil {
-			return refusal(err, nil)
-		}
-		if len(page.Minutes) == 0 {
-			return nil
-		}
-		for _, m := range page.Minutes {
-			if !m.Time.After(after) {
-				return fmt.Errorf("the agent sent the minute %s, which is not after %s", m.Time, after)
-			}
-			after = m.Time
-		}
-		if err := s.metrics.CreateMetricMinutes(ctx, sess.orgID, sess.serverID, reportedMetrics(page.Minutes)); err != nil {
+		received, err := s.collectMetricPage(ctx, sess, &last, now)
+		if err != nil || received < maxMetricMinutes {
 			return err
 		}
 	}
+}
+
+const metricBatch = 60
+
+func (s *AgentService) collectMetricPage(ctx context.Context, sess *session, last *time.Time, until time.Time) (received int, err error) {
+	batch := make([]*deploykit.ServerMetrics, 0, metricBatch)
+	store := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		defer func() { batch = batch[:0] }()
+		return s.metrics.CreateMetricMinutes(ctx, sess.orgID, sess.serverID, batch)
+	}
+	add := func(m *wireMetrics) error {
+		if !m.Time.After(*last) {
+			return fmt.Errorf("the agent sent the minute %s, which is not after %s", m.Time, *last)
+		}
+		if received++; received > maxMetricMinutes {
+			return fmt.Errorf("the agent sent more than the %d minutes asked for", maxMetricMinutes)
+		}
+		*last = m.Time
+		if batch = append(batch, m.metrics()); len(batch) < metricBatch {
+			return nil
+		}
+		return store()
+	}
+	args := metricMinutesArgs{After: *last, Until: until, Stream: true}
+	var unstreamed metricMinutesResult
+	if err := sess.call(ctx, opMetricMinutes, args, nil, jsonLines(add), nil, &unstreamed); err != nil {
+		return received, refusal(err, nil)
+	}
+	for i := range unstreamed.Minutes {
+		if err := add(&unstreamed.Minutes[i]); err != nil {
+			return received, err
+		}
+	}
+	return received, store()
 }

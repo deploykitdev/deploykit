@@ -377,7 +377,7 @@ func TestAgentService_StatusAndDisconnectAreScopedToTheOrganization(t *testing.T
 	d.Disconnect(other, srv.ID)
 	d.Disconnect(deploykit.OrganizationID{}, srv.ID)
 	select {
-	case <-sess.closed:
+	case <-sess.ctx.Done():
 		t.Error("another organization's Disconnect closed the session")
 	case <-time.After(300 * time.Millisecond):
 	}
@@ -705,7 +705,7 @@ func TestAgentService_CarrierReportsAreThrottled(t *testing.T) {
 	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
 	d.carrierWriteInterval = time.Hour
 	srv, _ := d.newServer(t, nil)
-	sess := &session{serverID: srv.ID, orgID: org, via: deploykit.CarrierDirect, closed: make(chan struct{})}
+	sess := &session{serverID: srv.ID, orgID: org, via: deploykit.CarrierDirect}
 	agentEnd, ours := net.Pipe()
 	done := make(chan struct{})
 	go func() {
@@ -798,14 +798,14 @@ func TestAgentService_SSHSessionOverAHostKeyTheAgentDoesntReportIsClosed(t *test
 	d.checkSSHHostKey(ctx, live, []string{reported})
 	d.checkSSHHostKey(ctx, &session{serverID: srv.ID, orgID: org, via: deploykit.CarrierSSH, sshHostKey: reported, conn: live.conn}, []string{reported})
 	select {
-	case <-live.closed:
+	case <-live.ctx.Done():
 		t.Fatal("a session was closed though its sshd, if any, is the server's")
 	case <-time.After(300 * time.Millisecond):
 	}
 
 	d.checkSSHHostKey(ctx, &session{serverID: srv.ID, orgID: org, via: deploykit.CarrierSSH, sshHostKey: interceptor, conn: live.conn}, []string{reported})
 	select {
-	case <-live.closed:
+	case <-live.ctx.Done():
 	case <-time.After(5 * time.Second):
 		t.Fatal("a session carried over sshd with a host key the agent doesn't report is still open")
 	}

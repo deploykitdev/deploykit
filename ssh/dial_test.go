@@ -58,8 +58,9 @@ func TestDialPlan(t *testing.T) {
 func TestAgentService_DialLoopWakesOnlyForItsServer(t *testing.T) {
 	t.Parallel()
 	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
-	changed, _ := d.newServer(t, nil)
-	quiet, _ := d.newServer(t, nil)
+	dialledLater := func() *deploykit.Server { return &deploykit.Server{IPv4: loopback, ListenPort: 1} }
+	changed, _ := d.newServer(t, dialledLater())
+	quiet, _ := d.newServer(t, dialledLater())
 	waitFor(t, "both loops to wait", func() bool {
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -96,6 +97,25 @@ func TestAgentService_DialLoopSleepsWhileConnected(t *testing.T) {
 
 	stop()
 	waitFor(t, "the loop to go on once it disconnects", func() bool { return d.st.agentReadCount(srv.ID) > before })
+}
+
+func TestAgentService_ServerWithNothingToDialIsNotPolled(t *testing.T) {
+	t.Parallel()
+	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+	d.addressChangePoll = 5 * time.Millisecond
+	defer d.stop()
+	brought, _ := d.newServer(t, &deploykit.Server{Status: deploykit.ServerRunning})
+	made, _ := d.newServer(t, &deploykit.Server{Status: deploykit.ServerStarting, ListenPort: 1})
+	waitFor(t, "the brought server's loop to end", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return !d.dialing[brought.ID]
+	})
+	reads := d.st.agentReadCount(brought.ID)
+	waitFor(t, "the server being made to be read again and again", func() bool { return d.st.agentReadCount(made.ID) > 5 })
+	if n := d.st.agentReadCount(brought.ID); n != reads {
+		t.Errorf("a server with no address was read %d times more, want 0", n-reads)
+	}
 }
 
 func TestAgentService_DialLoopEndsWithItsServer(t *testing.T) {

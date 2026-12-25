@@ -30,7 +30,7 @@ type session struct {
 	agentKey   string
 	conn       *ssh.ServerConn
 	since      time.Time
-	closed     chan struct{}
+	ctx        context.Context
 	wg         sync.WaitGroup
 }
 
@@ -119,7 +119,8 @@ func (s *AgentService) serve(conn net.Conn, via deploykit.Carrier, bound deployk
 		return errUnknownServer
 	}
 	kp := s.keyPair(pre.KeyID)
-	sc, chans, reqs, err := ssh.NewServerConn(conn, s.serverConfig(ctx, id, pre.ServerID, via, kp))
+	heard := newHeardConn(conn)
+	sc, chans, reqs, err := ssh.NewServerConn(heard, s.serverConfig(ctx, id, pre.ServerID, via, kp))
 	if err != nil {
 		conn.Close()
 		return fmt.Errorf("handshake: %w", err)
@@ -130,6 +131,7 @@ func (s *AgentService) serve(conn net.Conn, via deploykit.Carrier, bound deployk
 		sc.Close()
 		return err
 	}
+	whileOpen, closed := context.WithCancel(ctx)
 	sess := &session{
 		serverID:   id,
 		orgID:      srv.OrganizationID,
@@ -139,14 +141,12 @@ func (s *AgentService) serve(conn net.Conn, via deploykit.Carrier, bound deployk
 		agentKey:   sc.Permissions.Extensions["key"],
 		conn:       sc,
 		since:      s.Now(),
-		closed:     make(chan struct{}),
+		ctx:        whileOpen,
 	}
 	defer sess.wg.Wait()
-	sess.wg.Go(func() { s.serveChannels(sess, chans) })
 	sess.wg.Go(func() {
-		for r := range reqs {
-			r.Reply(r.Type == reqKeepalive, nil)
-		}
+		defer closed()
+		s.answer(sess, chans, reqs)
 	})
 	in, pinned, err := s.settlePins(ctx, sess, srv)
 	if !timer.Stop() || err != nil {
@@ -159,25 +159,20 @@ func (s *AgentService) serve(conn net.Conn, via deploykit.Carrier, bound deployk
 	}
 	sc.SendRequest(reqAccepted, false, nil)
 	s.Logger.Info("server connected", "server", id, "via", via, "agent", sess.version, "key", kp.id)
-	sess.wg.Go(func() { s.keepalive(sess) })
 	sess.wg.Go(func() { s.checkSSHHostKey(ctx, sess, in.SSHHostKeys) })
 	sess.wg.Go(func() { s.deleteEndedJobs(ctx, sess) })
-	whileOpen := sess.whileOpen(ctx)
-	sess.wg.Go(func() { s.collectMetrics(whileOpen, sess) })
-	sess.wg.Go(func() { s.OnSession(whileOpen, sess.orgID, sess.serverID) })
+	sess.wg.Go(func() { s.collectMetrics(sess) })
+	sess.wg.Go(func() { s.OnSession(sess.ctx, sess.orgID, sess.serverID) })
+	if !keepAlive(sess.ctx, sc, heard, s.agentPingsFirst(), s.Keepalive) {
+		s.Logger.Info("agent stopped answering", "server", id, "via", via)
+		sc.Close()
+	}
 	sc.Wait()
 	s.detach(sess)
 	return nil
 }
 
-func (sess *session) whileOpen(ctx context.Context) context.Context {
-	ctx, cancel := context.WithCancel(ctx)
-	sess.wg.Go(func() {
-		<-sess.closed
-		cancel()
-	})
-	return ctx
-}
+func (s *AgentService) agentPingsFirst() time.Duration { return s.Keepalive * 3 / 2 }
 
 func (s *AgentService) serverConfig(ctx context.Context, id deploykit.ServerID, user string, via deploykit.Carrier, kp keyPair) *ssh.ServerConfig {
 	cfg := &ssh.ServerConfig{
@@ -283,7 +278,7 @@ func (s *AgentService) recordSession(ctx context.Context, sess *session, status 
 }
 
 func (s *AgentService) detach(sess *session) {
-	close(sess.closed)
+	defer s.startDialing(sess.serverID)
 	s.attachMu.Lock()
 	defer s.attachMu.Unlock()
 	s.mu.Lock()
@@ -363,108 +358,102 @@ func joinToken(kp keyPair, id deploykit.ServerID, nonce []byte) string {
 	return tokenPrefix + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
-func (s *AgentService) serveChannels(sess *session, chans <-chan ssh.NewChannel) {
+func (s *AgentService) answer(sess *session, chans <-chan ssh.NewChannel, reqs <-chan *ssh.Request) {
 	events := false
-	for nc := range chans {
-		if nc.ChannelType() != chanEvents || events {
-			nc.Reject(ssh.Prohibited, "agents open one events channel")
-			continue
+	var eventReqs <-chan *ssh.Request
+	for chans != nil || reqs != nil || eventReqs != nil {
+		select {
+		case nc, ok := <-chans:
+			if !ok {
+				chans = nil
+				continue
+			}
+			if nc.ChannelType() != chanEvents || events {
+				nc.Reject(ssh.Prohibited, "agents open one events channel")
+				continue
+			}
+			ch, r, err := nc.Accept()
+			if err != nil {
+				continue
+			}
+			events, eventReqs = true, r
+			sess.wg.Go(func() { s.readEvents(sess, ch) })
+		case r, ok := <-reqs:
+			if !ok {
+				reqs = nil
+				continue
+			}
+			r.Reply(r.Type == reqKeepalive, nil)
+		case r, ok := <-eventReqs:
+			if !ok {
+				eventReqs = nil
+				continue
+			}
+			r.Reply(false, nil)
 		}
-		ch, reqs, err := nc.Accept()
-		if err != nil {
-			continue
-		}
-		events = true
-		sess.wg.Go(func() { ssh.DiscardRequests(reqs) })
-		sess.wg.Go(func() { s.readEvents(sess, ch) })
 	}
 }
 
 func (s *AgentService) readEvents(sess *session, ch ssh.Channel) {
 	defer ch.Close()
-	reports := make(chan []deploykit.CarrierStatus)
-	var wg sync.WaitGroup
-	defer wg.Wait()
-	wg.Go(func() {
-		defer close(reports)
-		sc := bufio.NewScanner(ch)
-		sc.Buffer(make([]byte, 4096), 64<<10)
-		for sc.Scan() {
-			var ev event
-			if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Carriers == nil {
-				continue
-			}
-			cs := withCarrier(reportedCarriers(ev.Carriers), deploykit.CarrierStatus{Carrier: sess.via, Available: true})
-			select {
-			case reports <- cs:
-			case <-sess.closed:
-				return
-			}
-		}
-	})
-	write := func(cs []deploykit.CarrierStatus) {
+	reports := &carrierReports{interval: s.carrierWriteInterval, write: func(cs []deploykit.CarrierStatus) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), 5*time.Second)
 		defer cancel()
 		if _, err := s.servers.UpdateServer(ctx, sess.orgID, sess.serverID, deploykit.ServerUpdate{Carriers: &cs}); err != nil {
 			s.Logger.Error("record carriers", "server", sess.serverID, "err", err)
 		}
-	}
-	var stored, pending []deploykit.CarrierStatus
-	var last time.Time
-	var due <-chan time.Time
-	for {
-		select {
-		case cs, ok := <-reports:
-			if !ok {
-				if pending != nil && !sameCarriers(pending, stored) {
-					write(pending)
-				}
-				return
-			}
-			pending = cs
-		case <-due:
-			due = nil
+	}}
+	defer reports.flush()
+	sc := bufio.NewScanner(ch)
+	for sc.Scan() {
+		var ev event
+		if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.Carriers != nil {
+			reports.add(withCarrier(reportedCarriers(ev.Carriers), deploykit.CarrierStatus{Carrier: sess.via, Available: true}))
 		}
-		if pending == nil || due != nil {
-			continue
-		}
-		if sameCarriers(pending, stored) {
-			pending = nil
-			continue
-		}
-		if wait := s.carrierWriteInterval - time.Since(last); wait > 0 {
-			due = time.After(wait)
-			continue
-		}
-		write(pending)
-		stored, pending, last = pending, nil, time.Now()
 	}
 }
 
-func (s *AgentService) keepalive(sess *session) {
-	for missed := 0; missed < 2; {
-		select {
-		case <-sess.closed:
-			return
-		case <-time.After(s.Keepalive):
+type carrierReports struct {
+	interval time.Duration
+	write    func([]deploykit.CarrierStatus)
+
+	mu              sync.Mutex
+	stored, pending []deploykit.CarrierStatus
+	written         time.Time
+	due             *time.Timer
+}
+
+func (r *carrierReports) add(cs []deploykit.CarrierStatus) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pending = cs
+	if wait := r.interval - time.Since(r.written); wait > 0 {
+		if r.due == nil && !sameCarriers(cs, r.stored) {
+			r.due = time.AfterFunc(wait, r.flush)
 		}
-		res := make(chan error, 1)
-		go func() {
-			_, _, err := sess.conn.SendRequest(reqKeepalive, true, nil)
-			res <- err
-		}()
-		select {
-		case err := <-res:
-			if err != nil {
-				return
-			}
-			missed = 0
-		case <-time.After(s.Keepalive):
-			missed++
-		}
+		return
 	}
-	s.Logger.Info("agent stopped answering", "server", sess.serverID, "via", sess.via)
-	sess.conn.Close()
+	r.flushLocked()
+}
+
+func (r *carrierReports) flush() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.flushLocked()
+}
+
+func (r *carrierReports) flushLocked() {
+	if r.due != nil {
+		r.due.Stop()
+		r.due = nil
+	}
+	cs := r.pending
+	r.pending = nil
+	if cs == nil || sameCarriers(cs, r.stored) {
+		return
+	}
+	r.write(cs)
+	r.stored, r.written = cs, time.Now()
 }
 
 func (s *AgentService) checkSSHHostKey(ctx context.Context, sess *session, reported []string) {
@@ -495,7 +484,16 @@ func (s *AgentService) checkSSHHostKey(ctx context.Context, sess *session, repor
 	}
 }
 
-func (sess *session) call(ctx context.Context, op string, args any, in io.Reader, out, errw io.Writer, value any) error {
+type receive func(io.Reader) error
+
+func into(w io.Writer) receive {
+	return func(r io.Reader) error {
+		_, err := io.Copy(w, r)
+		return err
+	}
+}
+
+func (sess *session) call(ctx context.Context, op string, args any, in io.Reader, out, errOut receive, value any) error {
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return err
@@ -535,20 +533,21 @@ func (sess *session) call(ctx context.Context, op string, args any, in io.Reader
 		ch.CloseWrite()
 	}
 	if out == nil {
-		out = io.Discard
+		out = into(io.Discard)
 	}
-	if errw == nil {
-		errw = io.Discard
+	errOutRead := make(chan struct{})
+	if errOut == nil {
+		close(errOutRead)
+	} else {
+		go func() {
+			defer close(errOutRead)
+			errOut(ch.Stderr())
+		}()
 	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(errw, ch.Stderr())
-		done <- err
-	}()
-	if _, err := io.Copy(out, ch); err != nil {
+	if err := out(ch); err != nil {
 		return fmt.Errorf("%s: receive: %w", op, err)
 	}
-	<-done
+	<-errOutRead
 	res, ok := <-results
 	switch {
 	case ctx.Err() != nil:
