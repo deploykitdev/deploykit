@@ -16,7 +16,10 @@ import (
 
 const appSpecsDir = "/var/lib/deploykit-agent/apps"
 
-const codeSpecNotUnderstood = "spec_not_understood"
+const (
+	codeSpecNotUnderstood = "spec_not_understood"
+	codeLogsUnreadable    = "logs_unreadable"
+)
 
 type logsArgs struct {
 	AppID     deploykit.AppID `json:"appId"`
@@ -107,7 +110,10 @@ func (a *Agent) sendLogs(ctx context.Context, args logsArgs, ch ssh.Channel) err
 		read = a.apps.FollowLogs
 	}
 	filter := deploykit.LogFilter{Container: args.Container, After: args.After, Tail: args.Tail}
-	return read(ctx, args.AppID, filter, func(line *deploykit.LogLine) error { return enc.Encode(line) })
+	if err := read(ctx, args.AppID, filter, func(line *deploykit.LogLine) error { return enc.Encode(line) }); err != nil {
+		return &opError{Code: codeLogsUnreadable, Message: err.Error()}
+	}
+	return nil
 }
 
 const maxJSONLine = 1 << 20

@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"maps"
 	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/deploykitdev/deploykit"
@@ -55,6 +57,8 @@ func TestTemplate_CompleteAnswers(t *testing.T) {
 		{Name: "COLOR", Ask: &deploykit.TemplateQuestion{Default: "blue", Options: []deploykit.TemplateOption{{Value: "red"}, {Value: "blue"}}}},
 		{Name: "FOOTER", Ask: &deploykit.TemplateQuestion{Optional: true}},
 		{Name: "URL", From: "domains.web.url"},
+		{Name: "EMAIL", Ask: &deploykit.TemplateQuestion{Type: deploykit.QuestionEmail, Optional: true}},
+		{Name: "LIMIT", Ask: &deploykit.TemplateQuestion{Type: deploykit.QuestionNumber, Optional: true}},
 	}}
 
 	t.Run("OK", func(t *testing.T) {
@@ -83,6 +87,26 @@ func TestTemplate_CompleteAnswers(t *testing.T) {
 			t.Fatalf("fields=%v, want %v", got, want)
 		}
 	})
+
+	for _, tt := range []struct{ name, answer, code string }{
+		{"EMAIL", "jo@example.com", ""},
+		{"EMAIL", "jo", deploykit.FieldInvalid},
+		{"LIMIT", "10", ""},
+		{"LIMIT", "-0.5", ""},
+		{"LIMIT", "ten", deploykit.FieldInvalid},
+		{"LIMIT", "1e9", deploykit.FieldInvalid},
+		{"FOOTER", strings.Repeat("é", deploykit.MaxTemplateAnswerLen), ""},
+		{"FOOTER", strings.Repeat("é", deploykit.MaxTemplateAnswerLen+1), deploykit.FieldTooLong},
+	} {
+		_, err := template.CompleteAnswers(map[string]string{"TITLE": "Mine", tt.name: tt.answer})
+		code := ""
+		if fields := deploykit.ErrorFields(err); len(fields) > 0 {
+			code = fields[0].Code
+		}
+		if code != tt.code {
+			t.Errorf("%s=%.20q: %q, want %q", tt.name, tt.answer, code, tt.code)
+		}
+	}
 }
 
 func TestTemplate_NewValues(t *testing.T) {
@@ -93,7 +117,7 @@ func TestTemplate_NewValues(t *testing.T) {
 		{Name: "TITLE", Ask: &deploykit.TemplateQuestion{}},
 		{Name: "FOOTER", Ask: &deploykit.TemplateQuestion{Optional: true}},
 	}}
-	got := template.NewValues(map[string]string{"domains.web.url": "https://a.example"}, map[string]string{"TITLE": "Mine"})
+	got, secrets := template.NewValues(map[string]string{"domains.web.url": "https://a.example"}, map[string]string{"TITLE": "Mine"}, nil)
 	if len(got["SECRET"]) != 32 {
 		t.Errorf("SECRET=%q", got["SECRET"])
 	}
@@ -101,6 +125,25 @@ func TestTemplate_NewValues(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Errorf("values=%v, want %v", got, want)
 	}
+	if want := map[string]string{"SECRET": got["SECRET"]}; !maps.Equal(secrets, want) {
+		t.Errorf("secrets=%v, want %v", secrets, want)
+	}
+
+	t.Run("NextDeploymentKeepsSecrets", func(t *testing.T) {
+		next := *template
+		next.Variables = append(slices.Clone(template.Variables), deploykit.TemplateVariable{Name: "ADDED", Generate: &deploykit.TemplateSecret{Kind: deploykit.SecretPassword}})
+		kept := map[string]string{"SECRET": secrets["SECRET"], "DROPPED": "x"}
+		values, all := next.NewValues(nil, nil, kept)
+		if values["SECRET"] != secrets["SECRET"] || values["ADDED"] == "" {
+			t.Errorf("values=%v, want SECRET=%s and a new ADDED", values, secrets["SECRET"])
+		}
+		if want := map[string]string{"SECRET": secrets["SECRET"], "ADDED": values["ADDED"]}; !maps.Equal(all, want) {
+			t.Errorf("secrets=%v, want %v", all, want)
+		}
+		if len(kept) != 2 {
+			t.Errorf("the last deployment's secrets changed: %v", kept)
+		}
+	})
 }
 
 func TestTemplateSecret_New(t *testing.T) {

@@ -47,6 +47,22 @@ An organization needs an owner. Make another member an owner first.
   in: sqlite/member.go
   → An organization needs an owner. Make another member an owner first.
 
+Another app in this organization has this name.
+  in: sqlite/app.go
+  → Another app in this organization has this name.
+
+Another app on this server uses this domain.
+  in: sqlite/app.go
+  → Another app on this server uses this domain.
+
+Another app on this server uses this port.
+  in: sqlite/app.go
+  → Another app on this server uses this port.
+
+Another program on the server uses one of the app's ports.
+  in: app.go
+  → Another program on the server uses one of the app's ports.
+
 Another server in this organization has this name.
   in: sqlite/server.go
   → Another server in this organization has this name.
@@ -58,6 +74,10 @@ Another server's agent has this key.
 Another upgrade of the agent is pending.
   in: systemd/upgrade.go
   → Another upgrade of the agent is pending.
+
+App not found.
+  in: sqlite/app.go
+  → App not found.
 
 Ask for one database: postgres, mysql or mariadb.
   in: template.go
@@ -79,6 +99,10 @@ Choose a date in the future.
   in: token.go
   → Choose a date in the future.
 
+Choose a port on the server.
+  in: app.go, deployer.go
+  → Choose a port on the server.
+
 Choose a provider this install can connect to.
   in: provider.go
   → Choose a provider this install can connect to.
@@ -98,6 +122,14 @@ Choose a region.
 Choose a server status.
   in: server.go
   → Choose a server status.
+
+Choose a server that hasn't failed and isn't being deleted.
+  in: sqlite/app.go
+  → Choose a server that hasn't failed and isn't being deleted.
+
+Choose a server.
+  in: app.go
+  → Choose a server.
 
 Choose a size offered in this region.
   in: cloud.go
@@ -119,6 +151,14 @@ Choose an organization.
   in: member.go
   → Choose an organization.
 
+Choose another domain. This app already uses this one.
+  in: app.go
+  → Choose another domain. This app already uses this one.
+
+Choose another port. This app already uses this one.
+  in: app.go
+  → Choose another port. This app already uses this one.
+
 Choose one of the options.
   in: template.go
   → Choose one of the options.
@@ -130,6 +170,14 @@ Choose owner, admin or member.
 Choose personal or shared.
   in: organization.go
   → Choose personal or shared.
+
+Choose running or stopped.
+  in: http/app.go
+  → Choose running or stopped.
+
+Choose running, stopped or removed.
+  in: app.go
+  → Choose running, stopped or removed.
 
 Confirm it's you to continue.
   in: http/middleware.go
@@ -155,6 +203,10 @@ Data in this database is encrypted under a key that isn't given: {keys}.
   in: sqlite/key.go
   → Data in this database is encrypted under a key that isn't given: ‹keys›.
 
+Delete the data only when you remove the app.
+  in: app.go
+  → Delete the data only when you remove the app.
+
 Delete the organization's servers first.
   in: sqlite/organization.go
   → Delete the organization's servers first.
@@ -163,9 +215,25 @@ Delete the servers made with this connection first.
   in: sqlite/connection.go
   → Delete the servers made with this connection first.
 
+Deployment not found.
+  in: sqlite/deployment.go
+  → Deployment not found.
+
+Docker isn't answering on the server.
+  in: app.go
+  → Docker isn't answering on the server.
+
+Docker refused what it was asked to do for the app.
+  in: app.go
+  → Docker refused what it was asked to do for the app.
+
 Enter a name.
   in: organization.go, user.go
   → Enter a name.
+
+Enter a number.
+  in: template.go
+  → Enter a number.
 
 Enter a password.
   in: password.go
@@ -196,7 +264,7 @@ Enter an amount such as 512MB or 2GB.
   → Enter an amount such as 512MB or 2GB.
 
 Enter an email address, like you@company.com.
-  in: user.go
+  in: template.go, user.go
   → Enter an email address, like you@company.com.
 
 Enter an email address.
@@ -206,6 +274,10 @@ Enter an email address.
 Enter how much memory the whole app runs well with, such as 512MB or 2GB.
   in: template.go
   → Enter how much memory the whole app runs well with, such as 512MB or 2GB.
+
+Enter the address people open.
+  in: app.go
+  → Enter the address people open.
 
 Enter the app's version.
   in: template.go
@@ -295,6 +367,10 @@ Give {name} a default, or pass it in an environment instead, since it may be lef
   in: template.go
   → Give ‹name› a default, or pass it in an environment instead, since it may be left empty.
 
+Go back to a deployment or change settings, not both at once.
+  in: http/app.go
+  → Go back to a deployment or change settings, not both at once.
+
 Hetzner didn't allow this token to do that. Make one that can read and write.
   in: hetzner/error.go
   → Hetzner didn't allow this token to do that. Make one that can read and write.
@@ -328,7 +404,7 @@ Invalid ID: want {prefix}_ followed by 26 characters.
   → Invalid ID: want ‹prefix›_ followed by 26 characters.
 
 Invalid JSON body.
-  in: http/connection.go, http/device_login.go, http/member.go, http/organization.go, http/server.go, http/session.go, http/token.go, http/user.go
+  in: http/app.go, http/connection.go, http/device_login.go, http/member.go, http/organization.go, http/server.go, http/session.go, http/token.go, http/user.go
   → Invalid JSON body.
 
 Invalid email address or password.
@@ -423,6 +499,14 @@ Name a volume in compose.yaml.
   in: catalog/template.go
   → Name a volume in compose.yaml.
 
+Name each of the app's domains once, as its catalog entry does.
+  in: deployer.go
+  → Name each of the app's domains once, as its catalog entry does.
+
+Name each of the app's ports once, as its catalog entry does.
+  in: deployer.go
+  → Name each of the app's ports once, as its catalog entry does.
+
 Name one of the app's domains.
   in: template.go
   → Name one of the app's domains.
@@ -430,6 +514,10 @@ Name one of the app's domains.
 Name something this app has, such as domains.web.url or needs.db.url.
   in: template.go
   → Name something this app has, such as domains.web.url or needs.db.url.
+
+Name the deployment you saw last.
+  in: http/app.go
+  → Name the deployment you saw last.
 
 Name the folder with lowercase letters, digits and single hyphens.
   in: template.go
@@ -442,6 +530,18 @@ Not found.
 Nothing answered on port {port}.
   in: ssh/dial.go
   → Nothing answered on port ‹port›.
+
+One of the app's containers was deleted on the server.
+  in: app.go
+  → One of the app's containers was deleted on the server.
+
+One of the app's images couldn't be downloaded.
+  in: app.go
+  → One of the app's images couldn't be downloaded.
+
+One of the app's images wasn't found, or doesn't exist for this server's processor.
+  in: app.go
+  → One of the app's images wasn't found, or doesn't exist for this server's processor.
 
 Only a failed server can be removed from deploykit.
   in: cloud.go
@@ -463,6 +563,10 @@ Only owners and admins can make and delete servers.
   in: http/server.go
   → Only owners and admins can make and delete servers.
 
+Only owners and admins can remove apps.
+  in: http/app.go
+  → Only owners and admins can remove apps.
+
 Only postgres takes extensions and a locale.
   in: template.go
   → Only postgres takes extensions and a locale.
@@ -482,6 +586,14 @@ Registration is closed.
 Remove the circle in depends_on, since none of its services could start first.
   in: template.go
   → Remove the circle in depends_on, since none of its services could start first.
+
+Remove the server's apps first.
+  in: sqlite/app.go
+  → Remove the server's apps first.
+
+Remove this app before you forget it.
+  in: sqlite/app.go
+  → Remove this app before you forget it.
 
 Remove this file, or mount it in a service.
   in: template.go
@@ -527,6 +639,10 @@ Session not found.
   in: sqlite/session.go
   → Session not found.
 
+Something went wrong on the server.
+  in: app.go
+  → Something went wrong on the server.
+
 That code isn't right, has expired or was already used.
   in: sqlite/device_login.go
   → That code isn't right, has expired or was already used.
@@ -550,6 +666,10 @@ The agent couldn't read the request.
 The app catalog couldn't be downloaded. deploykit tries again every minute.
   in: catalog/service.go
   → The app catalog couldn't be downloaded. deploykit tries again every minute.
+
+The app didn't get ready in time.
+  in: app.go
+  → The app didn't get ready in time.
 
 The app doesn't ask for this.
   in: template.go
@@ -595,9 +715,25 @@ The person a personal organization belongs to stays its owner.
   in: sqlite/member.go
   → The person a personal organization belongs to stays its owner.
 
+The registry refused to hand out one of the app's images.
+  in: app.go
+  → The registry refused to hand out one of the app's images.
+
 The server can't reach deploykit's address.
   in: ssh/carrier.go
   → The server can't reach deploykit's address.
+
+The server can't read or save its records of the app.
+  in: app.go
+  → The server can't read or save its records of the app.
+
+The server can't read the app's logs now. Check that Docker is running on it.
+  in: ssh/session.go
+  → The server can't read the app's logs now. Check that Docker is running on it.
+
+The server couldn't be told what to run. deploykit keeps trying.
+  in: app_sender.go
+  → The server couldn't be told what to run. deploykit keeps trying.
 
 The server couldn't run the command.
   in: ssh/ops.go
@@ -659,6 +795,10 @@ The server's agent refused its new build.
   in: ssh/ops.go
   → The server's agent refused its new build.
 
+The server's disk is full.
+  in: app.go
+  → The server's disk is full.
+
 The server's sshd config has an error.
   in: ssh/carrier.go
   → The server's sshd config has an error.
@@ -715,6 +855,18 @@ These servers' agents trust an app key that isn't given: {servers}. Give it as a
   in: ssh/agent.go
   → These servers' agents trust an app key that isn't given: ‹servers›. Give it as a previous key until they have connected.
 
+This app is being removed.
+  in: sqlite/app.go
+  → This app is being removed.
+
+This app was deployed again meanwhile. Check it and try again.
+  in: deployer.go, sqlite/deployment.go
+  → This app was deployed again meanwhile. Check it and try again.
+
+This can't change after the app is installed.
+  in: deployer.go
+  → This can't change after the app is installed.
+
 This connection can't make servers.
   in: cloud.go
   → This connection can't make servers.
@@ -734,6 +886,14 @@ This database was used with a key that isn't given: {keys}. Restore its key file
 This deploykit can't add servers: it was built without its agent.
   in: ssh/install.go
   → This deploykit can't add servers: it was built without its agent.
+
+This deployment hasn't succeeded, so there is nothing to go back to.
+  in: deployer.go
+  → This deployment hasn't succeeded, so there is nothing to go back to.
+
+This deployment is too old. Its settings are no longer kept.
+  in: sqlite/deployment.go
+  → This deployment is too old. Its settings are no longer kept.
 
 This email address already has an account.
   in: sqlite/user.go
@@ -762,6 +922,10 @@ This join token is no longer valid.
 This login was refused or has expired. Log in again.
   in: sqlite/device_login.go
   → This login was refused or has expired. Log in again.
+
+This port uses {protocol}.
+  in: deployer.go
+  → This port uses ‹protocol›.
 
 This request has no access token to delete.
   in: http/token.go
@@ -792,6 +956,10 @@ Use a JPEG, PNG or WebP picture.
   in: ximage/ximage.go
   → Use a JPEG, PNG or WebP picture.
 
+Use a domain in lower case, such as app.example.com, without https:// or a path.
+  in: app.go
+  → Use a domain in lower case, such as app.example.com, without https:// or a path.
+
 Use a link that starts with https://.
   in: template.go
   → Use a link that starts with https://.
@@ -811,6 +979,14 @@ Use a name of lowercase letters, digits, hyphens and underscores.
 Use a name that doesn't start with deploykit-, which deploykit uses for its own.
   in: template.go
   → Use a name that doesn't start with deploykit-, which deploykit uses for its own.
+
+Use a number from 0.
+  in: http/app.go
+  → Use a number from 0.
+
+Use a number from {min} to {max}.
+  in: http/app.go
+  → Use a number from ‹min› to ‹max›.
 
 Use a picture of at most {max} MB.
   in: avatar.go
@@ -835,6 +1011,10 @@ Use a shorter password.
 Use a time such as 2026-12-22T09:30:00Z.
   in: http/metric.go
   → Use a time such as 2026-12-22T09:30:00Z.
+
+Use an IP address, or a hostname in lower case, without http:// or a port.
+  in: app.go
+  → Use an IP address, or a hostname in lower case, without http:// or a port.
 
 Use an SVG image.
   in: template.go
@@ -883,7 +1063,7 @@ Use postgres, mysql, mariadb, mongodb, clickhouse or redis.
   → Use postgres, mysql, mariadb, mongodb, clickhouse or redis.
 
 Use tcp or udp.
-  in: template.go
+  in: app.go, template.go
   → Use tcp or udp.
 
 Use text, email, password or number.
@@ -901,6 +1081,14 @@ Use the condition service_healthy, service_started or service_completed_successf
 Use the condition service_healthy, since this service keeps running.
   in: template.go
   → Use the condition service_healthy, since this service keeps running.
+
+Use true or false.
+  in: http/app.go
+  → Use true or false.
+
+Use {port}. The app works on no other port.
+  in: deployer.go
+  → Use ‹port›. The app works on no other port.
 
 User not found.
   in: sqlite/user.go
@@ -942,6 +1130,10 @@ You must be logged in.
   in: http/middleware.go, password.go
   → You must be logged in.
 
+app|Enter a name.
+  in: app.go
+  → Enter a name.
+
 connection|Enter a name.
   in: connection.go
   → Enter a name.
@@ -961,3 +1153,27 @@ template|Enter a name.
 token|Enter a name.
   in: token.go
   → Enter a name.
+
+{container} didn't get ready in time.
+  in: app.go
+  → ‹container› didn't get ready in time.
+
+{container} ended with code {code}.
+  in: app.go
+  → ‹container› ended with code ‹code›.
+
+{container} ended.
+  in: app.go
+  → ‹container› ended.
+
+{container} is running, but its health check fails.
+  in: app.go
+  → ‹container› is running, but its health check fails.
+
+{container} ran out of memory.
+  in: app.go
+  → ‹container› ran out of memory.
+
+{container}'s container was deleted on the server.
+  in: app.go
+  → ‹container›'s container was deleted on the server.

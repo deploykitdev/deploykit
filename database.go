@@ -18,6 +18,13 @@ const (
 	databaseDir  = "databases"
 )
 
+func (e DatabaseEngine) defaultPort() int {
+	if e == EnginePostgres {
+		return 5432
+	}
+	return 3306
+}
+
 func (n TemplateNeed) containerName() string { return ReservedContainerPrefix + n.Name }
 
 func (n TemplateNeed) NewFacts(port int) map[string]string {

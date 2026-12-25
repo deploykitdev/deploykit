@@ -16,7 +16,7 @@ const password = "correct horse battery staple"
 func TestOrganizationRoutes_Access(t *testing.T) {
 	t.Parallel()
 
-	o := startOrganizationWith(t, multipassEnv(mustFakeMultipass(t)))
+	o := startOrganizationWith(t, multipassEnv(mustFakeMultipass(t)), "--catalog-url", mustCatalogURL(t, "../../catalog/testdata"))
 	outsider := mustLogIn(t, o.url, "eve@example.com", password)
 	member := mustLogIn(t, o.url, "cy@example.com", password)
 	base := o.url + "/api/organizations/" + o.org.ID.String()
@@ -29,6 +29,10 @@ func TestOrganizationRoutes_Access(t *testing.T) {
 	var created serverBody
 	mustDecode(t, mustDo(t, owner, http.MethodPost, base+"/servers", `{"connectionId":"`+conn.ID.String()+`","name":"web-1","region":"local","size":"small"}`), &created)
 	server := base + "/servers/" + created.ID.String()
+	install := `{"serverId":"` + created.ID.String() + `","template":"uptime-kuma","name":"Status","domains":[{"name":"web","host":"10.0.0.5","hostPort":3001}]}`
+	var installed appBody
+	mustDecode(t, mustDo(t, owner, http.MethodPost, base+"/apps", install), &installed)
+	app := base + "/apps/" + installed.ID.String()
 	newServer := `{"connectionId":"` + conn.ID.String() + `","name":"web-2","region":"local","size":"small"}`
 
 	for _, tt := range []struct {
@@ -56,6 +60,18 @@ func TestOrganizationRoutes_Access(t *testing.T) {
 		{http.MethodGet, server + "/agent", "", ""},
 		{http.MethodGet, server + "/metrics", "", ""},
 		{http.MethodGet, server + "/metrics?from=2026-12-22T09:30:00Z", "", ""},
+		{http.MethodGet, base + "/apps", "", ""},
+		{http.MethodPost, base + "/apps", install, ""},
+		{http.MethodGet, app, "", ""},
+		{http.MethodPatch, app, `{"name":"Taken"}`, ""},
+		{http.MethodDelete, app, "", "Only owners and admins can remove apps."},
+		{http.MethodPost, app + "/forget", "", "Only owners and admins can remove apps."},
+		{http.MethodGet, app + "/settings", "", ""},
+		{http.MethodGet, app + "/first-steps", "", ""},
+		{http.MethodGet, app + "/logs", "", ""},
+		{http.MethodGet, app + "/deployments", "", ""},
+		{http.MethodPost, app + "/deployments", `{"after":"` + installed.DeploymentID.String() + `"}`, ""},
+		{http.MethodGet, app + "/deployments/" + installed.DeploymentID.String(), "", ""},
 	} {
 		t.Run(tt.method+" "+tt.url[len(o.url):], func(t *testing.T) {
 			mustError(t, mustDo(t, newClient(t), tt.method, tt.url, tt.body), http.StatusUnauthorized, "You must be logged in.")
@@ -81,6 +97,10 @@ func TestOrganizationRoutes_Access(t *testing.T) {
 		servers, _, err := sqlite.NewServerService(o.db).FindServers(context.Background(), o.org.ID, deploykit.ServerFilter{})
 		if err != nil || len(servers) != 1 || servers[0].Status == deploykit.ServerDeleting {
 			t.Fatalf("servers=%v, %v", servers, err)
+		}
+		apps, _, err := sqlite.NewAppService(o.db, nil).FindApps(context.Background(), o.org.ID, deploykit.AppFilter{})
+		if err != nil || len(apps) != 1 || apps[0].Name != "Status" || apps[0].Want != deploykit.WantRunning || apps[0].DeploymentID != installed.DeploymentID {
+			t.Fatalf("apps=%v, %v", apps, err)
 		}
 	})
 
@@ -305,6 +325,7 @@ func TestMemberDelete(t *testing.T) {
 
 type organization struct {
 	url                  string
+	dataDir              string
 	db                   *sqlite.DB
 	org                  *deploykit.Organization
 	owner, admin, member *deploykit.Member
@@ -316,10 +337,10 @@ func startOrganization(t *testing.T) *organization {
 	return startOrganizationWith(t, noEnv)
 }
 
-func startOrganizationWith(t *testing.T, getenv func(string) string) *organization {
+func startOrganizationWith(t *testing.T, getenv func(string) string, flags ...string) *organization {
 	t.Helper()
 	dataDir := newDataDir(t)
-	url := startServerIn(t, dataDir, getenv)
+	url := startServerIn(t, dataDir, getenv, flags...)
 	db := sqlitetest.MustOpen(t, filepath.Join(dataDir, "deploykit.db"))
 	jo := mustAddUserWithPassword(t, db, "jo@example.com", password)
 	ana := mustAddUserWithPassword(t, db, "ana@example.com", password)
@@ -328,7 +349,7 @@ func startOrganizationWith(t *testing.T, getenv func(string) string) *organizati
 
 	ctx := context.Background()
 	organizations := sqlite.NewOrganizationService(db)
-	o := &organization{url: url, db: db, org: &deploykit.Organization{Name: "Acme", Type: deploykit.OrganizationShared}}
+	o := &organization{url: url, dataDir: dataDir, db: db, org: &deploykit.Organization{Name: "Acme", Type: deploykit.OrganizationShared}}
 	if err := organizations.CreateOrganization(ctx, o.org, jo.ID); err != nil {
 		t.Fatal(err)
 	}

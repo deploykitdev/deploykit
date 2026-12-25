@@ -95,6 +95,16 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	} else if n > 0 {
 		logger.Info("resealed credentials under the current key", "connections", n, "key", keys.Current)
 	}
+	planSealer, err := deploykit.NewSealer(keys, "deployment plan")
+	if err != nil {
+		return fmt.Errorf("deployment plan sealer: %w", err)
+	}
+	deployments := sqlite.NewDeploymentService(db, planSealer)
+	if n, err := deployments.Reseal(ctx); err != nil {
+		return fmt.Errorf("reseal deployment plans: %w", err)
+	} else if n > 0 {
+		logger.Info("resealed deployment plans under the current key", "deployments", n, "key", keys.Current)
+	}
 	servers := sqlite.NewServerService(db)
 
 	metrics := sqlite.NewMetricService(db)
@@ -118,6 +128,9 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	default:
 		agents.Builds = builds
 	}
+	sender := deploykit.NewAppSender(agents, sqlite.NewServerAppService(db, planSealer))
+	sender.Logger = logger
+	agents.OnSession = sender.ServeSession
 	if err := agents.Open(); err != nil {
 		return fmt.Errorf("open agents: %w", err)
 	}
@@ -145,12 +158,14 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	}
 	defer clouds.Close()
 
-	apps := catalog.NewCatalogService(*catalogURL, filepath.Join(*dataDir, "catalog.zip"))
-	apps.Logger = logger
-	if err := apps.Open(); err != nil {
+	entries := catalog.NewCatalogService(*catalogURL, filepath.Join(*dataDir, "catalog.zip"))
+	entries.Logger = logger
+	if err := entries.Open(); err != nil {
 		return fmt.Errorf("open catalog: %w", err)
 	}
-	defer apps.Close()
+	defer entries.Close()
+	apps := sqlite.NewAppService(db, planSealer)
+	deployer := deploykit.NewDeployer(entries, apps, deployments, sender)
 
 	users := sqlite.NewUserService(db)
 	sessions := sqlite.NewSessionService(db)
@@ -166,7 +181,7 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	privateFiles := sqlite.NewPrivateFileStorage(db, http.PrivateFilesPath, fileURLs)
 	avatars := deploykit.NewAvatars(users, publicFiles, ximage.NewAvatarEncoder(), limiter)
 
-	srv := http.NewServer(logger, sessions, tokens, sqlite.NewDeviceLoginService(db), logins, signups, users, logins, avatars, organizations, sqlite.NewMemberService(db), connections, servers, clouds, agents, metrics, apps, limiter)
+	srv := http.NewServer(logger, sessions, tokens, sqlite.NewDeviceLoginService(db), logins, signups, users, logins, avatars, organizations, sqlite.NewMemberService(db), connections, servers, clouds, agents, metrics, entries, apps, deployments, deployer, limiter)
 	srv.Addr = *httpAddr
 	srv.InsecureHTTP = *insecureHTTP
 	srv.UI = ui.Dist()

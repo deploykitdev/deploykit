@@ -131,6 +131,52 @@ func TestAgentService_Apps_Watch(t *testing.T) {
 	}
 }
 
+func TestAgentService_OnSession_LastsAsLongAsTheSession(t *testing.T) {
+	t.Parallel()
+	type start struct {
+		org    deploykit.OrganizationID
+		server deploykit.ServerID
+		ctx    context.Context
+	}
+	started := make(chan start, 10)
+	next := func(what string) start {
+		t.Helper()
+		select {
+		case s := <-started:
+			return s
+		case <-time.After(10 * time.Second):
+			t.Fatalf("timed out waiting for %s", what)
+			return start{}
+		}
+	}
+	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+	d.OnSession = func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) {
+		if err := d.Apps(orgID, id).Apply(ctx, specOf()); err != nil {
+			t.Errorf("the session isn't usable yet: %v", err)
+		}
+		started <- start{orgID, id, ctx}
+		<-ctx.Done()
+	}
+	srv, join := d.newServer(t, nil)
+	a := newAgent(t, join, nil)
+	a.run(t)
+
+	first := next("the first session")
+	if first.org != org || first.server != srv.ID {
+		t.Errorf("served %s of %s, want %s of %s", first.server, first.org, srv.ID, org)
+	}
+	if first.ctx.Err() != nil {
+		t.Error("it ended while the server was connected")
+	}
+	d.Disconnect(org, srv.ID)
+	waitFor(t, "the first to end", func() bool { return first.ctx.Err() != nil })
+	second := next("the session after it")
+	d.stop()
+	if second.ctx.Err() == nil {
+		t.Error("it outlived deploykit")
+	}
+}
+
 func TestAgentService_Apps_Logs(t *testing.T) {
 	t.Parallel()
 	d, srv, a := connectedApps(t)
@@ -160,6 +206,16 @@ func TestAgentService_Apps_Logs(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) || len(got) != len(a.apps.lines) {
 		t.Errorf("followed %d lines: %v", len(got), err)
+	}
+}
+
+func TestAgentService_Apps_ErrLogsUnreadable(t *testing.T) {
+	t.Parallel()
+	d, srv, a := connectedApps(t)
+	a.apps.err = errors.New("find containers: connection refused")
+	err := d.Apps(org, srv.ID).ReadLogs(t.Context(), newID[deploykit.App](), deploykit.LogFilter{}, nil)
+	if !errors.Is(err, errLogsUnreadable) || !strings.Contains(err.Error(), "connection refused") {
+		t.Errorf("err=%v, want a refusal that keeps the agent's own words", err)
 	}
 }
 

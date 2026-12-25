@@ -56,6 +56,8 @@ type AgentService struct {
 
 	Client func(*http.Request) string
 
+	OnSession func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID)
+
 	Logger *slog.Logger
 
 	Now func() time.Time
@@ -138,6 +140,7 @@ func NewAgentService(keys deploykit.Keyring, servers deploykit.ServerService, ag
 		JobOutputInterval: 2 * time.Second,
 		MetricInterval:    3 * time.Minute,
 		Client:            func(r *http.Request) string { return client(r.RemoteAddr) },
+		OnSession:         func(context.Context, deploykit.OrganizationID, deploykit.ServerID) {},
 		Logger:            slog.New(slog.DiscardHandler),
 		Now:               time.Now,
 

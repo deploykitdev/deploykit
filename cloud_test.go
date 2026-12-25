@@ -491,16 +491,9 @@ func TestClouds_DeleteServer(t *testing.T) {
 				ticks <- struct{}{}
 				return nil, nil
 			},
-			FindServerByIDFn: func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.Server, error) {
-				s := *server
-				return &s, nil
-			},
 			UpdateServerFn: func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, upd deploykit.ServerUpdate) (*deploykit.Server, error) {
 				if orgID != conn.OrganizationID || id != server.ID {
 					t.Fatalf("UpdateServer(%v, %v), want (%v, %v)", orgID, id, conn.OrganizationID, server.ID)
-				}
-				if upd.IfStatus == nil || *upd.IfStatus != deploykit.ServerRunning {
-					t.Fatalf("IfStatus=%v, want running", upd.IfStatus)
 				}
 				if upd.Status == nil || *upd.Status != deploykit.ServerDeleting {
 					t.Fatalf("Status=%v, want deleting", upd.Status)
@@ -525,66 +518,16 @@ func TestClouds_DeleteServer(t *testing.T) {
 		mustReceive(t, ticks, "a tick woken by the deletion")
 	})
 
-	t.Run("OKRetriesConflict", func(t *testing.T) {
-		conn := newTestConnection()
-		statuses := []deploykit.ServerStatus{deploykit.ServerCreating, deploykit.ServerStarting}
-		var ifStatuses []deploykit.ServerStatus
+	t.Run("ErrRefused", func(t *testing.T) {
 		servers := &mock.ServerService{
-			FindServerByIDFn: func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.Server, error) {
-				s := newTestServer(conn, statuses[0])
-				statuses = statuses[1:]
-				return s, nil
-			},
 			UpdateServerFn: func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, upd deploykit.ServerUpdate) (*deploykit.Server, error) {
-				ifStatuses = append(ifStatuses, *upd.IfStatus)
-				if *upd.IfStatus == deploykit.ServerCreating {
-					return nil, deploykit.Errorf(deploykit.ECONFLICT, "The server changed.")
-				}
-				return &deploykit.Server{Status: *upd.Status}, nil
-			},
-		}
-		c := deploykit.NewClouds(deploykit.NewProviders(), &mock.ConnectionService{}, servers, nil)
-
-		got, err := c.DeleteServer(context.Background(), conn.OrganizationID, newServerID())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got, want := got.Status, deploykit.ServerDeleting; got != want {
-			t.Fatalf("Status=%q, want %q", got, want)
-		}
-		if want := []deploykit.ServerStatus{deploykit.ServerCreating, deploykit.ServerStarting}; !slices.Equal(ifStatuses, want) {
-			t.Fatalf("IfStatus=%v, want %v", ifStatuses, want)
-		}
-	})
-
-	t.Run("OKAlreadyDeleting", func(t *testing.T) {
-		conn := newTestConnection()
-		server := newTestServer(conn, deploykit.ServerDeleting)
-		servers := &mock.ServerService{
-			FindServerByIDFn: func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.Server, error) {
-				return server, nil
-			},
-		}
-		c := deploykit.NewClouds(deploykit.NewProviders(), &mock.ConnectionService{}, servers, nil)
-		got, err := c.DeleteServer(context.Background(), conn.OrganizationID, server.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got != server {
-			t.Fatalf("got %+v, want the stored server", got)
-		}
-	})
-
-	t.Run("ErrNotFound", func(t *testing.T) {
-		servers := &mock.ServerService{
-			FindServerByIDFn: func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.Server, error) {
-				return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+				return nil, deploykit.Errorf(deploykit.ECONFLICT, "Remove the server's apps first.")
 			},
 		}
 		c := deploykit.NewClouds(deploykit.NewProviders(), &mock.ConnectionService{}, servers, nil)
 		_, err := c.DeleteServer(context.Background(), newOrgID(), newServerID())
-		if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
-			t.Fatalf("code=%q, want %q", code, deploykit.ENOTFOUND)
+		if code := deploykit.ErrorCode(err); code != deploykit.ECONFLICT {
+			t.Fatalf("code=%q, want %q", code, deploykit.ECONFLICT)
 		}
 	})
 }

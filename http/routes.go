@@ -32,6 +32,9 @@ func newHandler(
 	agents deploykit.AgentService,
 	metrics deploykit.MetricService,
 	catalog deploykit.CatalogService,
+	apps deploykit.AppService,
+	deployments deploykit.DeploymentService,
+	deployer deploykit.DeployService,
 	limiter deploykit.RateLimiter,
 	publicFiles, privateFiles deploykit.FileStorage,
 	signer *deploykit.FileURLSigner,
@@ -39,7 +42,7 @@ func newHandler(
 	agent AgentRelease,
 ) http.Handler {
 	mux := http.NewServeMux()
-	addRoutes(mux, logger, cookie, loginLimit, dist, sessions, tokens, deviceLogins, logins, signups, users, credentials, avatars, organizations, members, connections, servers, clouds, agents, metrics, catalog, limiter, publicFiles, privateFiles, signer, agentHandler, agent)
+	addRoutes(mux, logger, cookie, loginLimit, dist, sessions, tokens, deviceLogins, logins, signups, users, credentials, avatars, organizations, members, connections, servers, clouds, agents, metrics, catalog, apps, deployments, deployer, limiter, publicFiles, privateFiles, signer, agentHandler, agent)
 
 	var h http.Handler = mux
 	h = withClient(logger, proxies, proxyHops, h)
@@ -73,6 +76,9 @@ func addRoutes(
 	agents deploykit.AgentService,
 	metrics deploykit.MetricService,
 	catalog deploykit.CatalogService,
+	apps deploykit.AppService,
+	deployments deploykit.DeploymentService,
+	deployer deploykit.DeployService,
 	limiter deploykit.RateLimiter,
 	publicFiles, privateFiles deploykit.FileStorage,
 	signer *deploykit.FileURLSigner,
@@ -148,6 +154,18 @@ func addRoutes(
 	organization.Handle("POST /api/organizations/{organization}/servers/{server}/upgrade", handleServerUpgrade(logger, agents))
 	organization.Handle("GET /api/organizations/{organization}/servers/{server}/agent", handleServerAgentView(logger, agents))
 	organization.Handle("GET /api/organizations/{organization}/servers/{server}/metrics", handleServerMetricsView(logger, agents, metrics))
+	organization.Handle("GET /api/organizations/{organization}/apps", handleAppIndex(logger, apps, deployer))
+	organization.Handle("POST /api/organizations/{organization}/apps", handleAppCreate(logger, deployer))
+	organization.Handle("GET /api/organizations/{organization}/apps/{app}", handleAppView(logger, apps, deployer))
+	organization.Handle("PATCH /api/organizations/{organization}/apps/{app}", handleAppUpdate(logger, deployer))
+	organization.Handle("DELETE /api/organizations/{organization}/apps/{app}", handleAppDelete(logger, deployer))
+	organization.Handle("POST /api/organizations/{organization}/apps/{app}/forget", handleAppForget(logger, apps))
+	organization.Handle("GET /api/organizations/{organization}/apps/{app}/settings", handleAppSettingsView(logger, apps, deployments))
+	organization.Handle("GET /api/organizations/{organization}/apps/{app}/first-steps", handleAppFirstStepsView(logger, apps, deployments))
+	organization.Handle("GET /api/organizations/{organization}/apps/{app}/logs", handleAppLogsView(logger, apps, agents))
+	organization.Handle("GET /api/organizations/{organization}/apps/{app}/deployments", handleDeploymentIndex(logger, apps, deployments))
+	organization.Handle("POST /api/organizations/{organization}/apps/{app}/deployments", handleDeploymentCreate(logger, deployer))
+	organization.Handle("GET /api/organizations/{organization}/apps/{app}/deployments/{deployment}", handleDeploymentView(logger, apps, deployments))
 	organization.Handle("/api/", handleNotFound(logger))
 
 	api.Handle("/api/", handleNotFound(logger))
