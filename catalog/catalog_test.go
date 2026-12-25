@@ -1,7 +1,9 @@
 package catalog_test
 
 import (
+	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -372,6 +374,56 @@ func TestCatalog_RealApps(t *testing.T) {
 		if _, err := c.FindTemplate(slug); err != nil {
 			t.Errorf("%s: %v", slug, err)
 		}
+	}
+}
+
+func TestCatalog_RealApps_SurviveADeploymentPlan(t *testing.T) {
+	t.Parallel()
+	c, err := catalog.Read(os.DirFS("testdata"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slugs, err := c.Slugs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slug := range slugs {
+		t.Run(slug, func(t *testing.T) {
+			template, err := c.FindTemplate(slug)
+			if err != nil {
+				t.Fatal(err)
+			}
+			facts := map[string]string{}
+			for _, n := range template.Needs {
+				maps.Copy(facts, n.NewFacts(5432))
+			}
+			values, secrets := template.NewValues(facts, nil, nil)
+			plan := &deploykit.DeploymentPlan{
+				Template: template,
+				Secrets:  secrets,
+				Needs:    facts,
+				Spec:     deploykit.NewAppSpec(deploykit.AppID{1}, deploykit.DeploymentID{1}, template.Render(values), facts),
+			}
+			b, err := json.Marshal(plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := &deploykit.DeploymentPlan{}
+			if err := json.Unmarshal(b, got); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, x := range plan.Spec.Containers {
+				if got, want := got.Spec.ContainerHash(got.Spec.Container(x.Name)), plan.Spec.ContainerHash(&x); got != want {
+					t.Errorf("%s: hash=%s, want %s: a rollback would replace it", x.Name, got, want)
+				}
+			}
+			withoutLogos := *template
+			withoutLogos.Logo, withoutLogos.LogoDark = "", ""
+			if !reflect.DeepEqual(got.Template, &withoutLogos) {
+				t.Errorf("template=%+v, want %+v", got.Template, &withoutLogos)
+			}
+		})
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"maps"
 	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/deploykitdev/deploykit"
@@ -93,7 +94,7 @@ func TestTemplate_NewValues(t *testing.T) {
 		{Name: "TITLE", Ask: &deploykit.TemplateQuestion{}},
 		{Name: "FOOTER", Ask: &deploykit.TemplateQuestion{Optional: true}},
 	}}
-	got := template.NewValues(map[string]string{"domains.web.url": "https://a.example"}, map[string]string{"TITLE": "Mine"})
+	got, secrets := template.NewValues(map[string]string{"domains.web.url": "https://a.example"}, map[string]string{"TITLE": "Mine"}, nil)
 	if len(got["SECRET"]) != 32 {
 		t.Errorf("SECRET=%q", got["SECRET"])
 	}
@@ -101,6 +102,25 @@ func TestTemplate_NewValues(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Errorf("values=%v, want %v", got, want)
 	}
+	if want := map[string]string{"SECRET": got["SECRET"]}; !maps.Equal(secrets, want) {
+		t.Errorf("secrets=%v, want %v", secrets, want)
+	}
+
+	t.Run("NextDeploymentKeepsSecrets", func(t *testing.T) {
+		next := *template
+		next.Variables = append(slices.Clone(template.Variables), deploykit.TemplateVariable{Name: "ADDED", Generate: &deploykit.TemplateSecret{Kind: deploykit.SecretPassword}})
+		kept := map[string]string{"SECRET": secrets["SECRET"], "DROPPED": "x"}
+		values, all := next.NewValues(nil, nil, kept)
+		if values["SECRET"] != secrets["SECRET"] || values["ADDED"] == "" {
+			t.Errorf("values=%v, want SECRET=%s and a new ADDED", values, secrets["SECRET"])
+		}
+		if want := map[string]string{"SECRET": secrets["SECRET"], "ADDED": values["ADDED"]}; !maps.Equal(all, want) {
+			t.Errorf("secrets=%v, want %v", all, want)
+		}
+		if len(kept) != 2 {
+			t.Errorf("the last deployment's secrets changed: %v", kept)
+		}
+	})
 }
 
 func TestTemplateSecret_New(t *testing.T) {

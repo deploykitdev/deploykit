@@ -557,6 +557,29 @@ func TestClouds_DeleteServer(t *testing.T) {
 		}
 	})
 
+	t.Run("ErrRefusedWhileNothingChanged", func(t *testing.T) {
+		conn := newTestConnection()
+		server := newTestServer(conn, deploykit.ServerReady)
+		tries := 0
+		servers := &mock.ServerService{
+			FindServerByIDFn: func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.Server, error) {
+				return server, nil
+			},
+			UpdateServerFn: func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, upd deploykit.ServerUpdate) (*deploykit.Server, error) {
+				if tries++; tries > 10 {
+					t.Fatal("it never stops trying")
+				}
+				return server, deploykit.Errorf(deploykit.ECONFLICT, "Remove the server's apps first.")
+			},
+		}
+		c := deploykit.NewClouds(deploykit.NewProviders(), &mock.ConnectionService{}, servers, nil)
+
+		_, err := c.DeleteServer(context.Background(), conn.OrganizationID, server.ID)
+		if code, message := deploykit.ErrorCode(err), deploykit.ErrorMessage(err); code != deploykit.ECONFLICT || message != "Remove the server's apps first." {
+			t.Fatalf("err=%v, want the refusal", err)
+		}
+	})
+
 	t.Run("OKAlreadyDeleting", func(t *testing.T) {
 		conn := newTestConnection()
 		server := newTestServer(conn, deploykit.ServerDeleting)

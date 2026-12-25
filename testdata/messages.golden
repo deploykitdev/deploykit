@@ -47,6 +47,18 @@ An organization needs an owner. Make another member an owner first.
   in: sqlite/member.go
   → An organization needs an owner. Make another member an owner first.
 
+Another app in this organization has this name.
+  in: sqlite/app.go
+  → Another app in this organization has this name.
+
+Another app on this server uses this domain.
+  in: sqlite/app.go
+  → Another app on this server uses this domain.
+
+Another app on this server uses this port.
+  in: sqlite/app.go
+  → Another app on this server uses this port.
+
 Another server in this organization has this name.
   in: sqlite/server.go
   → Another server in this organization has this name.
@@ -58,6 +70,10 @@ Another server's agent has this key.
 Another upgrade of the agent is pending.
   in: systemd/upgrade.go
   → Another upgrade of the agent is pending.
+
+App not found.
+  in: sqlite/app.go
+  → App not found.
 
 Ask for one database: postgres, mysql or mariadb.
   in: template.go
@@ -79,6 +95,10 @@ Choose a date in the future.
   in: token.go
   → Choose a date in the future.
 
+Choose a port on the server.
+  in: app.go
+  → Choose a port on the server.
+
 Choose a provider this install can connect to.
   in: provider.go
   → Choose a provider this install can connect to.
@@ -98,6 +118,14 @@ Choose a region.
 Choose a server status.
   in: server.go
   → Choose a server status.
+
+Choose a server that hasn't failed and isn't being deleted.
+  in: sqlite/app.go
+  → Choose a server that hasn't failed and isn't being deleted.
+
+Choose a server.
+  in: app.go
+  → Choose a server.
 
 Choose a size offered in this region.
   in: cloud.go
@@ -119,6 +147,14 @@ Choose an organization.
   in: member.go
   → Choose an organization.
 
+Choose another domain. This app already uses this one.
+  in: app.go
+  → Choose another domain. This app already uses this one.
+
+Choose another port. This app already uses this one.
+  in: app.go
+  → Choose another port. This app already uses this one.
+
 Choose one of the options.
   in: template.go
   → Choose one of the options.
@@ -130,6 +166,10 @@ Choose owner, admin or member.
 Choose personal or shared.
   in: organization.go
   → Choose personal or shared.
+
+Choose running, stopped or removed.
+  in: app.go
+  → Choose running, stopped or removed.
 
 Confirm it's you to continue.
   in: http/middleware.go
@@ -155,6 +195,10 @@ Data in this database is encrypted under a key that isn't given: {keys}.
   in: sqlite/key.go
   → Data in this database is encrypted under a key that isn't given: ‹keys›.
 
+Delete the data only when you remove the app.
+  in: app.go
+  → Delete the data only when you remove the app.
+
 Delete the organization's servers first.
   in: sqlite/organization.go
   → Delete the organization's servers first.
@@ -162,6 +206,10 @@ Delete the organization's servers first.
 Delete the servers made with this connection first.
   in: sqlite/connection.go
   → Delete the servers made with this connection first.
+
+Deployment not found.
+  in: sqlite/deployment.go
+  → Deployment not found.
 
 Enter a name.
   in: organization.go, user.go
@@ -206,6 +254,10 @@ Enter an email address.
 Enter how much memory the whole app runs well with, such as 512MB or 2GB.
   in: template.go
   → Enter how much memory the whole app runs well with, such as 512MB or 2GB.
+
+Enter the address people open.
+  in: app.go
+  → Enter the address people open.
 
 Enter the app's version.
   in: template.go
@@ -483,6 +535,14 @@ Remove the circle in depends_on, since none of its services could start first.
   in: template.go
   → Remove the circle in depends_on, since none of its services could start first.
 
+Remove the server's apps first.
+  in: sqlite/app.go
+  → Remove the server's apps first.
+
+Remove this app before you forget it.
+  in: sqlite/app.go
+  → Remove this app before you forget it.
+
 Remove this file, or mount it in a service.
   in: template.go
   → Remove this file, or mount it in a service.
@@ -715,6 +775,14 @@ These servers' agents trust an app key that isn't given: {servers}. Give it as a
   in: ssh/agent.go
   → These servers' agents trust an app key that isn't given: ‹servers›. Give it as a previous key until they have connected.
 
+This app is being removed.
+  in: sqlite/app.go
+  → This app is being removed.
+
+This app was deployed again meanwhile. Check it and try again.
+  in: sqlite/deployment.go
+  → This app was deployed again meanwhile. Check it and try again.
+
 This connection can't make servers.
   in: cloud.go
   → This connection can't make servers.
@@ -734,6 +802,10 @@ This database was used with a key that isn't given: {keys}. Restore its key file
 This deploykit can't add servers: it was built without its agent.
   in: ssh/install.go
   → This deploykit can't add servers: it was built without its agent.
+
+This deployment is too old to go back to.
+  in: sqlite/deployment.go
+  → This deployment is too old to go back to.
 
 This email address already has an account.
   in: sqlite/user.go
@@ -792,6 +864,10 @@ Use a JPEG, PNG or WebP picture.
   in: ximage/ximage.go
   → Use a JPEG, PNG or WebP picture.
 
+Use a domain in lower case, such as app.example.com, without https:// or a path.
+  in: app.go
+  → Use a domain in lower case, such as app.example.com, without https:// or a path.
+
 Use a link that starts with https://.
   in: template.go
   → Use a link that starts with https://.
@@ -835,6 +911,10 @@ Use a shorter password.
 Use a time such as 2026-12-22T09:30:00Z.
   in: http/metric.go
   → Use a time such as 2026-12-22T09:30:00Z.
+
+Use an IP address, or a hostname in lower case, without http:// or a port.
+  in: app.go
+  → Use an IP address, or a hostname in lower case, without http:// or a port.
 
 Use an SVG image.
   in: template.go
@@ -883,7 +963,7 @@ Use postgres, mysql, mariadb, mongodb, clickhouse or redis.
   → Use postgres, mysql, mariadb, mongodb, clickhouse or redis.
 
 Use tcp or udp.
-  in: template.go
+  in: app.go, template.go
   → Use tcp or udp.
 
 Use text, email, password or number.
@@ -941,6 +1021,10 @@ You have as many tokens as you can. Delete one first.
 You must be logged in.
   in: http/middleware.go, password.go
   → You must be logged in.
+
+app|Enter a name.
+  in: app.go
+  → Enter a name.
 
 connection|Enter a name.
   in: connection.go

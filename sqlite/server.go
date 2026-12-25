@@ -282,6 +282,11 @@ func updateServer(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, i
 	if v := upd.IfStatus; v != nil && *v != server.Status {
 		return server, errStatusChanged
 	}
+	if v := upd.Status; v != nil && *v == deploykit.ServerDeleting && *v != server.Status {
+		if err := checkNoApps(ctx, tx, orgID, id); err != nil {
+			return server, err
+		}
+	}
 	if v := upd.Status; v != nil && *v != server.Status {
 		server.Status = *v
 		server.Attempts, server.NextAttemptAt = 0, time.Time{}
@@ -391,6 +396,9 @@ func deleteServer(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, i
 	}
 	if server.Status != status {
 		return errStatusChanged
+	}
+	if err := checkNoApps(ctx, tx, orgID, id); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM servers WHERE id = ? AND organization_id = ?`, nullID(&id), nullID(&orgID)); err != nil {
 		return fmt.Errorf("delete server: %w", err)

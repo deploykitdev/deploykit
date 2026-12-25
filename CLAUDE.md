@@ -161,7 +161,7 @@ The catalog is a public Git repository of apps, one folder each: `catalog.yaml` 
 - **`recommended_memory` is advice for the whole app, never enforced.** A limit is a service's `memory_limit`, suggested by an entry and changed by a person.
 - **The commands for authors are in `deployctl`** (`cmd/deployctl`), the CLI people run on their own computers, never in `deploykit`, the server program. `catalog check` and the server read entries with the same code, so an entry it accepts is one the server accepts.
 - **`deployctl catalog run` shows an entry as deploykit would run it,** through the same `Reconciler` and `docker` engine as a server (see Containers). An app keeps one `AppID`, made from its slug, so `catalog logs` and `catalog stop` find it from another terminal, or after a crash. A run holds a lock with its process ID, so `catalog stop` ends that run as Ctrl-C would, instead of deleting an app its `Reconciler` would make again. Images are pulled with the user's own Docker logins. It publishes each domain on a loopback port, gives a needed database an unusual port, so an entry that assumes the usual one fails there and not on a server, and deletes the app and its data when it stops.
-- **`serve` downloads the catalog as a zip of its repository** (`--catalog-url`, GitHub's archive of `main` by default) at start and once a day, through `catalog.CatalogService`. The last good copy is `catalog.zip` in the data directory, so a restart without GitHub still has a catalog. An entry this deploykit can't read is left out and logged; a download that can't be read at all keeps the catalog before it. The archive isn't signed, which is enough to show apps; decide on signing before anything installs from it.
+- **`serve` downloads the catalog as a zip of its repository** (`--catalog-url`, GitHub's archive of `main` by default) at start and once a day, through `catalog.CatalogService`. The last good copy is `catalog.zip` in the data directory, so a restart without GitHub still has a catalog. An entry this deploykit can't read is left out and logged; a download that can't be read at all keeps the catalog before it. The archive isn't signed, by decision, also now that apps install from it: it comes over HTTPS from our own repository, and an entry can't ask for more than `Template` names. What that leaves open is someone taking over the repository.
 - **The catalog is the same for every organization,** so its API is `/api/catalog`, for anyone logged in. A logo is third-party SVG on the dashboard's origin: it is served sandboxed and shown only through `<img>`, and a README is drawn from its Markdown tokens, never as HTML.
 - **Problems are listed by the manifest's own keys** (`services.web.image`), since the reader is the entry's author. `deployctl catalog check` prints them all, except that a file it can't read, or a key that isn't allowed, is reported alone.
 
@@ -186,7 +186,7 @@ Every server runs `deploykit-agent` (`cmd/agentd`, with `linux` and `systemd` be
 
 ## Containers
 
-A server is told what should run and keeps it running. `AppRunner` is what deploykit asks for, `Reconciler` is the root's implementation of it, and `ContainerEngine` is what it needs from a container runtime, which `docker` implements with the official Go client. The agent runs it on every server, and `deployctl catalog run` on a person's computer. Nothing in deploykit sends a server its spec yet: that comes with the `App` and `Deployment` records.
+A server is told what should run and keeps it running. `AppRunner` is what deploykit asks for, `Reconciler` is the root's implementation of it, and `ContainerEngine` is what it needs from a container runtime, which `docker` implements with the official Go client. The agent runs it on every server, and `deployctl catalog run` on a person's computer. Nothing in deploykit sends a server its spec yet: `ServerAppService.FindServerSpec` makes it from the `App` and `Deployment` records (see Apps), and the sender is still to come.
 
 - **`AgentService.Apps` is a server's `AppRunner`,** so what runs an app doesn't know whether it is here or on a server. Each call finds the server in its organization and its session again. A watch ends with an error when the session does, and the next one starts with every app's latest state.
 - **The server saves each app's spec, and needs nobody to go on.** After a crash or a reboot the `Reconciler` starts from the saved specs, so a deployment finishes while deploykit is away. A deployment that can't be saved is refused, or a restart would go back to the old one; a stop or a removal goes on, since it may be what frees the disk, and `Apply` still returns the error.
@@ -211,6 +211,24 @@ A server is told what should run and keeps it running. `AppRunner` is what deplo
 - **An app's data is in its named volumes.** Replacing a container deletes its anonymous ones, such as an image's own `VOLUME` that the entry doesn't mount.
 - **Container logs are capped** at three files of 10 MB each, since Docker keeps everything by default.
 - **The database an app `needs` is a container of the app,** made by `NewAppSpec` from facts `NewFacts` makes once.
+
+## Apps
+
+An `App` is something an organization runs on one of its servers. Its newest `Deployment` is the current one. The records and their storage are built (`AppService`, `DeploymentService`, and `ServerAppService` for what a server is sent and reports). The API, the installer and the sender aren't yet.
+
+- **Its server never changes,** since its data is in volumes there. A server with apps can't be deleted, and is refused before it is marked as deleting, or the provider would delete the machine first.
+- **Its name is free text, unique in its organization,** so `deployctl` can find it by name.
+- **Each domain its entry declares is reached one of two ways** (`AppDomain`): through the server's proxy, at a hostname with HTTPS, or straight at a port of the server over plain HTTP, for home networks and Tailscale. `Host` is what people type in both cases, since a brought server may have no address on record, or be reached by another name. `domains.<name>.url` is made from it on every deployment, so moving an app from a port to a domain is a deployment.
+- **An address belongs to one app per server:** a port with its protocol, or a hostname through the proxy. Storage holds it with constraints.
+- **`Want` is what a person asked for.** Stopping and starting aren't deployments, and deploying a stopped app starts it. Removing is final: a removed app keeps its row, name and addresses, with `DeleteVolumes`, until its server says it is gone. `ForgetApp` is the way out when that server never will, and works only on a removed app.
+- **Any member deploys an app; only owners and admins remove one.**
+- **A rollback restores the version, its settings, its values and its addresses together,** and is refused if another app has taken an address since. It is a new deployment of the old spec, so its run-once containers run again, and it leaves the data as it is, which the dashboard warns about.
+- **A `Deployment` is its history, and its `DeploymentPlan` what it takes to run it.** The plan is a sealed column on the deployment's own row, since it holds secrets, and the API never returns it whole. It keeps the spec as it was sent, since rendering it again with a newer deploykit could change container hashes, and what the spec was made from, so the next deployment needs no catalog and keeps its secrets.
+- **Plans are kept for the newest deployment, the last one that succeeded and the 5 successful ones before it.** Older ones are cleared, so old secrets don't pile up. The history stays.
+- **`CreateDeployment` names the deployment it was made from** (`after`) and is refused if there is a newer one, so of two people deploying at once, neither undoes the other's change unseen.
+- **A server reports only its own apps:** `RecordAppState` takes the server too, and another server's app is `ENOTFOUND`.
+- **A deployment's status is how it ended, not how the app is doing.** `failed` can still become `succeeded` (see `LateDeployment`).
+- **An app holds an old address until a deployment without it succeeds,** since a failed one goes back to the version that uses it.
 
 ## App key
 

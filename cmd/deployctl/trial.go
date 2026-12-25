@@ -151,7 +151,7 @@ func (a *trial) Open(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	a.values = a.template.NewValues(a.facts, a.answers)
+	a.values, _ = a.template.NewValues(a.facts, a.answers, nil)
 	spec := deploykit.NewAppSpec(a.id, deploykit.NewID[deploykit.Deployment](&deploykit.IDGenerator{}, time.Now()), a.template.Render(a.values), a.facts)
 	spec.Ports = ports
 

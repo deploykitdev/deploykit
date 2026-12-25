@@ -87,9 +87,13 @@ func findSealedKeyIDsNotIn(ctx context.Context, tx *Tx, ids []string) ([]string,
 		args[i] = id
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT DISTINCT credentials_key_id FROM connections
-		WHERE credentials_key_id NOT IN (`+strings.TrimSuffix(strings.Repeat("?, ", len(ids)), ", ")+`)
-		ORDER BY credentials_key_id
+		SELECT key_id FROM (
+			SELECT credentials_key_id AS key_id FROM connections
+			UNION
+			SELECT plan_key_id FROM deployments WHERE plan_key_id IS NOT NULL
+		)
+		WHERE key_id NOT IN (`+strings.TrimSuffix(strings.Repeat("?, ", len(ids)), ", ")+`)
+		ORDER BY key_id
 	`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("find sealed key IDs: %w", err)

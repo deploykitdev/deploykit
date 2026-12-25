@@ -252,6 +252,8 @@ func (c *Clouds) createBrought(ctx context.Context, orgID OrganizationID, server
 
 func (c *Clouds) DeleteServer(ctx context.Context, orgID OrganizationID, id ServerID) (*Server, error) {
 	deleting := ServerDeleting
+	var refusedAt ServerStatus
+	var refusal error
 	for {
 		server, err := c.servers.FindServerByID(ctx, orgID, id)
 		if err != nil {
@@ -260,9 +262,14 @@ func (c *Clouds) DeleteServer(ctx context.Context, orgID OrganizationID, id Serv
 		if server.Status == ServerDeleting {
 			return server, nil
 		}
-		server, err = c.servers.UpdateServer(ctx, orgID, id, ServerUpdate{IfStatus: &server.Status, Status: &deleting})
+		if server.Status == refusedAt {
+			return server, refusal
+		}
+		from := server.Status
+		server, err = c.servers.UpdateServer(ctx, orgID, id, ServerUpdate{IfStatus: &from, Status: &deleting})
 		if ErrorCode(err) == ECONFLICT {
-			continue // the worker moved it on meanwhile
+			refusedAt, refusal = from, err
+			continue
 		}
 		if err != nil {
 			return server, err

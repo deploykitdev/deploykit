@@ -95,6 +95,15 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	} else if n > 0 {
 		logger.Info("resealed credentials under the current key", "connections", n, "key", keys.Current)
 	}
+	planSealer, err := deploykit.NewSealer(keys, "deployment plan")
+	if err != nil {
+		return fmt.Errorf("deployment plan sealer: %w", err)
+	}
+	if n, err := sqlite.NewDeploymentService(db, planSealer).Reseal(ctx); err != nil {
+		return fmt.Errorf("reseal deployment plans: %w", err)
+	} else if n > 0 {
+		logger.Info("resealed deployment plans under the current key", "deployments", n, "key", keys.Current)
+	}
 	servers := sqlite.NewServerService(db)
 
 	metrics := sqlite.NewMetricService(db)

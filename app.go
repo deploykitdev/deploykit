@@ -6,23 +6,187 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
 
-type App struct{}
+const MaxAppNameLen = 100
+
+type App struct {
+	ID             AppID          `json:"id"`
+	OrganizationID OrganizationID `json:"organizationId"`
+	ServerID       ServerID       `json:"serverId"`
+
+	Name     string `json:"name"`
+	Template string `json:"template"`
+
+	Domains []AppDomain `json:"domains"`
+	Ports   []AppPort   `json:"ports"`
+
+	Want          AppWant `json:"want"`
+	DeleteVolumes bool    `json:"deleteVolumes,omitempty"`
+
+	State *AppState `json:"-"`
+
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
 
 func (App) IDPrefix() string { return "app" }
 
 type AppID = ID[App]
 
-type Deployment struct{}
+func (a *App) Validate() error {
+	var v Invalid
+	v.Required("name", a.Name, "app|Enter a name.")
+	v.MaxRunes("name", a.Name, MaxAppNameLen)
+	if a.ServerID.IsZero() {
+		v.Add("serverId", FieldRequired, "Choose a server.")
+	}
+	a.validateAddresses(&v)
+	if !a.Want.Valid() {
+		v.Add("want", FieldInvalid, "Choose running, stopped or removed.")
+	}
+	if a.DeleteVolumes && a.Want != WantRemoved {
+		v.Add("deleteVolumes", FieldInvalid, "Delete the data only when you remove the app.")
+	}
+	return v.Err()
+}
 
-func (Deployment) IDPrefix() string { return "dep" }
+func (a *App) validateAddresses(v *Invalid) {
+	type hostPort struct {
+		protocol Protocol
+		port     int
+	}
+	ports, proxied := map[hostPort]bool{}, map[string]bool{}
+	claimPort := func(field string, protocol Protocol, port int) {
+		p := hostPort{protocol, port}
+		if ports[p] {
+			v.Add(field, FieldInvalid, "Choose another port. This app already uses this one.")
+		}
+		ports[p] = true
+	}
+	for _, d := range a.Domains {
+		field := "domains." + d.Name
+		d.validateHost(v, field+".host")
+		if !d.ThroughProxy() {
+			validatePort(v, field+".hostPort", d.HostPort)
+			claimPort(field+".hostPort", ProtocolTCP, d.HostPort)
+			continue
+		}
+		if d.Host != "" && proxied[d.Host] {
+			v.Add(field+".host", FieldInvalid, "Choose another domain. This app already uses this one.")
+		}
+		proxied[d.Host] = true
+	}
+	for _, p := range a.Ports {
+		field := "ports." + p.Name
+		if !p.Protocol.Valid() {
+			v.Add(field+".protocol", FieldInvalid, "Use tcp or udp.")
+		}
+		if p.HostPort == 0 {
+			v.Add(field+".hostPort", FieldRequired, "Choose a port on the server.")
+			continue
+		}
+		validatePort(v, field+".hostPort", p.HostPort)
+		claimPort(field+".hostPort", p.Protocol, p.HostPort)
+	}
+}
 
-type DeploymentID = ID[Deployment]
+type AppDomain struct {
+	Name     string `json:"name"`
+	Host     string `json:"host"`
+	HostPort int    `json:"hostPort,omitempty"`
+}
+
+func (d AppDomain) ThroughProxy() bool { return d.HostPort == 0 }
+
+func (d AppDomain) URL() string {
+	if d.ThroughProxy() {
+		return "https://" + d.Host
+	}
+	return "http://" + net.JoinHostPort(d.Host, strconv.Itoa(d.HostPort))
+}
+
+func (d AppDomain) validateHost(v *Invalid, field string) {
+	switch {
+	case d.Host == "":
+		v.Add(field, FieldRequired, "Enter the address people open.")
+	case isHostname(d.Host):
+	case d.ThroughProxy():
+		v.Add(field, FieldInvalid, "Use a domain in lower case, such as app.example.com, without https:// or a path.")
+	case !isIPAddress(d.Host):
+		v.Add(field, FieldInvalid, "Use an IP address, or a hostname in lower case, without http:// or a port.")
+	}
+}
+
+const (
+	maxHostnameLen      = 253
+	maxHostnameLabelLen = 63
+)
+
+func isHostname(s string) bool {
+	if len(s) > maxHostnameLen {
+		return false
+	}
+	labels := strings.Split(s, ".")
+	for _, label := range labels {
+		if label == "" || len(label) > maxHostnameLabelLen || !isHostnameLabel(label) {
+			return false
+		}
+	}
+	looksLikeIPv4 := strings.Trim(labels[len(labels)-1], "0123456789") == ""
+	return !looksLikeIPv4
+}
+
+func isIPAddress(s string) bool {
+	addr, err := netip.ParseAddr(s)
+	return err == nil && addr.Zone() == ""
+}
+
+type AppPort struct {
+	Name     string   `json:"name"`
+	Protocol Protocol `json:"protocol"`
+	HostPort int      `json:"hostPort"`
+}
+
+type AppService interface {
+	FindAppByID(ctx context.Context, orgID OrganizationID, id AppID) (*App, error)
+
+	FindApps(ctx context.Context, orgID OrganizationID, filter AppFilter) ([]*App, int, error)
+
+	CreateApp(ctx context.Context, orgID OrganizationID, app *App, first *Deployment, plan *DeploymentPlan) error
+
+	UpdateApp(ctx context.Context, orgID OrganizationID, id AppID, upd AppUpdate) (*App, error)
+
+	ForgetApp(ctx context.Context, orgID OrganizationID, id AppID) error
+}
+
+type AppFilter struct {
+	ID       *AppID    `json:"id"`
+	ServerID *ServerID `json:"serverId"`
+
+	Offset int `json:"offset"`
+	Limit  int `json:"limit"`
+}
+
+type AppUpdate struct {
+	Name          *string  `json:"name"`
+	Want          *AppWant `json:"want"`
+	DeleteVolumes *bool    `json:"deleteVolumes"`
+}
+
+func CanRemoveApp(actor *Member) bool { return actor.Role.AtLeast(RoleAdmin) }
+
+type ServerAppService interface {
+	FindServerSpec(ctx context.Context, orgID OrganizationID, serverID ServerID) (*ServerSpec, error)
+
+	RecordAppState(ctx context.Context, orgID OrganizationID, serverID ServerID, state *AppState) error
+}
 
 type AppRunner interface {
 	Apply(ctx context.Context, spec *ServerSpec) error
@@ -85,6 +249,14 @@ const (
 	WantStopped AppWant = "stopped"
 	WantRemoved AppWant = "removed"
 )
+
+func (w AppWant) Valid() bool {
+	switch w {
+	case WantRunning, WantStopped, WantRemoved:
+		return true
+	}
+	return false
+}
 
 type PortSpec struct {
 	Container string     `json:"container"`

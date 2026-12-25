@@ -682,20 +682,24 @@ func (t *Template) CompleteAnswers(given map[string]string) (map[string]string, 
 	return answers, nil
 }
 
-func (t *Template) NewValues(facts, answers map[string]string) map[string]string {
-	values := map[string]string{}
+func (t *Template) NewValues(facts, answers, keptSecrets map[string]string) (values, secrets map[string]string) {
+	values, secrets = map[string]string{}, map[string]string{}
 	for _, x := range t.Variables {
 		if x.From != "" {
 			values[x.Name] = facts[x.From]
 		}
 		if x.Generate != nil {
-			values[x.Name] = x.Generate.New()
+			secret, kept := keptSecrets[x.Name]
+			if !kept {
+				secret = x.Generate.New()
+			}
+			values[x.Name], secrets[x.Name] = secret, secret
 		}
 		if answer, ok := answers[x.Name]; ok {
 			values[x.Name] = answer
 		}
 	}
-	return values
+	return values, secrets
 }
 
 func (t *Template) Render(values map[string]string) *Template {
