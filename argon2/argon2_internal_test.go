@@ -3,12 +3,15 @@ package argon2
 import (
 	"runtime"
 	"testing"
-	"time"
+	"testing/synctest"
 )
 
 func TestHasher_HashesOnePerCoreAtOnce(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, testHashesOnePerCoreAtOnce)
+}
 
+func testHashesOnePerCoreAtOnce(t *testing.T) {
 	h := NewHasher()
 	h.Memory, h.Time = 64, 1
 	hash, err := h.Hash("password")
@@ -25,10 +28,11 @@ func TestHasher_HashesOnePerCoreAtOnce(t *testing.T) {
 	done := make(chan bool, 2)
 	go func() { ok, _ := h.Verify(hash, "password"); done <- ok }()
 	go func() { _, err := h.Hash("password"); done <- err == nil }()
+	synctest.Wait()
 	select {
 	case <-done:
 		t.Fatal("a hash ran past the limit")
-	case <-time.After(50 * time.Millisecond):
+	default:
 	}
 	<-h.slots
 	for range 2 {
