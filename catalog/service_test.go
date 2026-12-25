@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/deploykitdev/deploykit"
@@ -21,10 +23,16 @@ import (
 func TestCatalogService(t *testing.T) {
 	t.Parallel()
 
-	t.Run("OK", func(t *testing.T) {
-		t.Parallel()
-		repo := newRepository(t, newFS())
-		s := openService(t, repo.url, tempFile(t))
+	test := func(name string, f func(t *testing.T, file string)) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			file := tempFile(t)
+			synctest.Test(t, func(t *testing.T) { f(t, file) })
+		})
+	}
+
+	test("OK", func(t *testing.T, file string) {
+		s := openService(t, newRepository(t, newFS()), file)
 		list, err := s.FindCatalog(t.Context())
 		if err != nil {
 			t.Fatal(err)
@@ -37,11 +45,10 @@ func TestCatalogService(t *testing.T) {
 		}
 	})
 
-	t.Run("SkipsAppItCannotRead", func(t *testing.T) {
-		t.Parallel()
+	test("SkipsAppItCannotRead", func(t *testing.T, file string) {
 		fsys := newFS()
 		fsys["apps/newer/deploykit.yaml"] = &fstest.MapFile{Data: []byte("manifest: 2\n")}
-		s := openService(t, newRepository(t, fsys).url, tempFile(t))
+		s := openService(t, newRepository(t, fsys), file)
 		list, err := s.FindCatalog(t.Context())
 		if err != nil {
 			t.Fatal(err)
@@ -51,29 +58,32 @@ func TestCatalogService(t *testing.T) {
 		}
 	})
 
-	t.Run("KeepsLastDownloadAcrossRestart", func(t *testing.T) {
-		t.Parallel()
-		repo, file := newRepository(t, newFS()), tempFile(t)
-		mustFind(t, openService(t, repo.url, file))
-		repo.close()
-		mustFind(t, openService(t, repo.url, file))
+	test("KeepsLastDownloadAcrossRestart", func(t *testing.T, file string) {
+		first := openService(t, newRepository(t, newFS()), file)
+		mustFind(t, first)
+		if err := first.Close(); err != nil {
+			t.Fatal(err)
+		}
+		mustFind(t, openService(t, unreachable, file))
 	})
 
-	t.Run("KeepsLastCatalogWhenNextIsBroken", func(t *testing.T) {
-		t.Parallel()
+	test("KeepsLastCatalogWhenNextIsBroken", func(t *testing.T, file string) {
 		repo := newRepository(t, newFS())
-		s := openService(t, repo.url, tempFile(t))
+		s := openService(t, repo, file)
 		mustFind(t, s)
 		repo.set([]byte("not a zip"))
-		repo.awaitRequests(t, 2)
+		time.Sleep(s.Interval + s.RetryInterval)
+		synctest.Wait()
+		if repo.requests != 2 {
+			t.Fatalf("got %d requests, want 2", repo.requests)
+		}
 		mustFind(t, s)
 	})
 
-	t.Run("PicksUpChange", func(t *testing.T) {
-		t.Parallel()
+	test("PicksUpChange", func(t *testing.T, file string) {
 		fsys := newFS()
 		repo := newRepository(t, fsys)
-		s := openService(t, repo.url, tempFile(t))
+		s := openService(t, repo, file)
 		mustFind(t, s)
 		for name, f := range newFS() {
 			if rest, ok := strings.CutPrefix(name, "apps/notes/"); ok {
@@ -81,20 +91,15 @@ func TestCatalogService(t *testing.T) {
 			}
 		}
 		repo.set(mustZip(t, fsys))
-		deadline := time.Now().Add(5 * time.Second)
-		for len(mustFind(t, s).Templates) != 2 {
-			if time.Now().After(deadline) {
-				t.Fatal("the new app never showed up")
-			}
-			time.Sleep(5 * time.Millisecond)
+		time.Sleep(s.Interval)
+		synctest.Wait()
+		if n := len(mustFind(t, s).Templates); n != 2 {
+			t.Fatalf("%d apps, want the new one too", n)
 		}
 	})
 
-	t.Run("ErrNeverDownloaded", func(t *testing.T) {
-		t.Parallel()
-		repo := newRepository(t, newFS())
-		repo.close()
-		s := openService(t, repo.url, tempFile(t))
+	test("ErrNeverDownloaded", func(t *testing.T, file string) {
+		s := openService(t, unreachable, file)
 		if _, err := s.FindCatalog(t.Context()); deploykit.ErrorCode(err) != deploykit.ECONFLICT {
 			t.Fatalf("err = %v, want ECONFLICT", err)
 		}
@@ -112,22 +117,31 @@ func TestCatalogService(t *testing.T) {
 
 func TestCatalogService_FindCatalog_GivesUpWithRequest(t *testing.T) {
 	t.Parallel()
-	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
-	t.Cleanup(srv.Close)
-	t.Cleanup(func() { close(release) })
-	s := openService(t, srv.URL, tempFile(t))
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := s.FindCatalog(ctx); err == nil {
-		t.Fatal("found a catalog before it was downloaded")
-	}
+	file := tempFile(t)
+	synctest.Test(t, func(t *testing.T) {
+		s := openService(t, neverAnswers, file)
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		if _, err := s.FindCatalog(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want %v", err, context.DeadlineExceeded)
+		}
+	})
 }
 
-type repository struct {
-	url   string
-	close func()
+type transport func(*http.Request) (*http.Response, error)
 
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+var unreachable = transport(func(*http.Request) (*http.Response, error) {
+	return nil, errors.New("connection refused")
+})
+
+var neverAnswers = transport(func(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+})
+
+type repository struct {
 	mu       sync.Mutex
 	archive  []byte
 	requests int
@@ -135,16 +149,16 @@ type repository struct {
 
 func newRepository(tb testing.TB, fsys fstest.MapFS) *repository {
 	tb.Helper()
-	repo := &repository{archive: mustZip(tb, fsys)}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		repo.mu.Lock()
-		defer repo.mu.Unlock()
-		repo.requests++
-		w.Write(repo.archive)
-	}))
-	repo.url, repo.close = srv.URL, srv.Close
-	tb.Cleanup(srv.Close)
-	return repo
+	return &repository{archive: mustZip(tb, fsys)}
+}
+
+func (r *repository) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.requests++
+	w := httptest.NewRecorder()
+	w.Write(r.archive)
+	return w.Result(), nil
 }
 
 func (r *repository) set(archive []byte) {
@@ -153,27 +167,10 @@ func (r *repository) set(archive []byte) {
 	r.archive, r.requests = archive, 0
 }
 
-func (r *repository) awaitRequests(tb testing.TB, n int) {
+func openService(tb testing.TB, repo http.RoundTripper, file string) *catalog.CatalogService {
 	tb.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		r.mu.Lock()
-		got := r.requests
-		r.mu.Unlock()
-		if got >= n {
-			return
-		}
-		if time.Now().After(deadline) {
-			tb.Fatalf("got %d requests, want %d", got, n)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
-func openService(tb testing.TB, url, file string) *catalog.CatalogService {
-	tb.Helper()
-	s := catalog.NewCatalogService(url, file)
-	s.Interval, s.RetryInterval = 10*time.Millisecond, 10*time.Millisecond
+	s := catalog.NewCatalogService("https://catalog.example.com/main.zip", file)
+	s.SetTransport(repo)
 	if err := s.Open(); err != nil {
 		tb.Fatal(err)
 	}
