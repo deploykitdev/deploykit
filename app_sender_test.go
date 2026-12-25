@@ -197,6 +197,19 @@ func TestDeployer_WakesTheAppsServer(t *testing.T) {
 			UpdateAppFn: func(context.Context, deploykit.OrganizationID, deploykit.AppID, deploykit.AppUpdate) (*deploykit.App, error) {
 				return &deploykit.App{ServerID: f.server}, err
 			},
+			FindAppByIDFn: func(_ context.Context, _ deploykit.OrganizationID, id deploykit.AppID) (*deploykit.App, error) {
+				return &deploykit.App{ID: id, ServerID: f.server, Name: "Shop", Want: deploykit.WantRunning}, nil
+			},
+		}, &mock.DeploymentService{
+			FindDeploymentByIDFn: func(_ context.Context, _ deploykit.OrganizationID, id deploykit.DeploymentID) (*deploykit.Deployment, error) {
+				return &deploykit.Deployment{ID: id, AppID: deploykit.AppID{1}, Status: deploykit.DeploymentSucceeded}, nil
+			},
+			FindDeploymentPlanFn: func(context.Context, deploykit.OrganizationID, deploykit.DeploymentID) (*deploykit.DeploymentPlan, error) {
+				return &deploykit.DeploymentPlan{Template: &deploykit.Template{}}, nil
+			},
+			CreateDeploymentFn: func(context.Context, deploykit.OrganizationID, deploykit.DeploymentID, *deploykit.Deployment, *deploykit.DeploymentPlan) error {
+				return err
+			},
 		}, f.sender)
 		install := newWikiInstall()
 		install.ServerID = f.server
@@ -212,12 +225,23 @@ func TestDeployer_WakesTheAppsServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.mustSend("shop:1")
+		if _, err := deployer.ChangeSettings(t.Context(), f.org, deploykit.UserID{7}, deploykit.AppID{1}, deploykit.DeploymentID{1}, &deploykit.AppSettings{}); err != nil {
+			t.Fatal(err)
+		}
+		f.mustSend("shop:1")
+		if _, err := deployer.RollBack(t.Context(), f.org, deploykit.UserID{7}, deploykit.AppID{1}, deploykit.DeploymentID{2}, deploykit.DeploymentID{1}); err != nil {
+			t.Fatal(err)
+		}
+		f.mustSend("shop:1")
 
 		err = refused
 		if _, _, err := deployer.InstallApp(t.Context(), f.org, deploykit.UserID{7}, install); !errors.Is(err, refused) {
 			t.Fatal(err)
 		}
 		if _, err := deployer.UpdateApp(t.Context(), f.org, deploykit.AppID{1}, deploykit.AppUpdate{}); !errors.Is(err, refused) {
+			t.Fatal(err)
+		}
+		if _, err := deployer.RollBack(t.Context(), f.org, deploykit.UserID{7}, deploykit.AppID{1}, deploykit.DeploymentID{2}, deploykit.DeploymentID{1}); !errors.Is(err, refused) {
 			t.Fatal(err)
 		}
 		f.mustSend()

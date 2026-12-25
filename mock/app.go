@@ -7,10 +7,11 @@ import (
 )
 
 var (
-	_ deploykit.AppService       = (*AppService)(nil)
-	_ deploykit.ServerAppService = (*ServerAppService)(nil)
-	_ deploykit.AppRunner        = (*AppRunner)(nil)
-	_ deploykit.CatalogService   = (*CatalogService)(nil)
+	_ deploykit.AppService        = (*AppService)(nil)
+	_ deploykit.DeploymentService = (*DeploymentService)(nil)
+	_ deploykit.ServerAppService  = (*ServerAppService)(nil)
+	_ deploykit.AppRunner         = (*AppRunner)(nil)
+	_ deploykit.CatalogService    = (*CatalogService)(nil)
 )
 
 type AppService struct {
@@ -83,4 +84,27 @@ type CatalogService struct {
 
 func (s *CatalogService) FindCatalog(ctx context.Context) (*deploykit.Catalog, error) {
 	return s.FindCatalogFn(ctx)
+}
+
+type DeploymentService struct {
+	FindDeploymentByIDFn func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.DeploymentID) (*deploykit.Deployment, error)
+	FindDeploymentsFn    func(ctx context.Context, orgID deploykit.OrganizationID, appID deploykit.AppID, filter deploykit.DeploymentFilter) ([]*deploykit.Deployment, int, error)
+	FindDeploymentPlanFn func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.DeploymentID) (*deploykit.DeploymentPlan, error)
+	CreateDeploymentFn   func(ctx context.Context, orgID deploykit.OrganizationID, after deploykit.DeploymentID, next *deploykit.Deployment, plan *deploykit.DeploymentPlan) error
+}
+
+func (s *DeploymentService) FindDeploymentByID(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.DeploymentID) (*deploykit.Deployment, error) {
+	return s.FindDeploymentByIDFn(ctx, orgID, id)
+}
+
+func (s *DeploymentService) FindDeployments(ctx context.Context, orgID deploykit.OrganizationID, appID deploykit.AppID, filter deploykit.DeploymentFilter) ([]*deploykit.Deployment, int, error) {
+	return s.FindDeploymentsFn(ctx, orgID, appID, filter)
+}
+
+func (s *DeploymentService) FindDeploymentPlan(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.DeploymentID) (*deploykit.DeploymentPlan, error) {
+	return s.FindDeploymentPlanFn(ctx, orgID, id)
+}
+
+func (s *DeploymentService) CreateDeployment(ctx context.Context, orgID deploykit.OrganizationID, after deploykit.DeploymentID, next *deploykit.Deployment, plan *deploykit.DeploymentPlan) error {
+	return s.CreateDeploymentFn(ctx, orgID, after, next, plan)
 }

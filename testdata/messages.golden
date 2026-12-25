@@ -208,7 +208,7 @@ Delete the servers made with this connection first.
   → Delete the servers made with this connection first.
 
 Deployment not found.
-  in: sqlite/deployment.go
+  in: deployer.go, sqlite/deployment.go
   → Deployment not found.
 
 Enter a name.
@@ -795,6 +795,10 @@ This app was deployed again meanwhile. Check it and try again.
   in: sqlite/deployment.go
   → This app was deployed again meanwhile. Check it and try again.
 
+This can't change after the app is installed.
+  in: deployer.go
+  → This can't change after the app is installed.
+
 This connection can't make servers.
   in: cloud.go
   → This connection can't make servers.
@@ -815,9 +819,13 @@ This deploykit can't add servers: it was built without its agent.
   in: ssh/install.go
   → This deploykit can't add servers: it was built without its agent.
 
-This deployment is too old to go back to.
+This deployment is too old. Its settings are no longer kept.
   in: sqlite/deployment.go
-  → This deployment is too old to go back to.
+  → This deployment is too old. Its settings are no longer kept.
+
+This deployment never ran, so there is nothing to go back to.
+  in: deployer.go
+  → This deployment never ran, so there is nothing to go back to.
 
 This email address already has an account.
   in: sqlite/user.go

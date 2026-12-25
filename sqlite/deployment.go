@@ -361,7 +361,7 @@ func clearOldPlans(ctx context.Context, tx *Tx, app *deploykit.App) error {
 
 func findDeploymentPlan(ctx context.Context, tx *Tx, sealer *deploykit.Sealer, d *deploykit.Deployment) (*deploykit.DeploymentPlan, error) {
 	if !d.HasPlan {
-		return nil, deploykit.Errorf(deploykit.ECONFLICT, "This deployment is too old to go back to.")
+		return nil, deploykit.Errorf(deploykit.ECONFLICT, "This deployment is too old. Its settings are no longer kept.")
 	}
 	plaintext, err := openPlan(ctx, tx, sealer, d.ID)
 	if err != nil {

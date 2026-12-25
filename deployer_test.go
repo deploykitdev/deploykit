@@ -61,10 +61,7 @@ func TestDeployer_InstallApp(t *testing.T) {
 		if want := map[string]string{"TITLE": "Mine", "COLOR": "blue"}; !maps.Equal(plan.Answers, want) {
 			t.Errorf("Answers=%v, want %v", plan.Answers, want)
 		}
-		env := map[string]string{}
-		for _, e := range plan.Spec.Container("web").Environment {
-			env[e.Name] = *e.Value
-		}
+		env := environmentOf(plan.Spec, "web")
 		wantEnv := map[string]string{
 			"URL":      "http://192.168.1.20:3001",
 			"SSH_PORT": "2222",
@@ -160,12 +157,7 @@ func TestDeployer_InstallApp(t *testing.T) {
 			install := newWikiInstall()
 			tt.change(install)
 			_, _, err := f.deployer.InstallApp(t.Context(), newOrgID(), deploykit.UserID{7}, install)
-			var got []string
-			for _, field := range deploykit.ErrorFields(err) {
-				got = append(got, field.Field+" "+field.Code)
-			}
-			slices.Sort(got)
-			if !slices.Equal(got, tt.want) {
+			if got := fieldCodes(err); !slices.Equal(got, tt.want) {
 				t.Errorf("fields=%q, want %q (err=%v)", got, tt.want, err)
 			}
 			if f.plan != nil {
@@ -249,7 +241,7 @@ func TestDeployer_InstallApp_RealApps(t *testing.T) {
 			}
 		}
 
-		deployer := deploykit.NewDeployer(catalogOf(template), sqlite.NewAppService(db, sealer), deploykit.NewAppSender(nil, nil))
+		deployer := deploykit.NewDeployer(catalogOf(template), sqlite.NewAppService(db, sealer), sqlite.NewDeploymentService(db, sealer), deploykit.NewAppSender(nil, nil))
 		app, _, err := deployer.InstallApp(ctx, org.ID, user.ID, install)
 		if err != nil {
 			t.Errorf("%s: %v %v", slug, err, deploykit.ErrorFields(err))
@@ -265,6 +257,346 @@ func TestDeployer_InstallApp_RealApps(t *testing.T) {
 		if want := len(template.Containers) + len(template.Needs); len(spec.Apps[0].Containers) != want {
 			t.Errorf("%s: %d containers, want %d", slug, len(spec.Apps[0].Containers), want)
 		}
+	}
+}
+
+func TestDeployer_ChangeSettings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("KeepsWhatIsNotNamed", func(t *testing.T) {
+		t.Parallel()
+		f := newInstalledWiki(t)
+		before := f.mustPlan(t, f.first.ID)
+
+		next, err := f.deployer.ChangeSettings(t.Context(), f.org.ID, f.user.ID, f.app.ID, f.first.ID, &deploykit.AppSettings{
+			Answers: map[string]string{"COLOR": "red"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next.AppID != f.app.ID || next.Version != "1.2.0" || next.CreatedBy != f.user.ID || !next.RollbackTo.IsZero() {
+			t.Errorf("deployment=%+v, want the app's, at the same version", next)
+		}
+		if !slices.Equal(next.Domains, f.first.Domains) || !slices.Equal(next.Ports, f.first.Ports) {
+			t.Errorf("addresses=%v %v, want them as they were", next.Domains, next.Ports)
+		}
+		after := f.mustPlan(t, next.ID)
+		if !maps.Equal(after.Secrets, before.Secrets) || !maps.Equal(after.Needs, before.Needs) {
+			t.Error("the app's secrets or its database's password changed, which locks it out of its own data")
+		}
+		if want := map[string]string{"TITLE": "Mine", "COLOR": "red"}; !maps.Equal(after.Answers, want) {
+			t.Errorf("Answers=%v, want %v", after.Answers, want)
+		}
+		if got := environmentOf(after.Spec, "web"); got["COLOR"] != "red" || got["DB"] != environmentOf(before.Spec, "web")["DB"] {
+			t.Errorf("environment=%v, want the new color and the same database", got)
+		}
+	})
+
+	t.Run("MovesToOtherAddresses", func(t *testing.T) {
+		t.Parallel()
+		f := newInstalledWiki(t)
+		next, err := f.deployer.ChangeSettings(t.Context(), f.org.ID, f.user.ID, f.app.ID, f.first.ID, &deploykit.AppSettings{
+			Domains: []deploykit.AppDomain{{Name: "web", Host: "nas.local", HostPort: 8080}},
+			Ports:   []deploykit.AppPort{{Name: "ssh", HostPort: 2200}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := f.mustPlan(t, next.ID)
+		if got := environmentOf(plan.Spec, "web"); got["URL"] != "http://nas.local:8080" || got["SSH_PORT"] != "2200" {
+			t.Errorf("environment=%v, want the new addresses", got)
+		}
+		var published []int
+		for _, p := range plan.Spec.Ports {
+			published = append(published, p.HostPort)
+		}
+		if want := []int{8080, 2200, 10000}; !slices.Equal(published, want) {
+			t.Errorf("published=%v, want %v", published, want)
+		}
+	})
+
+	t.Run("AnEmptyAnswerGoesBackToTheDefault", func(t *testing.T) {
+		t.Parallel()
+		f := newInstalledWiki(t)
+		red := f.mustChange(t, f.first.ID, map[string]string{"COLOR": "red"})
+		blue := f.mustChange(t, red.ID, map[string]string{"COLOR": ""})
+		if got := f.mustPlan(t, blue.ID).Answers["COLOR"]; got != "blue" {
+			t.Errorf("COLOR=%q, want the default", got)
+		}
+	})
+
+	t.Run("NeedsNoCatalog", func(t *testing.T) {
+		t.Parallel()
+		f := newInstalledWiki(t)
+		f.catalog.Templates = nil
+		f.mustChange(t, f.first.ID, nil)
+	})
+
+	for _, tt := range []struct {
+		name    string
+		changed deploykit.AppSettings
+		want    []string
+	}{
+		{"OnceAnswer", deploykit.AppSettings{Answers: map[string]string{"TITLE": "Ours"}}, []string{"answers.TITLE invalid"}},
+		{"RequiredAnswerCleared", deploykit.AppSettings{Answers: map[string]string{"TITLE": ""}}, []string{"answers.TITLE required"}},
+		{"Several", deploykit.AppSettings{
+			Domains: []deploykit.AppDomain{{Name: "web", Host: "nas.local", HostPort: 2222}, {Name: "admin"}},
+			Ports:   []deploykit.AppPort{{Name: "media", HostPort: 1}},
+			Answers: map[string]string{"COLOR": "pink", "NOPE": "x"},
+		}, []string{
+			"answers.COLOR invalid", "answers.NOPE invalid", "domains.admin invalid", "ports.media.hostPort invalid", "ports.ssh.hostPort invalid",
+		}},
+		{"ThroughTheProxyWhichIsNotBuiltYet", deploykit.AppSettings{
+			Domains: []deploykit.AppDomain{{Name: "web", Host: "wiki.example.com"}},
+		}, []string{"domains.web.hostPort required"}},
+	} {
+		t.Run("ErrInvalid/"+tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newInstalledWiki(t)
+			_, err := f.deployer.ChangeSettings(t.Context(), f.org.ID, f.user.ID, f.app.ID, f.first.ID, &tt.changed)
+			if got := fieldCodes(err); !slices.Equal(got, tt.want) {
+				t.Errorf("fields=%q, want %q (err=%v)", got, tt.want, err)
+			}
+			f.mustNewest(t, f.first.ID)
+		})
+	}
+
+	t.Run("ErrDeployedMeanwhile", func(t *testing.T) {
+		t.Parallel()
+		f := newInstalledWiki(t)
+		second := f.mustChange(t, f.first.ID, nil)
+		_, err := f.deployer.ChangeSettings(t.Context(), f.org.ID, f.user.ID, f.app.ID, f.first.ID, &deploykit.AppSettings{})
+		mustErrorCode(t, err, deploykit.ECONFLICT)
+		f.mustNewest(t, second.ID)
+	})
+
+	t.Run("ErrNotFound", func(t *testing.T) {
+		t.Parallel()
+		f := newInstalledWiki(t)
+		other := f.mustInstall(t, "Other", 4001, 4002, 1)
+		for name, change := range map[string]func() error{
+			"AnotherOrganization": func() error {
+				_, err := f.deployer.ChangeSettings(t.Context(), newOrgID(), f.user.ID, f.app.ID, f.first.ID, &deploykit.AppSettings{})
+				return err
+			},
+			"AnotherAppsDeployment": func() error {
+				_, err := f.deployer.ChangeSettings(t.Context(), f.org.ID, f.user.ID, other.ID, f.first.ID, &deploykit.AppSettings{})
+				return err
+			},
+			"NoDeployment": func() error {
+				_, err := f.deployer.ChangeSettings(t.Context(), f.org.ID, f.user.ID, f.app.ID, deploykit.DeploymentID{}, &deploykit.AppSettings{})
+				return err
+			},
+		} {
+			if err := change(); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
+				t.Errorf("%s: err=%v, want ENOTFOUND", name, err)
+			}
+		}
+		f.mustNewest(t, f.first.ID)
+	})
+}
+
+func TestDeployer_RollBack(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OK", func(t *testing.T) {
+		t.Parallel()
+		f := newInstalledWiki(t)
+		f.mustRecord(t, f.first.ID, deploykit.AppRunning)
+		second, err := f.deployer.ChangeSettings(t.Context(), f.org.ID, f.user.ID, f.app.ID, f.first.ID, &deploykit.AppSettings{
+			Domains: []deploykit.AppDomain{{Name: "web", Host: "nas.local", HostPort: 8080}},
+			Answers: map[string]string{"COLOR": "red"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.mustRecord(t, second.ID, deploykit.AppRunning)
+
+		back, err := f.deployer.RollBack(t.Context(), f.org.ID, f.user.ID, f.app.ID, second.ID, f.first.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if back.RollbackTo != f.first.ID || back.Version != f.first.Version || back.CreatedBy != f.user.ID || !slices.Equal(back.Domains, f.first.Domains) || !slices.Equal(back.Ports, f.first.Ports) {
+			t.Errorf("deployment=%+v, want the first one's version and addresses", back)
+		}
+		want, got := f.mustPlan(t, f.first.ID), f.mustPlan(t, back.ID)
+		want.Spec.DeploymentID = back.ID
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("plan=%+v, want the first one's %+v", got, want)
+		}
+	})
+
+	t.Run("ErrNeverRan", func(t *testing.T) {
+		t.Parallel()
+		f := newInstalledWiki(t)
+		f.mustRecord(t, f.first.ID, deploykit.AppFailed)
+		_, err := f.deployer.RollBack(t.Context(), f.org.ID, f.user.ID, f.app.ID, f.first.ID, f.first.ID)
+		mustErrorCode(t, err, deploykit.ECONFLICT)
+		f.mustNewest(t, f.first.ID)
+	})
+
+	t.Run("ErrDeployedMeanwhile", func(t *testing.T) {
+		t.Parallel()
+		f := newInstalledWiki(t)
+		f.mustRecord(t, f.first.ID, deploykit.AppRunning)
+		second := f.mustChange(t, f.first.ID, nil)
+		_, err := f.deployer.RollBack(t.Context(), f.org.ID, f.user.ID, f.app.ID, f.first.ID, f.first.ID)
+		mustErrorCode(t, err, deploykit.ECONFLICT)
+		f.mustNewest(t, second.ID)
+	})
+
+	t.Run("ErrAddressTakenSince", func(t *testing.T) {
+		t.Parallel()
+		f := newInstalledWiki(t)
+		f.mustRecord(t, f.first.ID, deploykit.AppRunning)
+		second, err := f.deployer.ChangeSettings(t.Context(), f.org.ID, f.user.ID, f.app.ID, f.first.ID, &deploykit.AppSettings{
+			Domains: []deploykit.AppDomain{{Name: "web", Host: "nas.local", HostPort: 8080}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.mustRecord(t, second.ID, deploykit.AppRunning)
+		f.mustInstall(t, "Other", 3001, 4002, 1)
+
+		_, err = f.deployer.RollBack(t.Context(), f.org.ID, f.user.ID, f.app.ID, second.ID, f.first.ID)
+		mustErrorCode(t, err, deploykit.ECONFLICT)
+		if got, want := fieldCodes(err), []string{"domains.web.hostPort taken"}; !slices.Equal(got, want) {
+			t.Errorf("fields=%q, want %q", got, want)
+		}
+		f.mustNewest(t, second.ID)
+	})
+
+	t.Run("ErrAnotherAppsDeployment", func(t *testing.T) {
+		t.Parallel()
+		f := newInstalledWiki(t)
+		f.mustRecord(t, f.first.ID, deploykit.AppRunning)
+		other := f.mustInstall(t, "Other", 4001, 4002, 1)
+		deployments, _, err := f.deployments.FindDeployments(t.Context(), f.org.ID, other.ID, deploykit.DeploymentFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.deployer.RollBack(t.Context(), f.org.ID, f.user.ID, other.ID, deployments[0].ID, f.first.ID)
+		mustErrorCode(t, err, deploykit.ENOTFOUND)
+	})
+}
+
+type installedWiki struct {
+	deployer    *deploykit.Deployer
+	catalog     *deploykit.Catalog
+	deployments *sqlite.DeploymentService
+	states      *sqlite.ServerAppService
+
+	user   *deploykit.User
+	org    *deploykit.Organization
+	server *deploykit.Server
+	app    *deploykit.App
+	first  *deploykit.Deployment
+}
+
+func newInstalledWiki(t *testing.T) *installedWiki {
+	t.Helper()
+	db := sqlitetest.MustOpenDB(t)
+	sealer, err := deploykit.NewSealer(deploykit.Keyring{Current: deploykit.NewKey()}, "deployment plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &installedWiki{
+		catalog:     &deploykit.Catalog{Templates: []*deploykit.Template{newWiki()}},
+		deployments: sqlite.NewDeploymentService(db, sealer),
+		states:      sqlite.NewServerAppService(db, sealer),
+		user:        MustCreateUser(t, t.Context(), db, &deploykit.User{Name: "Jo", Email: "jo@example.com"}),
+		org:         &deploykit.Organization{Name: "Acme", Type: deploykit.OrganizationShared},
+		server:      &deploykit.Server{Name: "home", Status: deploykit.ServerRunning},
+	}
+	if err := sqlite.NewOrganizationService(db).CreateOrganization(t.Context(), f.org, f.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlite.NewServerService(db).CreateServer(t.Context(), f.org.ID, f.server); err != nil {
+		t.Fatal(err)
+	}
+	f.deployer = deploykit.NewDeployer(&mock.CatalogService{FindCatalogFn: func(context.Context) (*deploykit.Catalog, error) {
+		return f.catalog, nil
+	}}, sqlite.NewAppService(db, sealer), f.deployments, deploykit.NewAppSender(nil, nil))
+
+	install := newWikiInstall()
+	install.ServerID = f.server.ID
+	if f.app, f.first, err = f.deployer.InstallApp(t.Context(), f.org.ID, f.user.ID, install); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f *installedWiki) mustInstall(tb testing.TB, name string, webPort, sshPort, mediaPort int) *deploykit.App {
+	tb.Helper()
+	f.catalog.Templates[0] = newWiki()
+	f.catalog.Templates[0].Ports[1].Port = mediaPort
+	install := newWikiInstall()
+	install.ServerID, install.Name = f.server.ID, name
+	install.Domains[0].HostPort, install.Ports[0].HostPort = webPort, sshPort
+	app, _, err := f.deployer.InstallApp(tb.Context(), f.org.ID, f.user.ID, install)
+	if err != nil {
+		tb.Fatal(err, deploykit.ErrorFields(err))
+	}
+	return app
+}
+
+func (f *installedWiki) mustChange(tb testing.TB, after deploykit.DeploymentID, answers map[string]string) *deploykit.Deployment {
+	tb.Helper()
+	next, err := f.deployer.ChangeSettings(tb.Context(), f.org.ID, f.user.ID, f.app.ID, after, &deploykit.AppSettings{Answers: answers})
+	if err != nil {
+		tb.Fatal(err, deploykit.ErrorFields(err))
+	}
+	return next
+}
+
+func (f *installedWiki) mustPlan(tb testing.TB, id deploykit.DeploymentID) *deploykit.DeploymentPlan {
+	tb.Helper()
+	plan, err := f.deployments.FindDeploymentPlan(tb.Context(), f.org.ID, id)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return plan
+}
+
+func (f *installedWiki) mustRecord(tb testing.TB, id deploykit.DeploymentID, phase deploykit.AppPhase) {
+	tb.Helper()
+	if err := f.states.RecordAppState(tb.Context(), f.org.ID, f.server.ID, &deploykit.AppState{AppID: f.app.ID, DeploymentID: id, Phase: phase}); err != nil {
+		tb.Fatal(err)
+	}
+}
+
+func (f *installedWiki) mustNewest(tb testing.TB, want deploykit.DeploymentID) {
+	tb.Helper()
+	found, _, err := f.deployments.FindDeployments(tb.Context(), f.org.ID, f.app.ID, deploykit.DeploymentFilter{Limit: 1})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if found[0].ID != want {
+		tb.Errorf("newest deployment=%s, want %s", found[0].ID, want)
+	}
+}
+
+func environmentOf(spec *deploykit.AppSpec, container string) map[string]string {
+	env := map[string]string{}
+	for _, e := range spec.Container(container).Environment {
+		env[e.Name] = *e.Value
+	}
+	return env
+}
+
+func fieldCodes(err error) []string {
+	var got []string
+	for _, field := range deploykit.ErrorFields(err) {
+		got = append(got, field.Field+" "+field.Code)
+	}
+	slices.Sort(got)
+	return got
+}
+
+func mustErrorCode(tb testing.TB, err error, want string) {
+	tb.Helper()
+	if got := deploykit.ErrorCode(err); got != want {
+		tb.Fatalf("err=%v, want %s", err, want)
 	}
 }
 
@@ -285,7 +617,7 @@ func newDeployerFixture(template *deploykit.Template) *deployerFixture {
 			f.orgID, f.app, f.first, f.plan = orgID, app, first, plan
 			return f.err
 		},
-	}, deploykit.NewAppSender(nil, nil))
+	}, nil, deploykit.NewAppSender(nil, nil))
 	return f
 }
 
@@ -310,7 +642,7 @@ func newWiki() *deploykit.Template {
 			{Name: "SSH_PORT", From: "ports.ssh.port"},
 			{Name: "DB", From: "needs.db.url"},
 			{Name: "SECRET", Generate: &deploykit.TemplateSecret{Kind: deploykit.SecretPassword}},
-			{Name: "TITLE", Ask: &deploykit.TemplateQuestion{}},
+			{Name: "TITLE", Ask: &deploykit.TemplateQuestion{Once: true}},
 			{Name: "COLOR", Ask: &deploykit.TemplateQuestion{Default: "blue", Options: []deploykit.TemplateOption{{Value: "red"}, {Value: "blue"}}}},
 		},
 		Containers: []deploykit.TemplateContainer{{Name: "web", Image: "wiki:1.2.0", Environment: []deploykit.TemplateEnv{
