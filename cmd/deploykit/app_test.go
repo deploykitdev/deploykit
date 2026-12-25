@@ -78,6 +78,10 @@ func TestAppLifecycle(t *testing.T) {
 		t.Fatalf("settings=%+v", settings)
 	}
 
+	if !strings.Contains(settingsText, `"ports":[]}`) {
+		t.Errorf("settings=%s, want an empty list for the ports the entry doesn't have", settingsText)
+	}
+
 	first := app.DeploymentID
 	a.mustRecord(t, &deploykit.AppState{AppID: app.ID, DeploymentID: first, Phase: deploykit.AppRunning})
 
@@ -159,6 +163,17 @@ func TestAppDelete_KeepsDataUnlessAsked(t *testing.T) {
 	mustDecode(t, mustDo(t, admin, http.MethodDelete, url, ""), &app)
 	if app.Want != deploykit.WantRemoved || app.DeleteVolumes {
 		t.Fatalf("app=%+v, want it being removed and its data kept", app)
+	}
+}
+
+func TestAppView_BeforeAnyContainer(t *testing.T) {
+	t.Parallel()
+	a := startApps(t)
+	member := mustLogIn(t, a.url, "cy@example.com", password)
+	app := a.mustInstall(t, member, "Wiki", 3000)
+	a.mustRecord(t, &deploykit.AppState{AppID: app.ID, DeploymentID: app.DeploymentID, Phase: deploykit.AppPulling})
+	if body := mustBody(t, mustDo(t, member, http.MethodGet, a.apps+"/"+app.ID.String(), "")); !strings.Contains(body, `"containers":[]`) {
+		t.Fatalf("body=%s, want an empty list of containers", body)
 	}
 }
 

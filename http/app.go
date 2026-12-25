@@ -51,7 +51,7 @@ func newAppResponse(app *deploykit.App, sendProblem *deploykit.Error) AppRespons
 			DeploymentID: s.DeploymentID,
 			Phase:        s.Phase,
 			Problem:      newAppProblemBody(s.Problem),
-			Containers:   slices.Concat([]deploykit.ContainerState{}, s.Containers),
+			Containers:   append([]deploykit.ContainerState{}, s.Containers...),
 			WentBackTo:   s.WentBackTo,
 		}
 	}
@@ -249,8 +249,8 @@ func handleAppSettingsView(logger *slog.Logger, apps deploykit.AppService, deplo
 			Ports:        app.Ports,
 			Questions:    plan.Questions(),
 			Template: template{
-				Domains: slices.Concat([]deploykit.TemplateDomain{}, plan.Template.Domains),
-				Ports:   slices.Concat([]deploykit.TemplatePort{}, plan.Template.Ports),
+				Domains: append([]deploykit.TemplateDomain{}, plan.Template.Domains...),
+				Ports:   append([]deploykit.TemplatePort{}, plan.Template.Ports...),
 			},
 		}); err != nil {
 			logger.ErrorContext(r.Context(), "encode response", "err", err)
