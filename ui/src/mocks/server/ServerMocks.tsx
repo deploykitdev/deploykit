@@ -3,9 +3,7 @@ import { AppLogo } from "../../components/AppLogo";
 import { Card, CardHeader } from "../../components/Card";
 import { cx } from "../../components/cx";
 import { Cell, DataTable, foldCell, foldTitle, HeaderCell, Row, RowTitle, TableBody, TableHead } from "../../components/DataTable";
-import { HealthyIcon, InfoIcon, SSHKeyIcon } from "../../components/icons";
 import { Link } from "../../components/Link";
-import { LinkRow } from "../../components/LinkRow";
 import { MockedBadge } from "../../components/Mocked";
 import { StatusLabel } from "../../components/StatusLabel";
 import { Time } from "../../components/Time";
@@ -106,30 +104,6 @@ export function MockedApps({ reading, live }: { reading: number; live: boolean }
           ))}
         </TableBody>
       </DataTable>
-    </Card>
-  );
-}
-
-const upkept = ["Security fixes install by themselves", "Only ports 22, 80 and 443 are open"];
-
-export function MockedUpkeep({ live }: { live: boolean }) {
-  return (
-    <Card>
-      <MockedHeader title="Upkeep">{live ? "Nothing needs you" : "As last seen"}</MockedHeader>
-      <LinkRow icon={InfoIcon} to="#" className="rounded-none!">
-        2 other updates can wait
-      </LinkRow>
-      <LinkRow icon={SSHKeyIcon} to="#">
-        1 other SSH key can log in
-      </LinkRow>
-      <ul>
-        {upkept.map((fact) => (
-          <li key={fact} className="flex h-11 items-center gap-3 border-t border-line px-5 text-ui text-muted">
-            <HealthyIcon aria-hidden className="size-4 shrink-0 text-success" />
-            {fact}
-          </li>
-        ))}
-      </ul>
     </Card>
   );
 }

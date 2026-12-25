@@ -217,6 +217,39 @@ export type ServerMetrics = {
 
 export type ServerMetricList = { stepSeconds: number; clockOffsetSeconds?: number; metrics: ServerMetrics[] };
 
+export type PackageUpgrade = { name: string; installed?: string; available: string; security: boolean };
+
+export type SSHKey = { type: string; fingerprint: string; comment?: string; oneCommand: boolean; deploykit: boolean };
+
+export type SSHLogin = { user: string; password: boolean; keys: SSHKey[] };
+
+export type OpenPort = { port: number; address?: string; process?: string };
+
+export type Upkeep = {
+  rebootNeeded: boolean;
+  rebootPackages: string[];
+  updates: { checkedAt?: string; securityAutomatic: boolean; packages: PackageUpgrade[] } | null;
+  sshLogins: SSHLogin[] | null;
+  ports: OpenPort[] | null;
+};
+
+export type JobState = "running" | "succeeded" | "failed" | "cancelled" | "lost";
+
+export type Job = {
+  id: string;
+  serverId: string;
+  kind?: "updates";
+  state: JobState;
+  exitCode?: number;
+  outputOmitted: number;
+  createdAt: string;
+  endedAt?: string;
+};
+
+export type JobList = { jobs: Job[]; n: number };
+
+export type JobWithOutput = Job & { output: string; nextOffset: number };
+
 export type AgentRelease = { url: string; version: string };
 
 export type DatabaseEngine = "postgres" | "mysql" | "mariadb";
@@ -474,6 +507,13 @@ export const api = {
     request<ServerMetricList>("GET", `${serverPath(organizationId, id)}/metrics${after ? `?after=${encodeURIComponent(after)}` : ""}`),
   serverMetricsSince: (organizationId: string, id: string, from: Date) =>
     request<ServerMetricList>("GET", `${serverPath(organizationId, id)}/metrics?from=${encodeURIComponent(from.toISOString())}`),
+  serverUpkeep: (organizationId: string, id: string) => request<Upkeep>("GET", `${serverPath(organizationId, id)}/upkeep`),
+  installUpdates: (organizationId: string, id: string) => request<Job>("POST", `${serverPath(organizationId, id)}/updates`),
+  rebootServer: (organizationId: string, id: string) => request<void>("POST", `${serverPath(organizationId, id)}/reboot`),
+  latestUpdatesJob: (organizationId: string, id: string) =>
+    request<JobList>("GET", `${serverPath(organizationId, id)}/jobs?kind=updates&limit=1`).then(({ jobs }) => jobs.at(0)),
+  job: (organizationId: string, id: string, offset: number) =>
+    request<JobWithOutput>("GET", `${organizationPath(organizationId)}/jobs/${encodeURIComponent(id)}?offset=${offset}`),
   catalog: () => request<Catalog>("GET", "/catalog"),
   template: (slug: string) => request<Template>("GET", `/catalog/${encodeURIComponent(slug)}`),
   agentRelease: () => request<AgentRelease>("GET", "/agent"),

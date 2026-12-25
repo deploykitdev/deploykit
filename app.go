@@ -402,6 +402,13 @@ type AppState struct {
 	WentBackTo   []ContainerState `json:"wentBackTo,omitempty"`
 }
 
+func (s *AppState) IsMidTask() bool {
+	if s.Problem != nil && s.Problem.Code == ProblemNoEngine {
+		return false
+	}
+	return slices.ContainsFunc(s.Containers, func(c ContainerState) bool { return c.RunOnce && c.Status.Up() })
+}
+
 type AppPhase string
 
 const (

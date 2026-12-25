@@ -65,6 +65,7 @@ const routes: RouteObject[] = [
           { path: "servers", lazy: page(() => import("./pages/servers/Servers"), (m) => <m.Servers />) },
           { path: "servers/new", lazy: page(() => import("./pages/servers/NewServer"), (m) => <m.NewServer />) },
           { path: "servers/:server", lazy: page(() => import("./pages/servers/Server"), (m) => <m.ServerPage place="overview" />) },
+          { path: "servers/:server/upkeep", lazy: page(() => import("./pages/servers/Server"), (m) => <m.ServerPage place="upkeep" />) },
           { path: "servers/:server/agent", lazy: page(() => import("./pages/servers/Server"), (m) => <m.ServerPage place="agent" />) },
           {
             path: "servers/:server/terminal",

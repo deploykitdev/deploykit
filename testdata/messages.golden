@@ -39,6 +39,10 @@ An access token can't do this. Log in to the dashboard instead.
   in: http/middleware.go
   → An access token can't do this. Log in to the dashboard instead.
 
+An app on this server is running a task that can't be interrupted, such as a migration. Try again once it has finished.
+  in: ssh/upkeep.go
+  → An app on this server is running a task that can't be interrupted, such as a migration. Try again once it has finished.
+
 An earlier Match or Include in the server's sshd config overrides deploykit's.
   in: ssh/carrier.go
   → An earlier Match or Include in the server's sshd config overrides deploykit's.
@@ -567,6 +571,10 @@ Only owners and admins can remove apps.
   in: http/app.go
   → Only owners and admins can remove apps.
 
+Only owners and admins can update and reboot servers.
+  in: http/upkeep.go
+  → Only owners and admins can update and reboot servers.
+
 Only postgres takes extensions and a locale.
   in: template.go
   → Only postgres takes extensions and a locale.
@@ -638,6 +646,10 @@ Server not found.
 Session not found.
   in: sqlite/session.go
   → Session not found.
+
+Something is still running on this server. Try again once it has finished.
+  in: ssh/upkeep.go
+  → Something is still running on this server. Try again once it has finished.
 
 Something went wrong on the server.
   in: app.go
@@ -746,6 +758,14 @@ The server didn't start in time.
 The server has no record of the job.
   in: systemd/job.go
   → The server has no record of the job.
+
+The server is installing packages, and stopping that halfway could break it. Try again once it has finished.
+  in: ssh/upkeep.go
+  → The server is installing packages, and stopping that halfway could break it. Try again once it has finished.
+
+The server is installing packages.
+  in: linux/upkeep.go
+  → The server is installing packages.
 
 The server refused the file.
   in: ssh/ops.go
@@ -952,6 +972,10 @@ Too many attempts. Try again in {seconds, plural, one {# second} other {# second
   seconds=1 → Too many attempts. Try again in 1 second.
   seconds=2 → Too many attempts. Try again in 2 seconds.
 
+Updates are already being installed on this server.
+  in: ssh/upkeep.go
+  → Updates are already being installed on this server.
+
 Use a JPEG, PNG or WebP picture.
   in: ximage/ximage.go
   → Use a JPEG, PNG or WebP picture.
@@ -1011,6 +1035,10 @@ Use a shorter password.
 Use a time such as 2026-12-22T09:30:00Z.
   in: http/metric.go
   → Use a time such as 2026-12-22T09:30:00Z.
+
+Use a whole number from {min} to {max}.
+  in: http/job.go
+  → Use a whole number from ‹min› to ‹max›.
 
 Use an IP address, or a hostname in lower case, without http:// or a port.
   in: app.go

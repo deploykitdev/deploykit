@@ -209,6 +209,9 @@ func (a *trial) waitUntilRunning(ctx context.Context) error {
 	watchCtx, giveUp := context.WithCancel(ctx)
 	defer giveUp()
 	err := a.runner.WatchApps(watchCtx, func(states []*deploykit.AppState) error {
+		if len(states) == 0 {
+			return nil
+		}
 		last = states[len(states)-1]
 		if last.Phase != deploykit.AppPulling && deadline.IsZero() {
 			deadline = time.Now().Add(a.StartTimeout)
@@ -417,12 +420,13 @@ func deleteTrial(ctx context.Context, engine trialEngine, id deploykit.AppID) er
 	}
 	errRemoved := errors.New("removed")
 	err := runner.WatchApps(ctx, func(states []*deploykit.AppState) error {
-		last := states[len(states)-1]
-		if last.Phase == deploykit.AppRemoved {
-			return errRemoved
-		}
-		if last.Problem != nil {
-			return last.Problem
+		for _, state := range states {
+			if state.Phase == deploykit.AppRemoved {
+				return errRemoved
+			}
+			if state.Problem != nil {
+				return state.Problem
+			}
 		}
 		return nil
 	})

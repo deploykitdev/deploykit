@@ -107,7 +107,7 @@ function InstallSteps({ server, install, expires, now, defaultWay }: { server: S
           </Alert>
         )}
         <p className="text-ui text-fg">
-          <MonoText>{t("Run this on {name} as root. It installs Docker and the agent, which then connects to deploykit.", { name: mono(server.name) })}</MonoText>
+          <MonoText>{t("Run this on {name} as root. It installs Docker and the agent, which then connects to deploykit, and turns on automatic security updates.", { name: mono(server.name) })}</MonoText>
         </p>
         <div className="flex flex-col gap-1.5">
           <Segmented aria-label={t("How to install")} options={ways} value={shown} onValueChange={setWay} className="self-start" />

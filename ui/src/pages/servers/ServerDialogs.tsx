@@ -1,17 +1,19 @@
 import { useRef } from "react";
-import type { Server } from "../../api";
+import type { PackageUpgrade, Server } from "../../api";
 import { Alert } from "../../components/Alert";
 import { CodeBlock } from "../../components/CodeBlock";
 import { DestructiveDialog, Dialog } from "../../components/Dialog";
 import { t } from "../../lang";
 import { brought, enrolled, uninstallCommand } from "./agent";
+import { restartsApps } from "./upkeep";
 
-export type Confirming = { server: Server; action: "delete" | "forget" | "reissue" };
+export type Confirming = { server: Server; action: "delete" | "forget" | "reissue" | "reboot" | "update" };
 
 export function ServerDialogs({
   confirming,
   providerOf,
   agentUrl,
+  updates = [],
   busy,
   onConfirm,
   onCancel,
@@ -19,6 +21,7 @@ export function ServerDialogs({
   confirming?: Confirming | null;
   providerOf?: (server: Server) => string | undefined;
   agentUrl?: string;
+  updates?: PackageUpgrade[];
   busy?: boolean;
   onConfirm?: () => void;
   onCancel?: () => void;
@@ -31,6 +34,44 @@ export function ServerDialogs({
   const provider = providerOf?.(s);
   const open = Boolean(confirming);
   const onOpenChange = (o: boolean) => !o && onCancel?.();
+  if (shown.action === "reboot") {
+    return (
+      <Dialog
+        key={s.id}
+        open={open}
+        onOpenChange={onOpenChange}
+        title={t("Reboot {name}?", { name: s.name })}
+        description={t("Everything on it is down until it is back up. Apps that were running start again on their own.")}
+        actionLabel={t("Reboot server")}
+        onAction={onConfirm}
+        busy={busy}
+      />
+    );
+  }
+  if (shown.action === "update") {
+    return (
+      <Dialog
+        key={s.id}
+        open={open}
+        onOpenChange={onOpenChange}
+        title={t("{n, plural, =0 {Look for updates and install them} one {Install # update} other {Install # updates}} on {name}?", { n: updates.length, name: s.name })}
+        description={
+          updates.length > 0
+            ? t("Services that get an update restart. Configuration files changed on the server are kept.")
+            : t("Which updates there are isn't known until it has looked. Services that get one restart, and if Docker does, so does every app on the server.")
+        }
+        actionLabel={t("Install updates")}
+        onAction={onConfirm}
+        busy={busy}
+      >
+        {restartsApps(updates) && (
+          <Alert status="warning" title={t("Every app on it restarts")}>
+            {t("Docker is one of the updates, and it stops the apps for a moment while it is replaced.")}
+          </Alert>
+        )}
+      </Dialog>
+    );
+  }
   if (shown.action === "reissue") {
     return (
       <Dialog

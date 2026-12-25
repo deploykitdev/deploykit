@@ -536,6 +536,20 @@ export default function PatternsPage() {
             </LinkRow>
           </Card>
         </Specimen>
+        <Specimen name="Status" caption="a row that reports a state looks as its StatusLabel would">
+          <Card className="w-[400px]">
+            <CardHeader title="Upkeep" />
+            <LinkRow status="running" to="#">
+              Installing updates
+            </LinkRow>
+            <LinkRow status="warning" to="#">
+              Needs a reboot to finish updating
+            </LinkRow>
+            <LinkRow status="healthy" to="#">
+              Every package is up to date
+            </LinkRow>
+          </Card>
+        </Specimen>
       </Section>
     </>
   );

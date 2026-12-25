@@ -57,7 +57,7 @@ func startDeploykit(tb testing.TB, email string) *fakeDeploykit {
 	if err := sqlite.NewUserService(db).CreateUser(tb.Context(), d.user); err != nil {
 		tb.Fatal(err)
 	}
-	srv := http.NewServer(slog.New(slog.DiscardHandler), sqlite.NewSessionService(db), d.tokens, d.deviceLogins, nil, nil, nil, nil, nil, d.organizations, sqlite.NewMemberService(db), d.connections, d.servers, d.clouds, d.agents, nil, nil, nil, nil, nil, inmem.NewRateLimiter())
+	srv := http.NewServer(slog.New(slog.DiscardHandler), sqlite.NewSessionService(db), d.tokens, d.deviceLogins, nil, nil, nil, nil, nil, d.organizations, sqlite.NewMemberService(db), d.connections, d.servers, d.clouds, d.agents, nil, nil, nil, nil, nil, nil, inmem.NewRateLimiter())
 	srv.Addr = "127.0.0.1:0"
 	srv.AgentVersion = agentRelease
 	srv.ReadHeaderTimeout, srv.ReadTimeout, srv.WriteTimeout = hung, hung, hung

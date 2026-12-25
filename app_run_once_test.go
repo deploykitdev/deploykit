@@ -26,6 +26,20 @@ func TestReconciler_RunOnce(t *testing.T) {
 		}
 	})
 
+	testReconciler(t, "IsMidTaskOnlyWhileItRuns", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+		e.behave("migrate", "shop:1", deploykit.ContainerRunning)
+		app := newShop()
+		mustApply(t, r, app)
+		time.Sleep(time.Minute)
+		if state := lastState(t, r, app.AppID); !state.IsMidTask() {
+			t.Errorf("state=%+v, want mid task while its migration runs", state)
+		}
+		e.finishRunOnce("migrate")
+		if state := mustReach(t, r, app, deploykit.AppRunning); state.IsMidTask() {
+			t.Errorf("state=%+v, want no task once the migration ended", state)
+		}
+	})
+
 	testReconciler(t, "FinishedMigrationNeverRunsAgain", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
 		app := newShop()
 		mustApply(t, r, app)

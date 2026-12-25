@@ -10,7 +10,7 @@ STATE=/var/lib/deploykit-agent
 UNIT=/etc/systemd/system/deploykit-agent.service
 DROPIN={{.SSHDropInPath}}
 
-JOIN='' VERSION='' SUMS='' DOCKER=1 UNINSTALL=0
+JOIN='' VERSION='' SUMS='' DOCKER=1 AUTO_UPDATES=1 UNINSTALL=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --join) JOIN=$2; shift 2 ;;
@@ -18,6 +18,7 @@ while [ $# -gt 0 ]; do
     --sha256) SUMS=$2; shift 2 ;;
     --dist) DIST_URL=$2; shift 2 ;;
     --skip-docker) DOCKER=0; shift ;;
+    --skip-auto-updates) AUTO_UPDATES=0; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     *) echo "deploykit: unknown option $1" >&2; exit 2 ;;
   esac
@@ -134,10 +135,20 @@ say "agent $VERSION installed"
 
 if [ "$DOCKER" = 1 ] && ! command -v docker >/dev/null 2>&1; then
   GETDOCKER=$(mktemp)
-  if curl -fsSL --retry 3 -o "$GETDOCKER" https://get.docker.com && sh "$GETDOCKER"; then
+  if curl -fsSL --retry 3 -o "$GETDOCKER" https://get.docker.com && sh "$GETDOCKER" </dev/null; then
     say "Docker $(docker version --format '{{"{{"}}.Server.Version{{"}}"}}' 2>/dev/null) installed"
   else
     say "Docker install failed; the agent is installed" >&2
   fi
   rm -f "$GETDOCKER"
+fi
+
+apt_get() { DEBIAN_FRONTEND=noninteractive apt-get -y -o DPkg::Lock::Timeout=600 "$@" </dev/null; }
+if [ "$AUTO_UPDATES" = 1 ] && command -v apt-get >/dev/null 2>&1 && ! command -v unattended-upgrade >/dev/null 2>&1; then
+  apt_get update || true
+  if apt_get install unattended-upgrades; then
+    say "security updates install by themselves from now on"
+  else
+    say "automatic security updates couldn't be set up; the agent is installed" >&2
+  fi
 fi

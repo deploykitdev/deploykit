@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,18 +28,17 @@ type Machine struct {
 
 	WaitDelay time.Duration
 
-	OSRelease     string
-	KernelRelease string
-
+	Root          string
+	Logger        *slog.Logger
 	DockerVersion func(context.Context) (string, error)
 }
 
 func NewMachine() *Machine {
 	return &Machine{
-		KillDelay:     2 * time.Second,
-		WaitDelay:     5 * time.Second,
-		OSRelease:     "/etc/os-release",
-		KernelRelease: "/proc/sys/kernel/osrelease",
+		KillDelay: 2 * time.Second,
+		WaitDelay: 5 * time.Second,
+		Root:      "/",
+		Logger:    slog.New(slog.DiscardHandler),
 	}
 }
 
@@ -48,14 +48,14 @@ func (m *Machine) Info(ctx context.Context) (*deploykit.AgentInfo, error) {
 		return nil, fmt.Errorf("hostname: %w", err)
 	}
 	info := &deploykit.AgentInfo{Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH}
-	if b, err := os.ReadFile(m.OSRelease); err == nil {
+	if b, err := os.ReadFile(m.path("/etc/os-release")); err == nil {
 		for line := range strings.SplitSeq(string(b), "\n") {
 			if v, ok := strings.CutPrefix(line, "PRETTY_NAME="); ok {
 				info.OS = strings.Trim(v, `"`)
 			}
 		}
 	}
-	if b, err := os.ReadFile(m.KernelRelease); err == nil {
+	if b, err := os.ReadFile(m.path("/proc/sys/kernel/osrelease")); err == nil {
 		info.Kernel = strings.TrimSpace(string(b))
 	}
 	if m.DockerVersion != nil {

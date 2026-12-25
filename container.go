@@ -81,6 +81,7 @@ func (c *Container) sharesVolumeWith(other *Container) bool {
 
 type ContainerState struct {
 	Name      string          `json:"name"`
+	RunOnce   bool            `json:"runOnce,omitempty"`
 	Status    ContainerStatus `json:"status"`
 	Ready     bool            `json:"ready"`
 	ExitCode  *int            `json:"exitCode,omitempty"`

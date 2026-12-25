@@ -53,8 +53,8 @@ func (r *serverApps) Apply(ctx context.Context, spec *deploykit.ServerSpec) erro
 }
 
 func (r *serverApps) WatchApps(ctx context.Context, report func([]*deploykit.AppState) error) error {
-	return r.call(ctx, opAppsWatch, nil, nil, jsonLines(func(state *deploykit.AppState) error {
-		return report([]*deploykit.AppState{state})
+	return r.call(ctx, opAppsWatch, nil, nil, jsonLines(func(states *[]*deploykit.AppState) error {
+		return report(*states)
 	}))
 }
 
@@ -96,12 +96,7 @@ func (a *Agent) sendAppStates(ctx context.Context, ch ssh.Channel) error {
 	defer out.Flush()
 	enc := json.NewEncoder(out)
 	return a.apps.WatchApps(ctx, func(states []*deploykit.AppState) error {
-		for _, state := range states {
-			if err := enc.Encode(state); err != nil {
-				return err
-			}
-		}
-		return nil
+		return enc.Encode(states)
 	})
 }
 

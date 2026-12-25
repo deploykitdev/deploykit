@@ -3,6 +3,7 @@ import { formatDuration } from "../format";
 import { cx } from "./cx";
 import { ErrorIcon, HealthyIcon, RunningIcon, WaitingIcon } from "./icons";
 import { StatusLabel } from "./StatusLabel";
+import { t } from "../lang";
 
 export type StepState = "done" | "running" | "waiting" | "failed" | "notrun";
 
@@ -20,13 +21,20 @@ export type RunStep = {
   detail?: ReactNode;
 };
 
-const stateWords: Record<StepState, string> = {
-  done: "Done",
-  running: "Running",
-  waiting: "Waiting",
-  failed: "Failed",
-  notrun: "Not run",
-};
+function stateWord(state: StepState) {
+  switch (state) {
+    case "done":
+      return t("Done");
+    case "running":
+      return t("Running");
+    case "waiting":
+      return t("Waiting");
+    case "failed":
+      return t("Failed");
+    case "notrun":
+      return t("Not run");
+  }
+}
 
 export function StepIcon({ state, className }: { state: StepState; className?: string }) {
   const icon = cx("size-4 shrink-0", className);
@@ -36,7 +44,7 @@ export function StepIcon({ state, className }: { state: StepState; className?: s
       {state === "running" && <RunningIcon aria-hidden className={cx(icon, "animate-spin text-muted")} />}
       {state === "failed" && <ErrorIcon aria-hidden className={cx(icon, "text-error")} />}
       {(state === "waiting" || state === "notrun") && <WaitingIcon aria-hidden className={cx(icon, state === "waiting" ? "text-muted" : "text-subtle")} />}
-      <span className="sr-only">{stateWords[state]}: </span>
+      <span className="sr-only">{stateWord(state)}: </span>
     </>
   );
 }
@@ -52,18 +60,18 @@ export function stepTime({ state, seconds, usual }: Pick<RunStep, "state" | "sec
     case "failed":
       return seconds === undefined ? "" : formatDuration(seconds);
     case "running": {
-      const sofar = `${formatDuration(seconds ?? 0)} so far`;
-      return usual ? `${sofar}, usually ${formatDuration(usual)}` : sofar;
+      const duration = formatDuration(seconds ?? 0);
+      return usual ? t("{duration} so far, usually {usual}", { duration, usual: formatDuration(usual) }) : t("{duration} so far", { duration });
     }
     case "waiting":
-      return usual ? `usually ${formatDuration(usual)}` : "Waiting";
+      return usual ? t("usually {usual}", { usual: formatDuration(usual) }) : t("Waiting");
     case "notrun":
-      return "Not run";
+      return t("Not run");
   }
 }
 
 export function warningWord(n: number) {
-  return n === 1 ? "1 warning" : `${n} warnings`;
+  return t("{n, plural, one {# warning} other {# warnings}}", { n });
 }
 
 // How far a step's bar is filled, 0 to 100. A running step can't know its

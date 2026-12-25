@@ -37,6 +37,7 @@ type Server struct {
 	clouds        deploykit.CloudService
 	agents        deploykit.AgentService
 	metrics       deploykit.MetricService
+	jobs          deploykit.JobService
 	catalog       deploykit.CatalogService
 	apps          deploykit.AppService
 	deployments   deploykit.DeploymentService
@@ -119,7 +120,7 @@ type Server struct {
 	ShutdownTimeout time.Duration
 }
 
-func NewServer(logger *slog.Logger, sessions deploykit.SessionService, tokens deploykit.AccessTokenService, deviceLogins deploykit.DeviceLoginService, logins deploykit.LoginService, signups deploykit.SignupService, users deploykit.UserService, credentials deploykit.CredentialService, avatars deploykit.AvatarService, organizations deploykit.OrganizationService, members deploykit.MemberService, connections deploykit.ConnectionService, servers deploykit.ServerService, clouds deploykit.CloudService, agents deploykit.AgentService, metrics deploykit.MetricService, catalog deploykit.CatalogService, apps deploykit.AppService, deployments deploykit.DeploymentService, deployer deploykit.DeployService, limiter deploykit.RateLimiter) *Server {
+func NewServer(logger *slog.Logger, sessions deploykit.SessionService, tokens deploykit.AccessTokenService, deviceLogins deploykit.DeviceLoginService, logins deploykit.LoginService, signups deploykit.SignupService, users deploykit.UserService, credentials deploykit.CredentialService, avatars deploykit.AvatarService, organizations deploykit.OrganizationService, members deploykit.MemberService, connections deploykit.ConnectionService, servers deploykit.ServerService, clouds deploykit.CloudService, agents deploykit.AgentService, metrics deploykit.MetricService, jobs deploykit.JobService, catalog deploykit.CatalogService, apps deploykit.AppService, deployments deploykit.DeploymentService, deployer deploykit.DeployService, limiter deploykit.RateLimiter) *Server {
 	return &Server{
 		server:            &http.Server{},
 		logger:            logger,
@@ -138,6 +139,7 @@ func NewServer(logger *slog.Logger, sessions deploykit.SessionService, tokens de
 		clouds:            clouds,
 		agents:            agents,
 		metrics:           metrics,
+		jobs:              jobs,
 		catalog:           catalog,
 		apps:              apps,
 		deployments:       deployments,
@@ -159,7 +161,7 @@ func (s *Server) Open() error {
 		return errors.New("private files need a FileURLSigner")
 	}
 	// Built here, not in NewServer, so it sees the fields set in between.
-	s.server.Handler = newHandler(s.logger, sessionCookie{secure: !s.InsecureHTTP}, s.TrustedProxies, s.ProxyHops, s.LoginLimit, s.UI, s.sessions, s.tokens, s.deviceLogins, s.logins, s.signups, s.users, s.credentials, s.avatars, s.organizations, s.members, s.connections, s.servers, s.clouds, s.agents, s.metrics, s.catalog, s.apps, s.deployments, s.deployer, s.limiter, s.PublicFiles, s.PrivateFiles, s.FileURLSigner, s.AgentHandler, AgentRelease{URL: s.AgentURL, Version: s.AgentVersion})
+	s.server.Handler = newHandler(s.logger, sessionCookie{secure: !s.InsecureHTTP}, s.TrustedProxies, s.ProxyHops, s.LoginLimit, s.UI, s.sessions, s.tokens, s.deviceLogins, s.logins, s.signups, s.users, s.credentials, s.avatars, s.organizations, s.members, s.connections, s.servers, s.clouds, s.agents, s.metrics, s.jobs, s.catalog, s.apps, s.deployments, s.deployer, s.limiter, s.PublicFiles, s.PrivateFiles, s.FileURLSigner, s.AgentHandler, AgentRelease{URL: s.AgentURL, Version: s.AgentVersion})
 	s.server.ReadTimeout = s.ReadTimeout
 	s.server.ReadHeaderTimeout = s.ReadHeaderTimeout
 	s.server.WriteTimeout = s.WriteTimeout

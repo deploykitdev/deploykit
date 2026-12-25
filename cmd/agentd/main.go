@@ -50,7 +50,7 @@ func run(
 	stdin io.Reader,
 	stdout, stderr io.Writer,
 ) error {
-	const usage = "usage: deploykit-agent run | setup <join> | connect --stdio | job-run <dir> | version"
+	const usage = "usage: deploykit-agent run | setup <join> | connect --stdio | job-run <dir> | install-updates | version"
 	if len(args) < 2 {
 		return errors.New(usage)
 	}
@@ -83,10 +83,13 @@ func run(
 		// to the job through exec.
 		signal.Notify(make(chan os.Signal, 1), syscall.SIGTERM)
 		return systemd.RunJob(ctx, machine, args[2])
+	case ssh.InstallUpdatesCommand:
+		return machine.InstallUpdates(ctx, stdout, stderr)
 	case "run":
 		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		logger := slog.New(slog.NewTextHandler(stderr, nil))
+		machine.Logger = logger
 		jobs := systemd.NewJobRunner(machine, filepath.Join(state, "jobs"), paths.Bin)
 		updater := systemd.NewAgentUpdater(machine, paths.Bin, state, version)
 		updater.Logger = logger

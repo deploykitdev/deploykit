@@ -589,6 +589,10 @@ func refusal(err error, invalid *deploykit.Error) error {
 	switch {
 	case e.Code == codeUnknownOp, e.Code == codeSpecNotUnderstood:
 		return fmt.Errorf("%w %w", errAgentTooOld, e)
+	case e.Code == codeMidTask:
+		return fmt.Errorf("%w %w", errMidTask, e)
+	case e.Code == codeInstallingPackages:
+		return fmt.Errorf("%w %w", errInstallingPackages, e)
 	case e.Code == codeLogsUnreadable:
 		return fmt.Errorf("%w %w", errLogsUnreadable, e)
 	case e.Code == deploykit.EINVALID && invalid != nil:

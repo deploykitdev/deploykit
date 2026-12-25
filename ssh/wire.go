@@ -50,6 +50,10 @@ const (
 	opMetrics       = "metrics"
 	opMetricMinutes = "metrics.minutes"
 
+	opUpkeep       = "upkeep"
+	opUpdatesCheck = "updates.check"
+	opReboot       = "reboot"
+
 	opAppsApply = "apps.apply"
 	opAppsWatch = "apps.watch"
 	opAppsLogs  = "apps.logs"

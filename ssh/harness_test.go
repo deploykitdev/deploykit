@@ -361,6 +361,27 @@ type fakeMachine struct {
 	execs [][]string
 
 	putErr func(path string) error
+
+	upkeep    *deploykit.Upkeep
+	rebootErr error
+	reboots   int
+}
+
+func (m *fakeMachine) Upkeep(context.Context) *deploykit.Upkeep { return m.upkeep }
+
+func (m *fakeMachine) Reboot(context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.rebootErr == nil {
+		m.reboots++
+	}
+	return m.rebootErr
+}
+
+func (m *fakeMachine) rebootCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.reboots
 }
 
 func (m *fakeMachine) Info(context.Context) (*deploykit.AgentInfo, error) {

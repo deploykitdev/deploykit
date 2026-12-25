@@ -31,6 +31,7 @@ func newHandler(
 	clouds deploykit.CloudService,
 	agents deploykit.AgentService,
 	metrics deploykit.MetricService,
+	jobs deploykit.JobService,
 	catalog deploykit.CatalogService,
 	apps deploykit.AppService,
 	deployments deploykit.DeploymentService,
@@ -42,7 +43,7 @@ func newHandler(
 	agent AgentRelease,
 ) http.Handler {
 	mux := http.NewServeMux()
-	addRoutes(mux, logger, cookie, loginLimit, dist, sessions, tokens, deviceLogins, logins, signups, users, credentials, avatars, organizations, members, connections, servers, clouds, agents, metrics, catalog, apps, deployments, deployer, limiter, publicFiles, privateFiles, signer, agentHandler, agent)
+	addRoutes(mux, logger, cookie, loginLimit, dist, sessions, tokens, deviceLogins, logins, signups, users, credentials, avatars, organizations, members, connections, servers, clouds, agents, metrics, jobs, catalog, apps, deployments, deployer, limiter, publicFiles, privateFiles, signer, agentHandler, agent)
 
 	var h http.Handler = mux
 	h = withClient(logger, proxies, proxyHops, h)
@@ -75,6 +76,7 @@ func addRoutes(
 	clouds deploykit.CloudService,
 	agents deploykit.AgentService,
 	metrics deploykit.MetricService,
+	jobs deploykit.JobService,
 	catalog deploykit.CatalogService,
 	apps deploykit.AppService,
 	deployments deploykit.DeploymentService,
@@ -154,6 +156,11 @@ func addRoutes(
 	organization.Handle("POST /api/organizations/{organization}/servers/{server}/upgrade", handleServerUpgrade(logger, agents))
 	organization.Handle("GET /api/organizations/{organization}/servers/{server}/agent", handleServerAgentView(logger, agents))
 	organization.Handle("GET /api/organizations/{organization}/servers/{server}/metrics", handleServerMetricsView(logger, agents, metrics))
+	organization.Handle("GET /api/organizations/{organization}/servers/{server}/upkeep", handleServerUpkeepView(logger, agents))
+	organization.Handle("POST /api/organizations/{organization}/servers/{server}/updates", handleServerUpdatesInstall(logger, agents))
+	organization.Handle("POST /api/organizations/{organization}/servers/{server}/reboot", handleServerReboot(logger, agents))
+	organization.Handle("GET /api/organizations/{organization}/servers/{server}/jobs", handleServerJobIndex(logger, servers, jobs))
+	organization.Handle("GET /api/organizations/{organization}/jobs/{job}", handleJobView(logger, jobs))
 	organization.Handle("GET /api/organizations/{organization}/apps", handleAppIndex(logger, apps, deployer))
 	organization.Handle("POST /api/organizations/{organization}/apps", handleAppCreate(logger, deployer))
 	organization.Handle("GET /api/organizations/{organization}/apps/{app}", handleAppView(logger, apps, deployer))

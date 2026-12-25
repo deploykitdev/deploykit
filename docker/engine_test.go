@@ -427,8 +427,10 @@ func mustReach(tb testing.TB, r *deploykit.Reconciler, app *deploykit.AppSpec, p
 	var last *deploykit.AppState
 	errReached := errors.New("reached")
 	err := r.WatchApps(ctx, func(states []*deploykit.AppState) error {
-		if last = states[len(states)-1]; last.DeploymentID == app.DeploymentID && last.Phase == phase {
-			return errReached
+		for _, last = range states {
+			if last.DeploymentID == app.DeploymentID && last.Phase == phase {
+				return errReached
+			}
 		}
 		return nil
 	})

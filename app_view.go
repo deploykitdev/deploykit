@@ -56,10 +56,12 @@ func (v *appView) state(phase AppPhase, problem *AppProblem) *AppState {
 		x := &v.spec.Containers[i]
 		c := v.current[x.Name]
 		if c == nil {
-			state.Containers = append(state.Containers, ContainerState{Name: x.Name, Status: ContainerWaiting})
+			state.Containers = append(state.Containers, ContainerState{Name: x.Name, RunOnce: x.RunOnce, Status: ContainerWaiting})
 			continue
 		}
-		state.Containers = append(state.Containers, stateOf(c, v.isReady(x)))
+		shown := stateOf(c, v.isReady(x))
+		shown.RunOnce = x.RunOnce
+		state.Containers = append(state.Containers, shown)
 	}
 	return state
 }
