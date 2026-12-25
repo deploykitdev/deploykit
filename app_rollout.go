@@ -44,9 +44,8 @@ func (w *appWorker) rollOut(ctx context.Context, v *appView) (*AppState, time.Du
 	if refused != nil && w.shouldPullAgain(v, refused) {
 		return w.rolloutState(v, AppPulling, refused), pullRetryInterval, nil
 	}
-	justBegan := refused == nil && w.waitingSince.IsZero()
 	if refused == nil {
-		if justBegan {
+		if w.waitingSince.IsZero() {
 			w.waitingSince = time.Now()
 			w.r.report(w.rolloutState(v, AppStarting, nil))
 		}
@@ -54,12 +53,7 @@ func (w *appWorker) rollOut(ctx context.Context, v *appView) (*AppState, time.Du
 			return nil, 0, err
 		}
 	}
-	if justBegan {
-		v, err = w.look(ctx, v.spec)
-	} else {
-		v, err = w.lookAgainIfChanged(ctx, v)
-	}
-	if err != nil {
+	if v, err = w.look(ctx, v.spec); err != nil {
 		return nil, 0, err
 	}
 	if refused == nil && v.allReady() {
@@ -126,7 +120,7 @@ func (w *appWorker) goLive(spec *AppSpec) error {
 
 func (w *appWorker) pullMissing(ctx context.Context, v *appView) error {
 	return inParallel(v.missingImages(), func(image string) error {
-		if err := w.engine.PullImage(ctx, image); err != nil {
+		if err := w.r.engine.PullImage(ctx, image); err != nil {
 			return fmt.Errorf("pull %s: %w", image, err)
 		}
 		return nil
@@ -173,7 +167,7 @@ func (w *appWorker) start(ctx context.Context, v *appView, x *TemplateContainer)
 	c := v.current[x.Name]
 	if c == nil {
 		var err error
-		if c, err = w.engine.CreateContainer(ctx, v.spec, x.Name); err != nil {
+		if c, err = w.r.engine.CreateContainer(ctx, v.spec, x.Name); err != nil {
 			return nil, inContainer(x.Name, fmt.Errorf("create %s: %w", x.Name, err))
 		}
 	}
@@ -192,7 +186,7 @@ func (w *appWorker) start(ctx context.Context, v *appView, x *TemplateContainer)
 			return nil, err
 		}
 	}
-	if err := w.engine.StartContainer(ctx, c); err != nil {
+	if err := w.r.engine.StartContainer(ctx, c); err != nil {
 		if x.RunOnce && isGone(err) {
 			w.forgetBegun(c)
 		}

@@ -53,7 +53,7 @@ func (r *serverApps) Apply(ctx context.Context, spec *deploykit.ServerSpec) erro
 }
 
 func (r *serverApps) WatchApps(ctx context.Context, report func([]*deploykit.AppState) error) error {
-	return r.call(ctx, opAppsWatch, nil, nil, jsonLines(usualLine, func(state *deploykit.AppState) error {
+	return r.call(ctx, opAppsWatch, nil, nil, jsonLines(func(state *deploykit.AppState) error {
 		return report([]*deploykit.AppState{state})
 	}))
 }
@@ -68,7 +68,7 @@ func (r *serverApps) FollowLogs(ctx context.Context, id deploykit.AppID, filter 
 
 func (r *serverApps) logs(ctx context.Context, id deploykit.AppID, filter deploykit.LogFilter, follow bool, each func(*deploykit.LogLine) error) error {
 	args := logsArgs{AppID: id, Container: filter.Container, After: filter.After, Tail: filter.Tail, Follow: follow}
-	return r.call(ctx, opAppsLogs, args, nil, jsonLines(packetSize, each))
+	return r.call(ctx, opAppsLogs, args, nil, jsonLines(each))
 }
 
 func (r *serverApps) call(ctx context.Context, op string, args any, in io.Reader, out receive) error {
@@ -125,10 +125,10 @@ const (
 	maxJSONLine = 1 << 20
 )
 
-func jsonLines[T any](buffer int, each func(*T) error) receive {
+func jsonLines[T any](each func(*T) error) receive {
 	return func(r io.Reader) error {
 		sc := bufio.NewScanner(r)
-		sc.Buffer(make([]byte, buffer), maxJSONLine)
+		sc.Buffer(make([]byte, usualLine), maxJSONLine)
 		sc.Split(endedLines)
 		for sc.Scan() {
 			var v T

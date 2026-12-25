@@ -163,7 +163,7 @@ func (r *Reconciler) keep(app *AppSpec) error {
 	}
 	w := r.workers[app.AppID]
 	if w == nil {
-		w = newAppWorker(r, app)
+		w = &appWorker{r: r, id: app.AppID, spec: app, wakeups: make(chan struct{}, 1)}
 		r.workers[app.AppID] = w
 		r.tasks.Go(w.run)
 		return nil

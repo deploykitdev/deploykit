@@ -65,7 +65,7 @@ func (w *appWorker) hasNewServices(v *appView) bool {
 }
 
 func (w *appWorker) tryStartGood(ctx context.Context, c *Container) error {
-	refused, err := splitRefusal(w.engine.StartContainer(ctx, c))
+	refused, err := splitRefusal(w.r.engine.StartContainer(ctx, c))
 	if err != nil {
 		return fmt.Errorf("go back to %s: %w", c.Name, err)
 	}

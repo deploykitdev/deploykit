@@ -83,16 +83,18 @@ func TestAgentService_DialLoopSleepsWhileConnected(t *testing.T) {
 	t.Parallel()
 	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
 	d.addressChangePoll = 10 * time.Millisecond
+	d.DialAfter = 0
 	defer d.stop()
-	srv, join := d.newServer(t, nil)
+	srv, join := d.newServer(t, &deploykit.Server{IPv4: loopback, ListenPort: 1})
 	stop := newAgent(t, join, nil).run(t)
 	waitFor(t, "a session", func() bool { return d.st.server(srv.ID).Status == deploykit.ServerReady })
 
 	time.Sleep(100 * time.Millisecond)
 	before := d.st.agentReadCount(srv.ID)
-	time.Sleep(200 * time.Millisecond)
+	const longerThanTheBackoff = 2500 * time.Millisecond
+	time.Sleep(longerThanTheBackoff)
 	if n := d.st.agentReadCount(srv.ID); n != before {
-		t.Fatalf("a connected server was read %d times in 200ms, want 0", n-before)
+		t.Fatalf("a connected server was read %d times in %s, want 0", n-before, longerThanTheBackoff)
 	}
 
 	stop()

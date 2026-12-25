@@ -45,8 +45,7 @@ type MetricRecorder struct {
 	previous *counters
 	failing  map[string]bool
 
-	text     bytes.Buffer
-	physical map[string]bool
+	text bytes.Buffer
 }
 
 func NewMetricRecorder(path string) *MetricRecorder {
@@ -58,7 +57,6 @@ func NewMetricRecorder(path string) *MetricRecorder {
 		Logger:   slog.New(slog.DiscardHandler),
 		Now:      time.Now,
 		failing:  map[string]bool{},
-		physical: map[string]bool{},
 	}
 }
 
@@ -113,7 +111,6 @@ func (r *MetricRecorder) sample() {
 	if len(r.minute) > 0 && !m.Time.Truncate(time.Minute).Equal(r.minute[0].Time.Truncate(time.Minute)) {
 		r.storeMinuteLocked()
 		r.minute = nil
-		clear(r.physical)
 	}
 	r.minute = append(r.minute, m)
 }
@@ -381,13 +378,8 @@ func (r *MetricRecorder) readCounters() (*counters, error) {
 }
 
 func (r *MetricRecorder) isPhysical(network []byte) bool {
-	physical, known := r.physical[string(network)]
-	if !known {
-		_, err := os.Stat(filepath.Join(r.Networks, string(network), "device"))
-		physical = err == nil
-		r.physical[string(network)] = physical
-	}
-	return physical
+	_, err := os.Stat(filepath.Join(r.Networks, string(network), "device"))
+	return err == nil
 }
 
 func (r *MetricRecorder) readMemory() (used, total int64, err error) {

@@ -23,7 +23,7 @@ func (e *settledEngine) FindContainers(context.Context, AppID) ([]*Container, er
 	return found, nil
 }
 
-func settledWorker(fileLen int) (*appWorker, *settledEngine, *AppSpec) {
+func settledWorker() (*appWorker, *settledEngine, *AppSpec) {
 	ids := &IDGenerator{}
 	spec := &AppSpec{
 		AppID:        NewID[App](ids, time.Now()),
@@ -33,7 +33,7 @@ func settledWorker(fileLen int) (*appWorker, *settledEngine, *AppSpec) {
 			{Name: "db", Image: "db:1", Mounts: []TemplateMount{{Volume: "data", Path: "/data"}}},
 			{Name: "web", Image: "web:1", Mounts: []TemplateMount{{File: "files/conf", Path: "/conf", ReadOnly: true}}},
 		},
-		Files: []TemplateFile{{Path: "files/conf", Content: bytes.Repeat([]byte("x"), fileLen)}},
+		Files: []TemplateFile{{Path: "files/conf", Content: bytes.Repeat([]byte("x"), 1<<10)}},
 	}
 	engine := &settledEngine{}
 	for i := range spec.Containers {
@@ -42,7 +42,7 @@ func settledWorker(fileLen int) (*appWorker, *settledEngine, *AppSpec) {
 			ID: c.Name, AppID: spec.AppID, DeploymentID: spec.DeploymentID, Name: c.Name, Hash: spec.ContainerHash(c), Status: ContainerHealthy,
 		})
 	}
-	w := newAppWorker(NewReconciler(engine, nil, nil), spec)
+	w := &appWorker{r: NewReconciler(engine, nil, nil), id: spec.AppID, spec: spec, wakeups: make(chan struct{}, 1)}
 	w.record = newLiveRecord(spec)
 	return w, engine, spec
 }
@@ -58,9 +58,9 @@ func (e *settledEngine) PullImage(context.Context, string) error { return nil }
 
 func (e *settledEngine) StartContainer(context.Context, *Container) error { return nil }
 
-func TestAppWorker_LooksAgainOnlyAfterAChange(t *testing.T) {
+func TestAppWorker_LooksOnceAtASettledApp(t *testing.T) {
 	t.Parallel()
-	w, engine, spec := settledWorker(1)
+	w, engine, spec := settledWorker()
 	if state, _, err := w.step(t.Context(), spec); err != nil || state.Phase != AppRunning || engine.looks != 1 {
 		t.Errorf("a settled app: %+v, %v, %d looks, want running after one", state, err, engine.looks)
 	}
@@ -71,7 +71,7 @@ func TestAppWorker_LooksAgainOnlyAfterAChange(t *testing.T) {
 }
 
 func BenchmarkAppWorker_SettledStep(b *testing.B) {
-	w, engine, spec := settledWorker(64 << 10)
+	w, engine, spec := settledWorker()
 	b.ReportAllocs()
 	for b.Loop() {
 		if state, _, err := w.step(b.Context(), spec); err != nil || state.Phase != AppRunning {

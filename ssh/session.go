@@ -134,7 +134,6 @@ func (s *AgentService) begin(conn net.Conn, via deploykit.Carrier, bound deployk
 	authenticated()
 	srv, err := s.agents.FindAgentServer(ctx, id)
 	if err != nil {
-		sc.Close()
 		return nil, err
 	}
 	whileOpen, closed := context.WithCancel(ctx)
@@ -179,7 +178,7 @@ func (s *AgentService) begin(conn net.Conn, via deploykit.Carrier, bound deployk
 
 func (s *AgentService) attend(sess *session) {
 	defer sess.leave()
-	if !keepAlive(sess.ctx, sess.conn, sess.heard, s.agentPingsFirst(), s.Keepalive) {
+	if !keepAlive(sess.ctx, sess.conn, sess.heard, s.quietBeforePinging(), s.Keepalive) {
 		s.Logger.Info("agent stopped answering", "server", sess.serverID, "via", sess.via)
 		sess.conn.Close()
 	}
@@ -188,7 +187,7 @@ func (s *AgentService) attend(sess *session) {
 	sess.wg.Wait()
 }
 
-func (s *AgentService) agentPingsFirst() time.Duration { return s.Keepalive * 3 / 2 }
+func (s *AgentService) quietBeforePinging() time.Duration { return s.Keepalive * 3 / 2 }
 
 func (s *AgentService) serverConfig(ctx context.Context, id deploykit.ServerID, user string, via deploykit.Carrier, kp keyPair) *ssh.ServerConfig {
 	cfg := &ssh.ServerConfig{

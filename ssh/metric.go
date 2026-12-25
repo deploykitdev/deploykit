@@ -128,8 +128,7 @@ func (s *AgentService) LiveMetrics(ctx context.Context, orgID deploykit.Organiza
 
 func (s *AgentService) collectMetrics(sess *session) {
 	ctx := sess.ctx
-	phase := mrand.N(s.MetricInterval)
-	for wait := phase; ctx.Err() == nil; wait = s.MetricInterval {
+	for wait := mrand.N(s.MetricInterval); ctx.Err() == nil; wait = s.MetricInterval {
 		err := s.collectMetricMinutes(ctx, sess)
 		if errors.Is(err, errAgentTooOld) {
 			return
@@ -177,7 +176,7 @@ func (s *AgentService) readMetricPage(ctx context.Context, sess *session, last, 
 	}
 	args := metricMinutesArgs{After: last, Until: until, StreamAtMost: metricPage}
 	var unstreamed metricMinutesResult
-	if err := sess.call(ctx, opMetricMinutes, args, nil, jsonLines(usualLine, add), nil, &unstreamed); err != nil {
+	if err := sess.call(ctx, opMetricMinutes, args, nil, jsonLines(add), nil, &unstreamed); err != nil {
 		return nil, refusal(err, nil)
 	}
 	for i := range unstreamed.Minutes {
