@@ -139,7 +139,7 @@ export function Markers({ frame, threshold, markers = [] }: { frame: Frame; thre
   );
 }
 
-export function ChartTooltip({ x, y, width, side = "top", children }: { x: number; y: number; width: number; side?: "top" | "right"; children: ReactNode }) {
+export function ChartTooltip({ x, y, width, side = "top", children }: { x: number; y: number; width: number; side?: "top" | "right" | "bottom"; children: ReactNode }) {
   let transform: string;
   let left = x;
   if (side === "right") {
@@ -147,8 +147,8 @@ export function ChartTooltip({ x, y, width, side = "top", children }: { x: numbe
     left = flip ? x - 12 : x + 12;
     transform = flip ? "translateX(-100%)" : "none";
   } else {
-    const edge = x < 72 ? "0%" : x > width - 72 ? "-100%" : "-50%";
-    transform = `translate(${edge}, calc(-100% - 8px))`;
+    const centredWithinChart = `clamp(${-x}px, -50%, calc(${width - x}px - 100%))`;
+    transform = `translate(${centredWithinChart}, ${side === "top" ? "calc(-100% - 8px)" : "8px"})`;
   }
   return (
     <div
@@ -191,7 +191,7 @@ export function ChartTable({ caption, head, rows }: { caption: string; head: str
 /**
  * A controlled active holds it still, for the gallery.
  */
-export function useChartActive(n: number, frame: Frame, controlled: number | null | undefined, start: number) {
+export function useChartActive(n: number, { index }: Pick<Frame, "index">, controlled: number | null | undefined, start: number) {
   const [own, setOwn] = useState<number | null>(null);
   const active = controlled !== undefined ? controlled : own;
 
@@ -210,9 +210,14 @@ export function useChartActive(n: number, frame: Frame, controlled: number | nul
     setOwn(next);
   }
 
-  function onPointerMove(e: PointerEvent<SVGSVGElement>) {
+  function pick(e: PointerEvent<SVGSVGElement>) {
     const box = e.currentTarget.getBoundingClientRect();
-    setOwn(frame.index(e.clientX - box.left));
+    setOwn(index(e.clientX - box.left));
+  }
+
+  function onPointerLeave(e: PointerEvent<SVGSVGElement>) {
+    const tapped = e.pointerType === "touch";
+    if (!tapped) setOwn(null);
   }
 
   return {
@@ -225,8 +230,8 @@ export function useChartActive(n: number, frame: Frame, controlled: number | nul
       },
       onBlur: () => setOwn(null),
     },
-    svg: { onPointerMove, onPointerLeave: () => setOwn(null) },
+    svg: { onPointerMove: pick, onPointerDown: pick, onPointerLeave, onPointerCancel: () => setOwn(null) },
   };
 }
 
-export const chartWrapper = "relative rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus";
+export const chartWrapper = "relative touch-pan-y touch-pinch-zoom rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus";

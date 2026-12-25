@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ServerMetrics } from "../../api.ts";
-import { clockIsOff, diskGrowth, percent, rate, size, withNewer, written } from "./usage.ts";
+import { clockIsOff, diskGrowth, percent, rate, readingsTime, size, withNewer, written } from "./usage.ts";
 
 const GB = 1024 ** 3;
 
@@ -83,4 +83,13 @@ test("newer readings push out the oldest and replace any they repeat", () => {
 
 test("readings from a clock set back take over from those after it", () => {
   assert.deepEqual(withNewer([hour(10, 40), hour(11, 40)], [hour(5, 41)]), [hour(5, 41)]);
+});
+
+test("a point on a graph says when its readings are from", () => {
+  const at = (day: number, h: number, m = 0, s = 0) => ({ ...hour(0, 40), time: new Date(2026, 11, day, h, m, s).toISOString() });
+  const now = new Date(2026, 11, 16, 13, 4);
+  assert.equal(readingsTime(at(16, 13, 3, 58), at(16, 13, 3, 58), "live", now), "13:03:58");
+  assert.equal(readingsTime(at(16, 9, 0), at(16, 9, 11), "day", now), "09:00–09:12");
+  assert.equal(readingsTime(at(15, 23, 54), at(16, 0, 5), "day", now), "Yesterday 23:54–00:06");
+  assert.equal(readingsTime(at(9, 14), at(9, 15), "week", now), "Wed 9 Dec, 14:00–16:00");
 });

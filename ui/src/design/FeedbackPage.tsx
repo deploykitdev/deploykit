@@ -13,11 +13,12 @@ import { Progress, SegmentedProgress } from "../components/Progress";
 import { Skeleton, SkeletonGroup, SkeletonText } from "../components/Skeleton";
 import { Sparkline } from "../components/Sparkline";
 import { StatRow } from "../components/Stat";
+import { hourTitles } from "./hours";
 import { Section, Specimen } from "./Specimen";
 
 const steps = ["Clone", "Build", "Activate", "Health check"];
-const requests = [820, 860, 790, 910, 1040, 1180, 1320, 1290, 1210, 1260, 1380, 1420, 1350, 1240, 1190, 1230, 1300, 1270, 1180, 1100, 990, 940, 900, 880];
-const p95 = [142, 150, 138, 161, 170, 168, 176, 190, 194, 186, 178, 175, 188, 182, 179, 186, 192, 188, 187, 179, 181, 189, 184, 182];
+const requests = { titles: hourTitles, format: (v: number) => `${v.toLocaleString("en-GB")} a minute`, data: [820, 860, 790, 910, 1040, 1180, 1320, 1290, 1210, 1260, 1380, 1420, 1350, 1240, 1190, 1230, 1300, 1270, 1180, 1100, 990, 940, 900, 880] };
+const p95 = { titles: hourTitles, format: (v: number) => `${v} ms`, data: [142, 150, 138, 161, 170, 168, 176, 190, 194, 186, 178, 175, 188, 182, 179, 186, 192, 188, 187, 179, 181, 189, 184, 182] };
 
 function StaleTraffic({ children }: { children: ReactNode }) {
   return (
@@ -28,8 +29,8 @@ function StaleTraffic({ children }: { children: ReactNode }) {
         </Link>
       </CardHeader>
       {children}
-      <StatRow label="Requests" value="28.4" unit="K" chart={<Sparkline data={requests} label="Requests over the last 24 hours, as of 12:56:49" />} />
-      <StatRow label="p95 response" value="182" unit="ms" chart={<Sparkline data={p95} label="p95 response time over the last 24 hours, as of 12:56:49" />} />
+      <StatRow label="Requests" value="28.4" unit="K" chart={<Sparkline {...requests} label="Requests over the last 24 hours, as of 12:56:49" />} />
+      <StatRow label="p95 response" value="182" unit="ms" chart={<Sparkline {...p95} label="p95 response time over the last 24 hours, as of 12:56:49" />} />
     </Card>
   );
 }

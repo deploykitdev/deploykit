@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api, toApiError, type ApiError, type ServerMetrics } from "../../api";
 import { useRetry } from "../../components/ConnectionStrip";
-import { DAY_MS, WEEK_MS, withNewer } from "./usage";
+import { DAY_MS, WEEK_MS, withNewer, type UsagePeriod } from "./usage";
 
 const liveEveryMs = 2000;
 
 export const STRIP_SECONDS = 60;
-
-export type UsagePeriod = "live" | "day" | "week";
 
 export type Usage = {
   readings?: ServerMetrics[];

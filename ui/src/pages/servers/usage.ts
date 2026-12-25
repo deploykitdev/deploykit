@@ -1,4 +1,5 @@
 import type { ServerMetrics } from "../../api.ts";
+import { formatClock, formatSpan } from "../../format.ts";
 import { locale, t } from "../../lang/index.ts";
 
 export const DAY_MS = 86_400_000;
@@ -39,6 +40,16 @@ export function written({ value, unit }: Amount) {
 
 export function percent(part: number, whole: number) {
   return whole > 0 ? (part / whole) * 100 : 0;
+}
+
+export type UsagePeriod = "live" | "day" | "week";
+
+const readingMs = { day: 60_000, week: 3_600_000 };
+
+export function readingsTime(first: ServerMetrics, last: ServerMetrics, period: UsagePeriod, now?: Date) {
+  const from = new Date(first.time);
+  if (period === "live") return formatClock(from, { seconds: true });
+  return formatSpan(from, new Date(Date.parse(last.time) + readingMs[period]), now);
 }
 
 const liveReadings = 60;

@@ -4,15 +4,23 @@ import { Sparkline } from "./Sparkline";
 const mostPoints = 120;
 
 function thinned(values: number[]) {
-  if (values.length <= mostPoints) return values;
-  const per = Math.ceil(values.length / mostPoints);
+  const per = Math.max(1, Math.ceil(values.length / mostPoints));
   return Array.from({ length: Math.ceil(values.length / per) }, (_, i) => {
-    const part = values.slice(i * per, (i + 1) * per);
-    return part.reduce((sum, v) => sum + v, 0) / part.length;
+    const first = i * per;
+    const part = values.slice(first, first + per);
+    return { first, last: first + part.length - 1, average: part.reduce((sum, v) => sum + v, 0) / part.length };
   });
 }
 
-export function WideSparkline({ data, label }: { data: number[]; label: string }) {
+type WideSparklineProps = {
+  data: number[];
+  title: (first: number, last: number) => string;
+  format: (value: number) => string;
+  note?: (first: number, last: number) => string;
+  label: string;
+};
+
+export function WideSparkline({ data, title, format, note, label }: WideSparklineProps) {
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
@@ -21,9 +29,19 @@ export function WideSparkline({ data, label }: { data: number[]; label: string }
     observer.observe(box);
     return () => observer.disconnect();
   }, [box]);
+  const points = thinned(data);
   return (
-    <div ref={setBox} className="h-8 min-w-0 overflow-hidden">
-      {width > 0 && <Sparkline data={thinned(data)} label={label} width={width} />}
+    <div ref={setBox} className="h-8 min-w-0">
+      {width > 0 && (
+        <Sparkline
+          data={points.map((p) => p.average)}
+          titles={points.map((p) => title(p.first, p.last))}
+          format={format}
+          notes={note && points.map((p) => note(p.first, p.last))}
+          label={label}
+          width={width}
+        />
+      )}
     </div>
   );
 }

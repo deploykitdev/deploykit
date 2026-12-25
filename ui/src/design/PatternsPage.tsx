@@ -23,6 +23,7 @@ import { Markdown } from "../components/Markdown";
 import { MarkLegend, ServiceMarks } from "../components/ServiceMark";
 import { ShareBar } from "../components/ShareBar";
 import { formatAgo } from "../format";
+import { hours, hourTitles } from "./hours";
 import { Section, Specimen } from "./Specimen";
 
 // One fixed moment, so times on the page read the same every day.
@@ -60,8 +61,6 @@ const attention: AttentionItem[] = [
   },
 ];
 
-const hours = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`);
-const hourTitles = hours.map((h, i) => `${h}–${hours[(i + 1) % 24]}`);
 const requests = [312, 248, 190, 164, 151, 178, 296, 612, 1104, 1486, 1622, 1710, 1580, 1694, 1932, 1804, 1650, 1512, 1388, 1206, 980, 774, 560, 402];
 const columns: Column[] = hours.map((label, i) => ({ label, title: hourTitles[i], value: requests[i] }));
 const p95 = [212, 204, 198, 196, 190, 202, 236, 288, 342, 376, 398, 412, 404, 468, 552, 518, 446, 410, 392, 360, 318, 284, 248, 226];
