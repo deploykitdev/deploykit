@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	nethttp "net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/netip"
@@ -551,7 +552,7 @@ func TestInstallCommand_BehindAProxyThatHidesTheAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(hidden) }})
+	proxy := httptest.NewServer(&httputil.ReverseProxy{Transport: &nethttp.Transport{}, Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(hidden) }})
 	t.Cleanup(proxy.Close)
 	d.agents.InstallFn = func(_ *deploykit.Server, fallbackURL string) (*deploykit.AgentInstall, error) {
 		return &deploykit.AgentInstall{Join: "dkj_1", OneLiner: "from " + fallbackURL}, nil

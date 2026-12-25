@@ -237,6 +237,7 @@ func TestLogin_ErrTokenLeftBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.Transport = &nethttp.Transport{}
 	srv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
 		if r.Header.Get("Authorization") != "" {
 			panic(nethttp.ErrAbortHandler)
