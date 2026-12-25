@@ -3,9 +3,11 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"io"
+	"os"
 	"os/exec"
-	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -14,26 +16,37 @@ import (
 func TestProc_StopKillsGroup(t *testing.T) {
 	t.Parallel()
 
-	cmd := exec.Command("sh", "-c", `trap "" TERM; sleep 60 & wait`)
-	var out bytes.Buffer
-	p, err := startProc(cmd, &out)
+	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(100 * time.Millisecond)
-	start := time.Now()
-	p.stop(300 * time.Millisecond)
-	if d := time.Since(start); d > 3*time.Second {
-		t.Fatalf("stop took %v", d)
+	defer r.Close()
+	defer w.Close()
+	cmd := exec.Command("sh", "-c", `trap "" TERM; sleep 3600 & echo ready >&3; wait`)
+	cmd.ExtraFiles = []*os.File{w}
+	p, err := startProc(cmd, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { kill(cmd) })
+	w.Close()
+	heldByGroup := bufio.NewReader(r)
+	if line, err := heldByGroup.ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("read %q, %v; want ready", line, err)
+	}
+	if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("exited before stop: %v", err)
+	}
+	p.stop(10 * time.Millisecond)
 	if p.running() {
 		t.Fatal("still running after stop")
 	}
 	if !p.stopping.Load() {
 		t.Fatal("stopping not set")
 	}
-	if exec.Command("pgrep", "-g", strconv.Itoa(cmd.Process.Pid)).Run() == nil {
-		t.Fatal("a process of the group survived")
+	r.SetReadDeadline(time.Now().Add(time.Minute))
+	if _, err := heldByGroup.ReadByte(); err != io.EOF {
+		t.Fatalf("a process of the group survived: %v", err)
 	}
 }
 
@@ -45,13 +58,7 @@ func TestProc_StopExited(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-p.done
-	done := make(chan struct{})
-	go func() { p.stop(time.Hour); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("stop of an exited process blocked")
-	}
+	p.stop(time.Hour)
 }
 
 func TestChildren_Reap(t *testing.T) {
@@ -59,10 +66,10 @@ func TestChildren_Reap(t *testing.T) {
 
 	dir := t.TempDir()
 	c := newChildren(dir + "/children")
-	ours := exec.Command("sleep", "60")
+	ours := exec.Command("sleep", "3600")
 	ours.Args[0] = "vite"
 	setProcessGroup(ours)
-	other := exec.Command("sleep", "60")
+	other := exec.Command("sleep", "3600")
 	setProcessGroup(other)
 	for _, cmd := range []*exec.Cmd{ours, other} {
 		if err := cmd.Start(); err != nil {
