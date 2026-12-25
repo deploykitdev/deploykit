@@ -36,7 +36,18 @@ const (
 	connectTimeout = 10 * time.Second
 )
 
-type callersDeadline struct{}
+type clientTimeoutKey struct{}
+
+func WithClientTimeout(ctx context.Context, timeout time.Duration) context.Context {
+	return context.WithValue(ctx, clientTimeoutKey{}, timeout)
+}
+
+func timeoutOr(ctx context.Context, standard time.Duration) time.Duration {
+	if timeout, ok := ctx.Value(clientTimeoutKey{}).(time.Duration); ok {
+		return timeout
+	}
+	return standard
+}
 
 func NewClient(url, token string) *Client {
 	c := &Client{url: url, token: token}
@@ -61,10 +72,7 @@ func (c *Client) newTransport() *http.Transport {
 }
 
 func (c *Client) plainHTTPDialer(ctx context.Context) *net.Dialer {
-	if deadline, ok := ctx.Value(callersDeadline{}).(time.Time); ok {
-		return &net.Dialer{Deadline: deadline, Control: c.checkPlainHTTP}
-	}
-	return &net.Dialer{Timeout: connectTimeout, Control: c.checkPlainHTTP}
+	return &net.Dialer{Timeout: timeoutOr(ctx, connectTimeout), Control: c.checkPlainHTTP}
 }
 
 func (c *Client) checkPlainHTTP(_, address string, _ syscall.RawConn) error {
@@ -285,13 +293,8 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 }
 
 func (c *Client) doWithin(ctx context.Context, timeout time.Duration, method, path string, in, out any) error {
-	if deadline, ok := ctx.Deadline(); ok {
-		ctx = context.WithValue(ctx, callersDeadline{}, deadline)
-	} else {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
-	}
+	ctx, cancel := context.WithTimeout(ctx, timeoutOr(ctx, timeout))
+	defer cancel()
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)

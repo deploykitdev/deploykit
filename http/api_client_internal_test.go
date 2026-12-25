@@ -60,77 +60,43 @@ func TestClient_checkPlainHTTP(t *testing.T) {
 	}
 }
 
-type neverAnswers struct{}
-
-func (neverAnswers) RoundTrip(r *http.Request) (*http.Response, error) {
-	<-r.Context().Done()
-	return nil, r.Context().Err()
-}
-
 func TestClient_GivesUp(t *testing.T) {
 	t.Parallel()
 
 	for _, tt := range []struct {
 		name        string
-		callersTime time.Duration
-		want        time.Duration
+		ctx         func(context.Context) context.Context
+		wantConnect time.Duration
+		wantRequest time.Duration
 	}{
-		{"AfterClientTimeout", 0, clientTimeout},
-		{"AtCallersEarlierDeadline", time.Second, time.Second},
-		{"AtCallersLaterDeadline", time.Hour, time.Hour},
+		{"AfterStandardTimeouts", func(ctx context.Context) context.Context { return ctx }, 10 * time.Second, 30 * time.Second},
+		{"AfterChosenTimeoutThoughUncancelled", func(ctx context.Context) context.Context {
+			return context.WithoutCancel(WithClientTimeout(ctx, time.Hour))
+		}, time.Hour, time.Hour},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				ctx := t.Context()
-				if tt.callersTime > 0 {
-					var cancel context.CancelFunc
-					ctx, cancel = context.WithTimeout(ctx, tt.callersTime)
-					defer cancel()
-				}
 				c := NewClient("http://home.lan", "")
-				c.client.Transport = neverAnswers{}
+				var dialer *net.Dialer
+				c.client.Transport.(*http.Transport).DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+					dialer = c.plainHTTPDialer(ctx)
+					ours, silent := net.Pipe()
+					go io.Copy(io.Discard, silent)
+					return ours, nil
+				}
 				started := time.Now()
-				err := c.DeleteCurrentAccessToken(ctx)
-				if !errors.As(err, new(*UnreachableError)) {
+				err := c.DeleteCurrentAccessToken(tt.ctx(t.Context()))
+				if !errors.Is(err, context.DeadlineExceeded) {
 					t.Errorf("err=%v", err)
 				}
-				if took := time.Since(started); took != tt.want {
-					t.Errorf("gave up after %s, want %s", took, tt.want)
+				if took := time.Since(started); took != tt.wantRequest {
+					t.Errorf("gave up after %s, want %s", took, tt.wantRequest)
+				}
+				if dialer.Timeout != tt.wantConnect {
+					t.Errorf("connects within %s, want %s", dialer.Timeout, tt.wantConnect)
 				}
 			})
-		})
-	}
-}
-
-func TestClient_ConnectsWithin(t *testing.T) {
-	t.Parallel()
-
-	inAnHour := time.Now().Add(time.Hour)
-	limited, cancel := context.WithDeadline(t.Context(), inAnHour)
-	defer cancel()
-	for _, tt := range []struct {
-		name         string
-		ctx          context.Context
-		wantTimeout  time.Duration
-		wantDeadline time.Time
-	}{
-		{"ConnectTimeout", t.Context(), connectTimeout, time.Time{}},
-		{"CallersDeadline", limited, 0, inAnHour},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			c := NewClient("http://home.lan", "")
-			var dialer *net.Dialer
-			c.client.Transport.(*http.Transport).DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
-				dialer = c.plainHTTPDialer(ctx)
-				return nil, syscall.ECONNREFUSED
-			}
-			if err := c.DeleteCurrentAccessToken(tt.ctx); !errors.Is(err, syscall.ECONNREFUSED) {
-				t.Fatalf("err=%v", err)
-			}
-			if dialer.Timeout != tt.wantTimeout || !dialer.Deadline.Equal(tt.wantDeadline) {
-				t.Errorf("timeout=%s deadline=%s, want %s and %s", dialer.Timeout, dialer.Deadline, tt.wantTimeout, tt.wantDeadline)
-			}
 		})
 	}
 }

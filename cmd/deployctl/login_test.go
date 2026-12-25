@@ -117,8 +117,7 @@ func (c *computer) configFile() string {
 }
 
 func (c *computer) runWith(ctx context.Context, stdin string, stdout io.Writer, args ...string) error {
-	ctx, cancel := context.WithTimeout(ctx, hung)
-	defer cancel()
+	ctx = http.WithClientTimeout(ctx, hung)
 	return run(ctx, append([]string{"deployctl"}, args...), c.getenv, strings.NewReader(stdin), stdout, io.Discard)
 }
 
@@ -306,8 +305,7 @@ func TestLogin_WithToken(t *testing.T) {
 		d, c := startDeploykit(t, "jo@example.com"), newComputer(t)
 		token := d.mustToken(t)
 		c.mustLogInWithToken(t, token, d.url)
-		ctx, cancel := context.WithTimeout(t.Context(), hung)
-		defer cancel()
+		ctx := http.WithClientTimeout(t.Context(), hung)
 		if err := http.NewClient(d.url, token).DeleteCurrentAccessToken(ctx); err != nil {
 			t.Fatal(err)
 		}

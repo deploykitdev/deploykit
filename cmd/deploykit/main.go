@@ -46,7 +46,7 @@ func run(
 	}
 	switch args[1] {
 	case "serve":
-		return runServe(ctx, args[2:], getenv, stderr, inmem.NewRateLimiter())
+		return runServe(ctx, args[2:], getenv, stderr, inmem.NewRateLimiter(), keepTimeouts)
 	case "version":
 		fmt.Fprintln(stdout, version)
 		return nil

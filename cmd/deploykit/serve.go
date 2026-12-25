@@ -26,7 +26,9 @@ import (
 	"github.com/deploykitdev/deploykit/ximage"
 )
 
-func runServe(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer, limiter deploykit.RateLimiter) error {
+func keepTimeouts(*http.Server) {}
+
+func runServe(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer, limiter deploykit.RateLimiter, setTimeouts func(*http.Server)) error {
 	fs := flag.NewFlagSet("deploykit serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	httpAddr := fs.String("http", envOr(getenv, "DEPLOYKIT_HTTP", ":8080"), "HTTP listen `address`")
@@ -180,6 +182,7 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	avatars := deploykit.NewAvatars(users, publicFiles, ximage.NewAvatarEncoder(), limiter)
 
 	srv := http.NewServer(logger, sessions, tokens, sqlite.NewDeviceLoginService(db), logins, signups, users, logins, avatars, organizations, sqlite.NewMemberService(db), connections, servers, clouds, agents, metrics, entries, apps, deployments, deployer, limiter)
+	setTimeouts(srv)
 	srv.Addr = *httpAddr
 	srv.InsecureHTTP = *insecureHTTP
 	srv.UI = ui.Dist()

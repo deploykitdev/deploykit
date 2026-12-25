@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,9 +15,21 @@ import (
 	"time"
 
 	"github.com/deploykitdev/deploykit/agentdist"
+	dkhttp "github.com/deploykitdev/deploykit/http"
 	"github.com/deploykitdev/deploykit/inmem"
 	"github.com/deploykitdev/deploykit/internal/sqlitetest"
 )
+
+const hung = 10 * time.Minute
+
+func TestMain(m *testing.M) {
+	http.DefaultTransport.(*http.Transport).DialContext = (&net.Dialer{Timeout: hung}).DialContext
+	m.Run()
+}
+
+func giveRequestsTime(srv *dkhttp.Server) {
+	srv.ReadHeaderTimeout, srv.ReadTimeout, srv.WriteTimeout = hung, hung, hung
+}
 
 func TestRun_Version(t *testing.T) {
 	t.Parallel()
@@ -94,7 +107,7 @@ func startServerLogging(t *testing.T, dataDir string, getenv func(string) string
 	done := make(chan error, 1)
 	go func() {
 		args := append([]string{"--http", "127.0.0.1:0", "--data", dataDir, "--agent-dist", agentDist, "--catalog-url", unreachableCatalog}, flags...)
-		err := runServe(ctx, args, getenv, pw, newStoppedRateLimiter())
+		err := runServe(ctx, args, getenv, pw, newStoppedRateLimiter(), giveRequestsTime)
 		pw.CloseWithError(fmt.Errorf("runServe returned: %v", err))
 		done <- err
 	}()
