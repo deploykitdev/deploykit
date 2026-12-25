@@ -43,11 +43,11 @@ type testDeploykit struct {
 	stop func()
 }
 
-func newDeploykit(t *testing.T, st *store, keys deploykit.Keyring) *testDeploykit {
+func newDeploykit(t testing.TB, st *store, keys deploykit.Keyring) *testDeploykit {
 	return newDeploykitAt(t, st, keys, "127.0.0.1:"+strconv.Itoa(freePort(t)))
 }
 
-func newDeploykitAt(t *testing.T, st *store, keys deploykit.Keyring, addr string) *testDeploykit {
+func newDeploykitAt(t testing.TB, st *store, keys deploykit.Keyring, addr string) *testDeploykit {
 	t.Helper()
 	s := NewAgentService(keys, st, st, st, st)
 	s.Keepalive = time.Second
@@ -100,14 +100,14 @@ func testBuilds() map[string]*io.SectionReader {
 
 func (d *testDeploykit) addr() string { return strings.TrimPrefix(d.url, "http://") }
 
-func testLogger(t *testing.T) *slog.Logger {
+func testLogger(t testing.TB) *slog.Logger {
 	if testing.Verbose() {
 		return slog.New(slog.NewTextHandler(os.Stderr, nil)).With("test", t.Name())
 	}
 	return slog.New(slog.DiscardHandler)
 }
 
-func (d *testDeploykit) newServer(t *testing.T, srv *deploykit.Server) (*deploykit.Server, string) {
+func (d *testDeploykit) newServer(t testing.TB, srv *deploykit.Server) (*deploykit.Server, string) {
 	t.Helper()
 	if srv == nil {
 		srv = &deploykit.Server{}
@@ -133,7 +133,7 @@ type testAgent struct {
 	apps    *fakeApps
 }
 
-func newAgent(t *testing.T, join string, edit func(*config)) *testAgent {
+func newAgent(t testing.TB, join string, edit func(*config)) *testAgent {
 	t.Helper()
 	dir := t.TempDir()
 	return newAgentAt(t, Paths{
@@ -145,7 +145,7 @@ func newAgent(t *testing.T, join string, edit func(*config)) *testAgent {
 	}, join, edit)
 }
 
-func newAgentAt(t *testing.T, p Paths, join string, edit func(*config)) *testAgent {
+func newAgentAt(t testing.TB, p Paths, join string, edit func(*config)) *testAgent {
 	t.Helper()
 	a := agentOn(t, p, &fakeMachine{}, newFakeJobs(), &fakeUpdater{})
 	if err := a.Setup(context.Background(), join); err != nil {
@@ -164,7 +164,7 @@ func newAgentAt(t *testing.T, p Paths, join string, edit func(*config)) *testAge
 	return a
 }
 
-func agentOn(t *testing.T, p Paths, m *fakeMachine, j *fakeJobs, u *fakeUpdater) *testAgent {
+func agentOn(t testing.TB, p Paths, m *fakeMachine, j *fakeJobs, u *fakeUpdater) *testAgent {
 	metrics, apps := &fakeMetrics{}, &fakeApps{}
 	a := NewAgent(p, "0.0.1-test", m, j, u, metrics, apps)
 	a.Logger = testLogger(t)
@@ -172,7 +172,7 @@ func agentOn(t *testing.T, p Paths, m *fakeMachine, j *fakeJobs, u *fakeUpdater)
 	return &testAgent{Agent: a, paths: p, machine: m, jobs: j, updater: u, metrics: metrics, apps: apps}
 }
 
-func (a *testAgent) run(t *testing.T) (stop func()) {
+func (a *testAgent) run(t testing.TB) (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -185,7 +185,7 @@ func (a *testAgent) run(t *testing.T) (stop func()) {
 	return stop
 }
 
-func (a *testAgent) pins(t *testing.T) []string {
+func (a *testAgent) pins(t testing.TB) []string {
 	t.Helper()
 	cfg, err := loadConfig(a.paths.Config)
 	if err != nil {
@@ -194,7 +194,7 @@ func (a *testAgent) pins(t *testing.T) []string {
 	return pinIDs(cfg.Pins)
 }
 
-func waitFor(t *testing.T, what string, cond func() bool) {
+func waitFor(t testing.TB, what string, cond func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if cond() {
@@ -204,7 +204,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
-func freePort(t *testing.T) int {
+func freePort(t testing.TB) int {
 	t.Helper()
 	port, err := ports.next()
 	if err != nil {
@@ -272,7 +272,7 @@ func dialable(port int) bool {
 
 // shortDir is a temporary directory with a path short enough for a unix
 // socket on macOS.
-func shortDir(t *testing.T) string {
+func shortDir(t testing.TB) string {
 	dir, err := os.MkdirTemp("", "dk")
 	if err != nil {
 		t.Fatal(err)
