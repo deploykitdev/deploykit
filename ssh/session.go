@@ -50,7 +50,7 @@ func (s *AgentService) serveSSH(conn net.Conn, bound deploykit.ServerID, hostKey
 }
 
 func (s *AgentService) serveDialled(conn net.Conn, via deploykit.Carrier, bound deploykit.ServerID, sshHostKey string) error {
-	sess, err := s.begin(conn, via, bound, sshHostKey)
+	sess, err := s.begin(conn, via, bound, sshHostKey, func() {})
 	if err != nil {
 		return err
 	}
@@ -84,7 +84,7 @@ var (
 	errUnknownServer = errors.New("unknown server")
 )
 
-func (s *AgentService) begin(conn net.Conn, via deploykit.Carrier, bound deploykit.ServerID, sshHostKey string) (begun *session, err error) {
+func (s *AgentService) begin(conn net.Conn, via deploykit.Carrier, bound deploykit.ServerID, sshHostKey string, authenticated func()) (begun *session, err error) {
 	s.mu.Lock()
 	ctx := s.ctx
 	if ctx == nil || ctx.Err() != nil {
@@ -131,6 +131,7 @@ func (s *AgentService) begin(conn net.Conn, via deploykit.Carrier, bound deployk
 	if err != nil {
 		return nil, fmt.Errorf("handshake: %w", err)
 	}
+	authenticated()
 	srv, err := s.agents.FindAgentServer(ctx, id)
 	if err != nil {
 		sc.Close()
@@ -503,6 +504,9 @@ func (s *AgentService) checkSSHHostKey(ctx context.Context, sess *session, repor
 type receive func(io.Reader) error
 
 func into(w io.Writer) receive {
+	if w == nil {
+		w = io.Discard
+	}
 	return func(r io.Reader) error {
 		_, err := io.Copy(w, r)
 		return err

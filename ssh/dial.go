@@ -245,7 +245,7 @@ func (s *AgentService) dialSSH(srv *deploykit.Server) error {
 		ch.Close()
 		return fmt.Errorf("%w: exec refused (%v)", errSSHBridge, err)
 	}
-	stream := &chanConn{Channel: ch, local: addr("deploykit"), remote: addr("ssh:" + ap.String())}
+	stream := &chanConn{Channel: ch, carrier: conn, local: addr("deploykit"), remote: addr("ssh:" + ap.String())}
 	if err := s.serveSSH(stream, srv.ID, seen); err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return fmt.Errorf("%w: %w (bridge: %s)", errSSHBridge, err, msg)

@@ -111,7 +111,7 @@ func exercise(t *testing.T, d *testDeploykit, a *testAgent, srv *deploykit.Serve
 		t.Fatalf("info: %v", err)
 	}
 	var out strings.Builder
-	if code, err := d.Exec(ctx, org, srv.ID, []string{"echo", "hi"}, &out, nil); err != nil || code != 0 || out.String() != "hi\n" {
+	if code, err := d.Exec(ctx, org, srv.ID, []string{"sh", "-c", "echo oops >&2; echo hi"}, &out, nil); err != nil || code != 0 || out.String() != "hi\n" {
 		t.Fatalf("exec: %q, %d, %v", out.String(), code, err)
 	}
 	job := startJob(t, d, a, srv)
@@ -185,6 +185,80 @@ func newDialingDeploykit(t *testing.T) *testDeploykit {
 	}
 	t.Cleanup(func() { s.Close() })
 	return &testDeploykit{AgentService: s, st: st, stop: func() { s.Close() }}
+}
+
+func newSilencingProxy(t *testing.T, port int) (proxyPort int, silence func()) {
+	t.Helper()
+	l, err := net.Listen("tcp", net.JoinHostPort(loopback.String(), "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	silent := make(chan struct{})
+	t.Cleanup(func() { l.Close() })
+	forward := func(to, from net.Conn) {
+		defer to.Close()
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := from.Read(buf)
+			select {
+			case <-silent:
+				<-t.Context().Done()
+				return
+			default:
+			}
+			if err != nil {
+				return
+			}
+			to.Write(buf[:n])
+		}
+	}
+	go func() {
+		for {
+			in, err := l.Accept()
+			if err != nil {
+				return
+			}
+			out, err := net.Dial("tcp", net.JoinHostPort(loopback.String(), strconv.Itoa(port)))
+			if err != nil {
+				in.Close()
+				continue
+			}
+			go forward(out, in)
+			go forward(in, out)
+		}
+	}()
+	return l.Addr().(*net.TCPAddr).Port, func() { close(silent) }
+}
+
+func TestAgentService_DropsASilentSessionOverSSH(t *testing.T) {
+	t.Parallel()
+	d := newDialingDeploykit(t)
+	d.Keepalive = 100 * time.Millisecond
+	dir := t.TempDir()
+	p := Paths{
+		Config: filepath.Join(dir, "agent.json"), Key: filepath.Join(dir, "agent.key"),
+		AuthorizedKeys: filepath.Join(dir, "authorized_keys"), Bridge: filepath.Join(shortDir(t), "b.sock"), Bin: agentBin,
+	}
+	sshd := newFakeSSHD(t, p.AuthorizedKeys, p.Bridge)
+	port, silence := newSilencingProxy(t, sshd.port)
+	srv, join := d.newServer(t, &deploykit.Server{IPv4: loopback, SSHPort: port})
+	a := newAgentAt(t, p, join, func(c *config) { c.URL = "" })
+	sshd.answerConnections()
+	a.run(t)
+	waitFor(t, "an ssh session", func() bool { return d.status(org, srv.ID).Via == deploykit.CarrierSSH })
+
+	silence()
+	waitFor(t, "the silent session's end", func() bool { return !d.status(org, srv.ID).Connected })
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		d.AgentService.Close()
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Error("Close waits for a server that doesn't answer")
+	}
 }
 
 func TestAgentService_SSHRefusalIsReported(t *testing.T) {

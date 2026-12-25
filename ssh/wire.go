@@ -298,9 +298,11 @@ func client(addr string) string {
 
 type chanConn struct {
 	ssh.Channel
+	carrier       net.Conn
 	local, remote net.Addr
 }
 
+func (c *chanConn) Close() error                     { return c.carrier.Close() }
 func (c *chanConn) LocalAddr() net.Addr              { return c.local }
 func (c *chanConn) RemoteAddr() net.Addr             { return c.remote }
 func (c *chanConn) SetDeadline(time.Time) error      { return nil }
