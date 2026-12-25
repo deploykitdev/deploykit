@@ -7,8 +7,10 @@ import (
 )
 
 var (
-	_ deploykit.AppService     = (*AppService)(nil)
-	_ deploykit.CatalogService = (*CatalogService)(nil)
+	_ deploykit.AppService       = (*AppService)(nil)
+	_ deploykit.ServerAppService = (*ServerAppService)(nil)
+	_ deploykit.AppRunner        = (*AppRunner)(nil)
+	_ deploykit.CatalogService   = (*CatalogService)(nil)
 )
 
 type AppService struct {
@@ -37,6 +39,42 @@ func (s *AppService) UpdateApp(ctx context.Context, orgID deploykit.Organization
 
 func (s *AppService) ForgetApp(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.AppID) error {
 	return s.ForgetAppFn(ctx, orgID, id)
+}
+
+type ServerAppService struct {
+	FindServerSpecFn func(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID) (*deploykit.ServerSpec, error)
+	RecordAppStateFn func(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID, state *deploykit.AppState) error
+}
+
+func (s *ServerAppService) FindServerSpec(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID) (*deploykit.ServerSpec, error) {
+	return s.FindServerSpecFn(ctx, orgID, serverID)
+}
+
+func (s *ServerAppService) RecordAppState(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID, state *deploykit.AppState) error {
+	return s.RecordAppStateFn(ctx, orgID, serverID, state)
+}
+
+type AppRunner struct {
+	ApplyFn      func(ctx context.Context, spec *deploykit.ServerSpec) error
+	WatchAppsFn  func(ctx context.Context, report func([]*deploykit.AppState) error) error
+	ReadLogsFn   func(ctx context.Context, id deploykit.AppID, filter deploykit.LogFilter, each func(*deploykit.LogLine) error) error
+	FollowLogsFn func(ctx context.Context, id deploykit.AppID, filter deploykit.LogFilter, each func(*deploykit.LogLine) error) error
+}
+
+func (r *AppRunner) Apply(ctx context.Context, spec *deploykit.ServerSpec) error {
+	return r.ApplyFn(ctx, spec)
+}
+
+func (r *AppRunner) WatchApps(ctx context.Context, report func([]*deploykit.AppState) error) error {
+	return r.WatchAppsFn(ctx, report)
+}
+
+func (r *AppRunner) ReadLogs(ctx context.Context, id deploykit.AppID, filter deploykit.LogFilter, each func(*deploykit.LogLine) error) error {
+	return r.ReadLogsFn(ctx, id, filter, each)
+}
+
+func (r *AppRunner) FollowLogs(ctx context.Context, id deploykit.AppID, filter deploykit.LogFilter, each func(*deploykit.LogLine) error) error {
+	return r.FollowLogsFn(ctx, id, filter, each)
 }
 
 type CatalogService struct {

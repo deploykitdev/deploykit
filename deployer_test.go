@@ -249,7 +249,7 @@ func TestDeployer_InstallApp_RealApps(t *testing.T) {
 			}
 		}
 
-		deployer := deploykit.NewDeployer(catalogOf(template), sqlite.NewAppService(db, sealer))
+		deployer := deploykit.NewDeployer(catalogOf(template), sqlite.NewAppService(db, sealer), deploykit.NewAppSender(nil, nil))
 		app, _, err := deployer.InstallApp(ctx, org.ID, user.ID, install)
 		if err != nil {
 			t.Errorf("%s: %v %v", slug, err, deploykit.ErrorFields(err))
@@ -285,7 +285,7 @@ func newDeployerFixture(template *deploykit.Template) *deployerFixture {
 			f.orgID, f.app, f.first, f.plan = orgID, app, first, plan
 			return f.err
 		},
-	})
+	}, deploykit.NewAppSender(nil, nil))
 	return f
 }
 

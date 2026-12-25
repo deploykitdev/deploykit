@@ -162,10 +162,20 @@ func (s *AgentService) serve(conn net.Conn, via deploykit.Carrier, bound deployk
 	sess.wg.Go(func() { s.keepalive(sess) })
 	sess.wg.Go(func() { s.checkSSHHostKey(ctx, sess, in.SSHHostKeys) })
 	sess.wg.Go(func() { s.deleteEndedJobs(ctx, sess) })
-	sess.wg.Go(func() { s.collectMetrics(ctx, sess) })
+	sess.wg.Go(func() { s.collectMetrics(sess.whileOpen(ctx), sess) })
+	sess.wg.Go(func() { s.OnSession(sess.whileOpen(ctx), sess.orgID, sess.serverID) })
 	sc.Wait()
 	s.detach(sess)
 	return nil
+}
+
+func (sess *session) whileOpen(ctx context.Context) context.Context {
+	ctx, cancel := context.WithCancel(ctx)
+	sess.wg.Go(func() {
+		<-sess.closed
+		cancel()
+	})
+	return ctx
 }
 
 func (s *AgentService) serverConfig(ctx context.Context, id deploykit.ServerID, user string, via deploykit.Carrier, kp keyPair) *ssh.ServerConfig {

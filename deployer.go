@@ -18,6 +18,8 @@ type AppInstall struct {
 
 type DeployService interface {
 	InstallApp(ctx context.Context, orgID OrganizationID, by UserID, install *AppInstall) (*App, *Deployment, error)
+
+	UpdateApp(ctx context.Context, orgID OrganizationID, id AppID, upd AppUpdate) (*App, error)
 }
 
 var _ DeployService = (*Deployer)(nil)
@@ -25,10 +27,11 @@ var _ DeployService = (*Deployer)(nil)
 type Deployer struct {
 	catalog CatalogService
 	apps    AppService
+	sender  *AppSender
 }
 
-func NewDeployer(catalog CatalogService, apps AppService) *Deployer {
-	return &Deployer{catalog: catalog, apps: apps}
+func NewDeployer(catalog CatalogService, apps AppService, sender *AppSender) *Deployer {
+	return &Deployer{catalog: catalog, apps: apps, sender: sender}
 }
 
 func (d *Deployer) InstallApp(ctx context.Context, orgID OrganizationID, by UserID, install *AppInstall) (*App, *Deployment, error) {
@@ -61,7 +64,17 @@ func (d *Deployer) InstallApp(ctx context.Context, orgID OrganizationID, by User
 	if err := d.apps.CreateApp(ctx, orgID, app, first, newInstallPlan(template, app, answers)); err != nil {
 		return nil, nil, err
 	}
+	d.sender.Wake(app.ServerID)
 	return app, first, nil
+}
+
+func (d *Deployer) UpdateApp(ctx context.Context, orgID OrganizationID, id AppID, upd AppUpdate) (*App, error) {
+	app, err := d.apps.UpdateApp(ctx, orgID, id, upd)
+	if err != nil {
+		return app, err
+	}
+	d.sender.Wake(app.ServerID)
+	return app, nil
 }
 
 func newInstallPlan(template *Template, app *App, answers map[string]string) *DeploymentPlan {

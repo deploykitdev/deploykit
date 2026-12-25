@@ -111,12 +111,6 @@ func (s *AgentService) LiveMetrics(ctx context.Context, orgID deploykit.Organiza
 }
 
 func (s *AgentService) collectMetrics(ctx context.Context, sess *session) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	sess.wg.Go(func() {
-		<-sess.closed
-		cancel()
-	})
 	for ; ctx.Err() == nil; sleep(ctx, s.MetricInterval) {
 		err := s.collectMetricMinutes(ctx, sess)
 		if errors.Is(err, errAgentTooOld) {

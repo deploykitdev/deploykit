@@ -131,6 +131,54 @@ func TestAgentService_Apps_Watch(t *testing.T) {
 	}
 }
 
+func TestAgentService_OnSession_LastsAsLongAsTheSession(t *testing.T) {
+	t.Parallel()
+	type start struct {
+		org    deploykit.OrganizationID
+		server deploykit.ServerID
+		ctx    context.Context
+	}
+	started := make(chan start, 10)
+	next := func(what string) start {
+		t.Helper()
+		select {
+		case s := <-started:
+			return s
+		case <-time.After(10 * time.Second):
+			t.Fatalf("timed out waiting for %s", what)
+			return start{}
+		}
+	}
+	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+	d.OnSession = func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) {
+		started <- start{orgID, id, ctx}
+		if err := d.Apps(orgID, id).Apply(ctx, specOf()); err != nil {
+			t.Errorf("the session isn't usable yet: %v", err)
+		}
+		<-ctx.Done()
+	}
+	srv, join := d.newServer(t, nil)
+	a := newAgent(t, join, nil)
+	a.run(t)
+
+	first := next("the first session")
+	if first.org != org || first.server != srv.ID {
+		t.Errorf("served %s of %s, want %s of %s", first.server, first.org, srv.ID, org)
+	}
+	waitFor(t, "a spec", func() bool { a.apps.mu.Lock(); defer a.apps.mu.Unlock(); return len(a.apps.applied) == 1 })
+	if first.ctx.Err() != nil {
+		t.Error("it ended while the server was connected")
+	}
+	d.Disconnect(org, srv.ID)
+	waitFor(t, "the first to end", func() bool { return first.ctx.Err() != nil })
+	second := next("the session after it")
+	waitFor(t, "a spec", func() bool { a.apps.mu.Lock(); defer a.apps.mu.Unlock(); return len(a.apps.applied) == 2 })
+	d.stop()
+	if second.ctx.Err() == nil {
+		t.Error("it outlived deploykit")
+	}
+}
+
 func TestAgentService_Apps_Logs(t *testing.T) {
 	t.Parallel()
 	d, srv, a := connectedApps(t)

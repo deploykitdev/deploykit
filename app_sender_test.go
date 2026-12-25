@@ -1,0 +1,372 @@
+package deploykit_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/deploykitdev/deploykit"
+	"github.com/deploykitdev/deploykit/mock"
+)
+
+func TestAppSender_Sends(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OnConnectOnChangeAndOnceInAWhile", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newSenderFixture(t)
+			f.want("shop:1")
+			f.connect()
+			f.mustSend("shop:1")
+
+			f.want("shop:2")
+			f.sender.Wake(f.server)
+			f.mustSend("shop:2")
+
+			f.want("shop:3")
+			f.sender.Wake(newServerID())
+			f.mustSend()
+			time.Sleep(f.sender.ResendInterval)
+			f.mustSend("shop:3")
+		})
+	})
+
+	t.Run("NothingToAServerWithoutApps", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newSenderFixture(t)
+			f.connect()
+			f.mustSend()
+			f.mustBeWatched(0)
+			f.want("shop:1")
+			f.sender.Wake(f.server)
+			f.mustSend("shop:1")
+			f.mustBeWatched(1)
+		})
+	})
+
+	t.Run("WhatChangedWhileSending", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newSenderFixture(t)
+			f.applying = func() {
+				f.want("shop:2")
+				f.sender.Wake(f.server)
+			}
+			f.want("shop:1")
+			f.connect()
+			f.mustSend("shop:1", "shop:2")
+		})
+	})
+
+	t.Run("AgainAfterAFailureWithLongerAndLongerWaits", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newSenderFixture(t)
+			f.applyErr = errors.New("no space left on device")
+			f.want("shop:1")
+			f.connect()
+			f.mustSend("shop:1")
+			for _, wait := range []time.Duration{5, 10, 20, 40, 80, 160, 300, 300} {
+				time.Sleep(wait*time.Second - time.Millisecond)
+				f.mustSend()
+				time.Sleep(time.Millisecond)
+				f.mustSend("shop:1")
+			}
+
+			f.sender.Wake(f.server)
+			f.mustSend("shop:1")
+			time.Sleep(5 * time.Second)
+			f.mustSend("shop:1")
+		})
+	})
+
+	t.Run("OnceStorageAnswersAgain", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newSenderFixture(t)
+			f.want("shop:1")
+			f.findErr = errors.New("disk on fire")
+			f.connect()
+			f.mustSend()
+			f.set(func() { f.findErr = nil })
+			time.Sleep(5 * time.Second)
+			f.mustSend("shop:1")
+		})
+	})
+
+	t.Run("NothingOnceDisconnected", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newSenderFixture(t)
+			f.want("shop:1")
+			disconnect := f.connect()
+			f.mustSend("shop:1")
+			disconnect()
+			f.sender.Wake(f.server)
+			time.Sleep(time.Hour)
+			f.mustSend()
+			f.connect()
+			f.mustSend("shop:1")
+		})
+	})
+
+	t.Run("OneSessionAtATime", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newSenderFixture(t)
+			old := make(chan struct{})
+			f.applying = func() { <-old }
+			f.want("shop:1")
+			endOld := f.connect()
+			synctest.Wait()
+			f.connect()
+			f.want("shop:2")
+			f.mustSend()
+
+			go endOld()
+			f.mustSend()
+			close(old)
+			f.mustSend("shop:1", "shop:2")
+		})
+	})
+}
+
+func TestAppSender_Records(t *testing.T) {
+	t.Parallel()
+
+	t.Run("WhatTheServerReports", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newSenderFixture(t)
+			f.want("shop:1")
+			f.connect()
+			f.report(deploykit.AppPulling)
+			f.report(deploykit.AppRunning)
+			f.mustRecord(deploykit.AppPulling, deploykit.AppRunning)
+		})
+	})
+
+	t.Run("GoesOnAfterAnAppNobodyKnows", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newSenderFixture(t)
+			f.recordErr = deploykit.Errorf(deploykit.ENOTFOUND, "App not found.")
+			f.want("shop:1")
+			f.connect()
+			f.report(deploykit.AppRemoved)
+			f.set(func() { f.recordErr = nil })
+			f.report(deploykit.AppRunning)
+			f.mustRecord(deploykit.AppRunning)
+			f.mustBeWatched(1)
+		})
+	})
+
+	t.Run("AgainWhenItCouldNotBeStored", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newSenderFixture(t)
+			f.recordErr = errors.New("disk on fire")
+			f.want("shop:1")
+			f.connect()
+			f.report(deploykit.AppRunning)
+			f.mustRecord()
+			f.set(func() { f.recordErr = nil })
+			time.Sleep(5 * time.Second)
+			f.mustRecord(deploykit.AppRunning)
+		})
+	})
+}
+
+func TestDeployer_WakesTheAppsServer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newSenderFixture(t)
+		refused := errors.New("refused")
+		var err error
+		deployer := deploykit.NewDeployer(catalogOf(newWiki()), &mock.AppService{
+			CreateAppFn: func(context.Context, deploykit.OrganizationID, *deploykit.App, *deploykit.Deployment, *deploykit.DeploymentPlan) error {
+				return err
+			},
+			UpdateAppFn: func(context.Context, deploykit.OrganizationID, deploykit.AppID, deploykit.AppUpdate) (*deploykit.App, error) {
+				return &deploykit.App{ServerID: f.server}, err
+			},
+		}, f.sender)
+		install := newWikiInstall()
+		install.ServerID = f.server
+		f.want("shop:1")
+		f.connect()
+		f.mustSend("shop:1")
+
+		if _, _, err := deployer.InstallApp(t.Context(), f.org, deploykit.UserID{7}, install); err != nil {
+			t.Fatal(err)
+		}
+		f.mustSend("shop:1")
+		if _, err := deployer.UpdateApp(t.Context(), f.org, deploykit.AppID{1}, deploykit.AppUpdate{}); err != nil {
+			t.Fatal(err)
+		}
+		f.mustSend("shop:1")
+
+		err = refused
+		if _, _, err := deployer.InstallApp(t.Context(), f.org, deploykit.UserID{7}, install); !errors.Is(err, refused) {
+			t.Fatal(err)
+		}
+		if _, err := deployer.UpdateApp(t.Context(), f.org, deploykit.AppID{1}, deploykit.AppUpdate{}); !errors.Is(err, refused) {
+			t.Fatal(err)
+		}
+		f.mustSend()
+	})
+}
+
+type senderFixture struct {
+	t      *testing.T
+	sender *deploykit.AppSender
+	org    deploykit.OrganizationID
+	server deploykit.ServerID
+
+	mu       sync.Mutex
+	spec     *deploykit.ServerSpec
+	findErr  error
+	applying func()
+	applyErr error
+	sent     []string
+
+	reports   chan *deploykit.AppState
+	latest    *deploykit.AppState
+	watches   int
+	recordErr error
+	recorded  []deploykit.AppPhase
+}
+
+func newSenderFixture(t *testing.T) *senderFixture {
+	f := &senderFixture{t: t, org: newOrgID(), server: newServerID(), spec: &deploykit.ServerSpec{}, reports: make(chan *deploykit.AppState)}
+	agents := &mock.AgentService{AppsFn: func(orgID deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner {
+		f.mustBeThisServer(orgID, id)
+		return &mock.AppRunner{ApplyFn: f.apply, WatchAppsFn: f.watch}
+	}}
+	f.sender = deploykit.NewAppSender(agents, &mock.ServerAppService{
+		FindServerSpecFn: func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.ServerSpec, error) {
+			f.mustBeThisServer(orgID, id)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return f.spec, f.findErr
+		},
+		RecordAppStateFn: func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, state *deploykit.AppState) error {
+			f.mustBeThisServer(orgID, id)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.recordErr == nil {
+				f.recorded = append(f.recorded, state.Phase)
+			}
+			return f.recordErr
+		},
+	})
+	return f
+}
+
+func (f *senderFixture) mustBeThisServer(orgID deploykit.OrganizationID, id deploykit.ServerID) {
+	if orgID != f.org || id != f.server {
+		panic(fmt.Sprintf("reached server %s of organization %s", id, orgID))
+	}
+}
+
+func (f *senderFixture) want(image string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.spec = &deploykit.ServerSpec{Apps: []*deploykit.AppSpec{{Containers: []deploykit.TemplateContainer{{Image: image}}}}}
+}
+
+func (f *senderFixture) connect() (disconnect func()) {
+	ctx, cancel := context.WithCancel(f.t.Context())
+	done := make(chan struct{})
+	go func() {
+		f.sender.ServeSession(ctx, f.org, f.server)
+		close(done)
+	}()
+	return func() { cancel(); <-done }
+}
+
+func (f *senderFixture) apply(_ context.Context, spec *deploykit.ServerSpec) error {
+	f.mu.Lock()
+	applying := f.applying
+	f.applying = nil
+	f.mu.Unlock()
+	if applying != nil {
+		applying()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sent = append(f.sent, spec.Apps[0].Containers[0].Image)
+	return f.applyErr
+}
+
+func (f *senderFixture) mustSend(want ...string) {
+	f.t.Helper()
+	synctest.Wait()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !slices.Equal(f.sent, want) {
+		f.t.Fatalf("sent %q, want %q", f.sent, want)
+	}
+	f.sent = nil
+}
+
+func (f *senderFixture) watch(ctx context.Context, report func([]*deploykit.AppState) error) error {
+	f.mu.Lock()
+	f.watches++
+	state := f.latest
+	f.mu.Unlock()
+	for {
+		if state != nil {
+			if err := report([]*deploykit.AppState{state}); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case state = <-f.reports:
+			f.mu.Lock()
+			f.latest = state
+			f.mu.Unlock()
+		}
+	}
+}
+
+func (f *senderFixture) mustBeWatched(times int) {
+	f.t.Helper()
+	synctest.Wait()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.watches != times {
+		f.t.Errorf("watches=%d, want %d", f.watches, times)
+	}
+}
+
+func (f *senderFixture) set(change func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change()
+}
+
+func (f *senderFixture) report(phase deploykit.AppPhase) {
+	f.reports <- &deploykit.AppState{Phase: phase}
+	synctest.Wait()
+}
+
+func (f *senderFixture) mustRecord(want ...deploykit.AppPhase) {
+	f.t.Helper()
+	synctest.Wait()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !slices.Equal(f.recorded, want) {
+		f.t.Fatalf("recorded %q, want %q", f.recorded, want)
+	}
+	f.recorded = nil
+}
