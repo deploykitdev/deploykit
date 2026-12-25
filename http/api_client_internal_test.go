@@ -100,3 +100,35 @@ func TestClient_GivesUp(t *testing.T) {
 		})
 	}
 }
+
+func TestClient_ConnectsWithin(t *testing.T) {
+	t.Parallel()
+
+	inAnHour := time.Now().Add(time.Hour)
+	limited, cancel := context.WithDeadline(t.Context(), inAnHour)
+	defer cancel()
+	for _, tt := range []struct {
+		name         string
+		ctx          context.Context
+		wantTimeout  time.Duration
+		wantDeadline time.Time
+	}{
+		{"ConnectTimeout", t.Context(), connectTimeout, time.Time{}},
+		{"CallersDeadline", limited, 0, inAnHour},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := NewClient("http://home.lan", "")
+			var dialer *net.Dialer
+			c.client.Transport.(*http.Transport).DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+				dialer = c.plainHTTPDialer(ctx)
+				return nil, syscall.ECONNREFUSED
+			}
+			if err := c.DeleteCurrentAccessToken(tt.ctx); !errors.Is(err, syscall.ECONNREFUSED) {
+				t.Fatalf("err=%v", err)
+			}
+			if dialer.Timeout != tt.wantTimeout || !dialer.Deadline.Equal(tt.wantDeadline) {
+				t.Errorf("timeout=%s deadline=%s, want %s and %s", dialer.Timeout, dialer.Deadline, tt.wantTimeout, tt.wantDeadline)
+			}
+		})
+	}
+}

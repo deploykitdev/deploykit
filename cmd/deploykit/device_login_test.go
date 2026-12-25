@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -110,11 +111,15 @@ func TestCurrentAccessTokenDelete(t *testing.T) {
 	mustStatus(t, mustDoBearer(t, kept.Secret, http.MethodGet, url+"/api/user", ""), http.StatusOK)
 }
 
+const hung = 10 * time.Minute
+
 func codeBody(l dkhttp.StartedDeviceLogin) string { return fmt.Sprintf(`{"code":%q}`, l.Code) }
 
 func mustStartDeviceLogin(tb testing.TB, url string) dkhttp.StartedDeviceLogin {
 	tb.Helper()
-	started, err := dkhttp.NewClient(url, "").StartDeviceLogin(tb.Context(), "laptop")
+	ctx, cancel := context.WithTimeout(tb.Context(), hung)
+	defer cancel()
+	started, err := dkhttp.NewClient(url, "").StartDeviceLogin(ctx, "laptop")
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -123,7 +128,9 @@ func mustStartDeviceLogin(tb testing.TB, url string) dkhttp.StartedDeviceLogin {
 
 func mustCollect(tb testing.TB, url string, started dkhttp.StartedDeviceLogin) deploykit.DeviceLoginResult {
 	tb.Helper()
-	result, err := dkhttp.NewClient(url, "").CollectDeviceLogin(tb.Context(), started.Secret)
+	ctx, cancel := context.WithTimeout(tb.Context(), hung)
+	defer cancel()
+	result, err := dkhttp.NewClient(url, "").CollectDeviceLogin(ctx, started.Secret)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -132,7 +139,9 @@ func mustCollect(tb testing.TB, url string, started dkhttp.StartedDeviceLogin) d
 
 func mustNotCollect(tb testing.TB, url string, started dkhttp.StartedDeviceLogin) {
 	tb.Helper()
-	if _, err := dkhttp.NewClient(url, "").CollectDeviceLogin(tb.Context(), started.Secret); dkhttp.APIErrorCode(err) != deploykit.ENOTFOUND {
+	ctx, cancel := context.WithTimeout(tb.Context(), hung)
+	defer cancel()
+	if _, err := dkhttp.NewClient(url, "").CollectDeviceLogin(ctx, started.Secret); dkhttp.APIErrorCode(err) != deploykit.ENOTFOUND {
 		tb.Fatalf("err=%v, want %s", err, deploykit.ENOTFOUND)
 	}
 }

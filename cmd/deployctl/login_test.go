@@ -305,7 +305,9 @@ func TestLogin_WithToken(t *testing.T) {
 		d, c := startDeploykit(t, "jo@example.com"), newComputer(t)
 		token := d.mustToken(t)
 		c.mustLogInWithToken(t, token, d.url)
-		if err := http.NewClient(d.url, token).DeleteCurrentAccessToken(t.Context()); err != nil {
+		ctx, cancel := context.WithTimeout(t.Context(), hung)
+		defer cancel()
+		if err := http.NewClient(d.url, token).DeleteCurrentAccessToken(ctx); err != nil {
 			t.Fatal(err)
 		}
 		c.mustFail(t, "has ended or expired\n  Run  deployctl login\n", "whoami")

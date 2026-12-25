@@ -31,7 +31,12 @@ type Client struct {
 	AllowPublicHTTP bool
 }
 
-const clientTimeout = 30 * time.Second
+const (
+	clientTimeout  = 30 * time.Second
+	connectTimeout = 10 * time.Second
+)
+
+type callersDeadline struct{}
 
 func NewClient(url, token string) *Client {
 	c := &Client{url: url, token: token}
@@ -48,9 +53,18 @@ func (c *Client) newTransport() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if !strings.HasPrefix(c.url, "https://") {
 		transport.Proxy = nil
-		transport.DialContext = (&net.Dialer{Timeout: 10 * time.Second, Control: c.checkPlainHTTP}).DialContext
+		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			return c.plainHTTPDialer(ctx).DialContext(ctx, network, address)
+		}
 	}
 	return transport
+}
+
+func (c *Client) plainHTTPDialer(ctx context.Context) *net.Dialer {
+	if deadline, ok := ctx.Value(callersDeadline{}).(time.Time); ok {
+		return &net.Dialer{Deadline: deadline, Control: c.checkPlainHTTP}
+	}
+	return &net.Dialer{Timeout: connectTimeout, Control: c.checkPlainHTTP}
 }
 
 func (c *Client) checkPlainHTTP(_, address string, _ syscall.RawConn) error {
@@ -271,7 +285,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 }
 
 func (c *Client) doWithin(ctx context.Context, timeout time.Duration, method, path string, in, out any) error {
-	if _, limited := ctx.Deadline(); !limited {
+	if deadline, ok := ctx.Deadline(); ok {
+		ctx = context.WithValue(ctx, callersDeadline{}, deadline)
+	} else {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
