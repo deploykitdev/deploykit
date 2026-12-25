@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/deploykitdev/deploykit"
@@ -74,10 +76,7 @@ func (u *AgentUpdater) Upgrade(ctx context.Context, version string, build *deplo
 	if err := u.machine.Put(ctx, &deploykit.Upload{Path: next, Mode: 0o755, Size: build.Size, SHA256: build.SHA256, Body: build.Body}); err != nil {
 		return err
 	}
-	vctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(vctx, next, "version").Output()
-	if v := strings.TrimSpace(string(out)); err != nil || v != version {
+	if v, err := reportedVersion(ctx, next); err != nil || v != version {
 		os.Remove(next)
 		return fmt.Errorf("%w: it reports %q (%v)", errWrongVersion, v, err)
 	}
@@ -95,6 +94,21 @@ func (u *AgentUpdater) Upgrade(ctx context.Context, version string, build *deplo
 	}
 	u.Logger.Info("upgrade swapped in", "from", u.version, "to", version, "watchdog", confirmWithin)
 	return syncDir(filepath.Dir(u.bin))
+}
+
+func reportedVersion(ctx context.Context, build string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	for {
+		out, err := exec.CommandContext(ctx, build, "version").Output()
+		// A process forked while the build was being written holds it open until
+		// it execs: https://github.com/golang/go/issues/22315
+		if errors.Is(err, syscall.ETXTBSY) && ctx.Err() == nil {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		return strings.TrimSpace(string(out)), err
+	}
 }
 
 var errWrongVersion = deploykit.Errorf(deploykit.EINVALID, "The new build doesn't report the version it was sent as.")
