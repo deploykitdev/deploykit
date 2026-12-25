@@ -156,7 +156,7 @@ func TestPasswordLogin_LogIn_ErrUserDeleted(t *testing.T) {
 	db := sqlitetest.MustOpenDB(t)
 	hasher := &argon2.Hasher{Memory: 64, Time: 1, Threads: 1}
 	sessions := goneSessions{sqlite.NewSessionService(db)}
-	l := deploykit.NewPasswordLogin(sqlite.NewUserService(db), sqlite.NewPasswordService(db), sessions, hasher, inmem.NewRateLimiter())
+	l := deploykit.NewPasswordLogin(sqlite.NewUserService(db), sqlite.NewPasswordService(db), sessions, hasher, newStoppedRateLimiter())
 	ctx := context.Background()
 	mustCreateUserWithPassword(t, ctx, l, db, "jo@example.com", "correct horse battery staple")
 
@@ -181,7 +181,7 @@ func TestPasswordLogin_LogIn_ErrPasswordChanged(t *testing.T) {
 	db := sqlitetest.MustOpenDB(t)
 	hasher := &hookHasher{PasswordHasher: &argon2.Hasher{Memory: 64, Time: 1, Threads: 1}}
 	sessions := &tokenSessions{SessionService: sqlite.NewSessionService(db)}
-	l := deploykit.NewPasswordLogin(sqlite.NewUserService(db), sqlite.NewPasswordService(db), sessions, hasher, inmem.NewRateLimiter())
+	l := deploykit.NewPasswordLogin(sqlite.NewUserService(db), sqlite.NewPasswordService(db), sessions, hasher, newStoppedRateLimiter())
 	ctx := context.Background()
 	mustCreateUserWithPassword(t, ctx, l, db, "jo@example.com", right)
 	owner, ownerToken := mustLogIn(t, l, "jo@example.com", right)
@@ -686,7 +686,7 @@ func newPasswordLogin(tb testing.TB) (*deploykit.PasswordLogin, *sqlite.DB, *cou
 	tb.Helper()
 	db := sqlitetest.MustOpenDB(tb)
 	hasher := &countingHasher{PasswordHasher: &argon2.Hasher{Memory: 64, Time: 1, Threads: 1}}
-	l := deploykit.NewPasswordLogin(sqlite.NewUserService(db), sqlite.NewPasswordService(db), sqlite.NewSessionService(db), hasher, inmem.NewRateLimiter())
+	l := deploykit.NewPasswordLogin(sqlite.NewUserService(db), sqlite.NewPasswordService(db), sqlite.NewSessionService(db), hasher, newStoppedRateLimiter())
 	return l, db, hasher
 }
 
@@ -714,4 +714,11 @@ func mustLogIn(tb testing.TB, l *deploykit.PasswordLogin, email, password string
 		tb.Fatal(err)
 	}
 	return session, token
+}
+
+func newStoppedRateLimiter() *inmem.RateLimiter {
+	now := time.Now()
+	limiter := inmem.NewRateLimiter()
+	limiter.Now = func() time.Time { return now }
+	return limiter
 }

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/deploykitdev/deploykit"
@@ -304,61 +305,63 @@ func TestClouds_CreateServer(t *testing.T) {
 	t.Parallel()
 
 	t.Run("OK", func(t *testing.T) {
-		conn := newTestConnection()
-		ticks := make(chan struct{}, 10)
-		var stored *deploykit.Server
-		servers := &mock.ServerService{
-			FindServersInProgressFn: func(ctx context.Context) ([]*deploykit.Server, error) {
-				ticks <- struct{}{}
-				return nil, nil
-			},
-		}
-		agents := &mock.AgentService{
-			CreateServerFn: func(ctx context.Context, orgID deploykit.OrganizationID, server *deploykit.Server) error {
-				if orgID != conn.OrganizationID {
-					t.Fatalf("orgID=%v, want %v", orgID, conn.OrganizationID)
-				}
-				stored = server
-				return nil
-			},
-		}
-		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(optionsCloud())), findingConnection(conn), servers, agents)
-		c.PollInterval = time.Hour
-		mustOpenClouds(t, c)
-		mustReceive(t, ticks, "the first tick")
+		synctest.Test(t, func(t *testing.T) {
+			conn := newTestConnection()
+			ticks := make(chan struct{}, 10)
+			var stored *deploykit.Server
+			servers := &mock.ServerService{
+				FindServersInProgressFn: func(ctx context.Context) ([]*deploykit.Server, error) {
+					ticks <- struct{}{}
+					return nil, nil
+				},
+			}
+			agents := &mock.AgentService{
+				CreateServerFn: func(ctx context.Context, orgID deploykit.OrganizationID, server *deploykit.Server) error {
+					if orgID != conn.OrganizationID {
+						t.Fatalf("orgID=%v, want %v", orgID, conn.OrganizationID)
+					}
+					stored = server
+					return nil
+				},
+			}
+			c := deploykit.NewClouds(deploykit.NewProviders(testProvider(optionsCloud())), findingConnection(conn), servers, agents)
+			c.PollInterval = time.Hour
+			mustOpenClouds(t, c)
+			mustReceive(t, ticks, "the first tick")
 
-		server := &deploykit.Server{
-			ConnectionID: conn.ID,
-			Name:         "  web-1 ",
-			Region:       "fsn1",
-			Size:         "cx22",
-			Status:       deploykit.ServerRunning,
-			CloudID:      "42",
-			IPv4:         netip.MustParseAddr("192.0.2.1"),
-			IPv6:         netip.MustParseAddr("2001:db8::1"),
-			SSHPort:      2222,
-			ListenPort:   8722,
-			Problem:      deploykit.Errorf(deploykit.EINTERNAL, "Internal error."),
-		}
-		if err := c.CreateServer(context.Background(), conn.OrganizationID, server); err != nil {
-			t.Fatal(err)
-		}
-		if stored != server {
-			t.Fatal("server not stored")
-		}
-		if got, want := stored.Name, "web-1"; got != want {
-			t.Fatalf("Name=%q, want %q", got, want)
-		}
-		if got, want := stored.Status, deploykit.ServerCreating; got != want {
-			t.Fatalf("Status=%q, want %q", got, want)
-		}
-		if stored.CloudID != "" || stored.IPv4.IsValid() || stored.IPv6.IsValid() || stored.Problem != nil {
-			t.Fatalf("cloud fields not cleared: CloudID=%q IPv4=%v IPv6=%v Problem=%v", stored.CloudID, stored.IPv4, stored.IPv6, stored.Problem)
-		}
-		if stored.SSHPort != 22 || stored.ListenPort != 0 {
-			t.Fatalf("SSHPort=%d ListenPort=%d, want 22 and 0", stored.SSHPort, stored.ListenPort)
-		}
-		mustReceive(t, ticks, "a tick woken by the new server")
+			server := &deploykit.Server{
+				ConnectionID: conn.ID,
+				Name:         "  web-1 ",
+				Region:       "fsn1",
+				Size:         "cx22",
+				Status:       deploykit.ServerRunning,
+				CloudID:      "42",
+				IPv4:         netip.MustParseAddr("192.0.2.1"),
+				IPv6:         netip.MustParseAddr("2001:db8::1"),
+				SSHPort:      2222,
+				ListenPort:   8722,
+				Problem:      deploykit.Errorf(deploykit.EINTERNAL, "Internal error."),
+			}
+			if err := c.CreateServer(context.Background(), conn.OrganizationID, server); err != nil {
+				t.Fatal(err)
+			}
+			if stored != server {
+				t.Fatal("server not stored")
+			}
+			if got, want := stored.Name, "web-1"; got != want {
+				t.Fatalf("Name=%q, want %q", got, want)
+			}
+			if got, want := stored.Status, deploykit.ServerCreating; got != want {
+				t.Fatalf("Status=%q, want %q", got, want)
+			}
+			if stored.CloudID != "" || stored.IPv4.IsValid() || stored.IPv6.IsValid() || stored.Problem != nil {
+				t.Fatalf("cloud fields not cleared: CloudID=%q IPv4=%v IPv6=%v Problem=%v", stored.CloudID, stored.IPv4, stored.IPv6, stored.Problem)
+			}
+			if stored.SSHPort != 22 || stored.ListenPort != 0 {
+				t.Fatalf("SSHPort=%d ListenPort=%d, want 22 and 0", stored.SSHPort, stored.ListenPort)
+			}
+			mustReceive(t, ticks, "a tick woken by the new server")
+		})
 	})
 
 	t.Run("OKBrought", func(t *testing.T) {
@@ -483,39 +486,41 @@ func TestClouds_DeleteServer(t *testing.T) {
 	t.Parallel()
 
 	t.Run("OK", func(t *testing.T) {
-		conn := newTestConnection()
-		server := newTestServer(conn, deploykit.ServerRunning)
-		ticks := make(chan struct{}, 10)
-		servers := &mock.ServerService{
-			FindServersInProgressFn: func(ctx context.Context) ([]*deploykit.Server, error) {
-				ticks <- struct{}{}
-				return nil, nil
-			},
-			UpdateServerFn: func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, upd deploykit.ServerUpdate) (*deploykit.Server, error) {
-				if orgID != conn.OrganizationID || id != server.ID {
-					t.Fatalf("UpdateServer(%v, %v), want (%v, %v)", orgID, id, conn.OrganizationID, server.ID)
-				}
-				if upd.Status == nil || *upd.Status != deploykit.ServerDeleting {
-					t.Fatalf("Status=%v, want deleting", upd.Status)
-				}
-				s := *server
-				s.Status = deploykit.ServerDeleting
-				return &s, nil
-			},
-		}
-		c := deploykit.NewClouds(deploykit.NewProviders(), &mock.ConnectionService{}, servers, nil)
-		c.PollInterval = time.Hour
-		mustOpenClouds(t, c)
-		mustReceive(t, ticks, "the first tick")
+		synctest.Test(t, func(t *testing.T) {
+			conn := newTestConnection()
+			server := newTestServer(conn, deploykit.ServerRunning)
+			ticks := make(chan struct{}, 10)
+			servers := &mock.ServerService{
+				FindServersInProgressFn: func(ctx context.Context) ([]*deploykit.Server, error) {
+					ticks <- struct{}{}
+					return nil, nil
+				},
+				UpdateServerFn: func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, upd deploykit.ServerUpdate) (*deploykit.Server, error) {
+					if orgID != conn.OrganizationID || id != server.ID {
+						t.Fatalf("UpdateServer(%v, %v), want (%v, %v)", orgID, id, conn.OrganizationID, server.ID)
+					}
+					if upd.Status == nil || *upd.Status != deploykit.ServerDeleting {
+						t.Fatalf("Status=%v, want deleting", upd.Status)
+					}
+					s := *server
+					s.Status = deploykit.ServerDeleting
+					return &s, nil
+				},
+			}
+			c := deploykit.NewClouds(deploykit.NewProviders(), &mock.ConnectionService{}, servers, nil)
+			c.PollInterval = time.Hour
+			mustOpenClouds(t, c)
+			mustReceive(t, ticks, "the first tick")
 
-		got, err := c.DeleteServer(context.Background(), conn.OrganizationID, server.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got, want := got.Status, deploykit.ServerDeleting; got != want {
-			t.Fatalf("Status=%q, want %q", got, want)
-		}
-		mustReceive(t, ticks, "a tick woken by the deletion")
+			got, err := c.DeleteServer(context.Background(), conn.OrganizationID, server.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := got.Status, deploykit.ServerDeleting; got != want {
+				t.Fatalf("Status=%q, want %q", got, want)
+			}
+			mustReceive(t, ticks, "a tick woken by the deletion")
+		})
 	})
 
 	t.Run("ErrRefused", func(t *testing.T) {
@@ -605,288 +610,314 @@ func TestClouds_Worker(t *testing.T) {
 	t.Parallel()
 
 	t.Run("Creates", func(t *testing.T) {
-		w := newWorker(t)
-		s := newTestServer(w.conn, deploykit.ServerCreating)
-		s.CreatedAt = w.clock.now()
-		s.JoinNonce = []byte("nonce")
-		w.servers.put(s)
-		w.agents.InstallFn = func(server *deploykit.Server, url string) (*deploykit.AgentInstall, error) {
-			if server.ID != s.ID || url != "" {
-				t.Errorf("Install(%v, %q), want (%v, \"\")", server.ID, url, s.ID)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := newTestServer(w.conn, deploykit.ServerCreating)
+			s.CreatedAt = w.clock.now()
+			s.JoinNonce = []byte("nonce")
+			w.servers.put(s)
+			w.agents.InstallFn = func(server *deploykit.Server, url string) (*deploykit.AgentInstall, error) {
+				if server.ID != s.ID || url != "" {
+					t.Errorf("Install(%v, %q), want (%v, \"\")", server.ID, url, s.ID)
+				}
+				return &deploykit.AgentInstall{CloudInit: "#cloud-config\n", RootKey: "ssh-ed25519 AAAA"}, nil
 			}
-			return &deploykit.AgentInstall{CloudInit: "#cloud-config\n", RootKey: "ssh-ed25519 AAAA"}, nil
-		}
-		var req deploykit.ServerRequest
-		var mu sync.Mutex
-		var made *deploykit.CloudServer
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			if made == nil {
-				return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+			var req deploykit.ServerRequest
+			var mu sync.Mutex
+			var made *deploykit.CloudServer
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				if made == nil {
+					return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+				}
+				return made, nil
 			}
-			return made, nil
-		}
-		w.cloud.CreateServerFn = func(ctx context.Context, r deploykit.ServerRequest) (*deploykit.CloudServer, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			req = r
-			made = &deploykit.CloudServer{CloudID: "42", IPv4: netip.MustParseAddr("192.0.2.1"), IPv6: netip.MustParseAddr("2001:db8::1")}
-			return made, nil
-		}
-		w.open(t)
+			w.cloud.CreateServerFn = func(ctx context.Context, r deploykit.ServerRequest) (*deploykit.CloudServer, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				req = r
+				made = &deploykit.CloudServer{CloudID: "42", IPv4: netip.MustParseAddr("192.0.2.1"), IPv6: netip.MustParseAddr("2001:db8::1")}
+				return made, nil
+			}
+			w.open(t)
 
-		got := w.servers.waitFor(t, s.ID, "started", hasStatus(deploykit.ServerStarting))
-		if got.CloudID != "42" || got.IPv4 != netip.MustParseAddr("192.0.2.1") || got.IPv6 != netip.MustParseAddr("2001:db8::1") {
-			t.Fatalf("CloudID=%q IPv4=%v IPv6=%v, want the provider's", got.CloudID, got.IPv4, got.IPv6)
-		}
-		w.close(t)
-		if want := (deploykit.ServerRequest{ID: s.ID, Name: s.Name, Region: s.Region, Size: s.Size, UserData: "#cloud-config\n", RootKey: "ssh-ed25519 AAAA"}); req != want {
-			t.Fatalf("request=%+v, want %+v", req, want)
-		}
-		w.mustLogNothing(t)
+			got := w.servers.waitFor(t, s.ID, "started", hasStatus(deploykit.ServerStarting))
+			if got.CloudID != "42" || got.IPv4 != netip.MustParseAddr("192.0.2.1") || got.IPv6 != netip.MustParseAddr("2001:db8::1") {
+				t.Fatalf("CloudID=%q IPv4=%v IPv6=%v, want the provider's", got.CloudID, got.IPv4, got.IPv6)
+			}
+			w.close()
+			if want := (deploykit.ServerRequest{ID: s.ID, Name: s.Name, Region: s.Region, Size: s.Size, UserData: "#cloud-config\n", RootKey: "ssh-ed25519 AAAA"}); req != want {
+				t.Fatalf("request=%+v, want %+v", req, want)
+			}
+			w.mustLogNothing(t)
+		})
 	})
 
 	t.Run("CreatesWithoutJoin", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerCreating)
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
-		}
-		var userData atomic.Value
-		w.cloud.CreateServerFn = func(ctx context.Context, r deploykit.ServerRequest) (*deploykit.CloudServer, error) {
-			userData.Store(r.UserData)
-			return &deploykit.CloudServer{CloudID: "42", Running: true}, nil
-		}
-		w.open(t)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerCreating)
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+			}
+			var userData atomic.Value
+			w.cloud.CreateServerFn = func(ctx context.Context, r deploykit.ServerRequest) (*deploykit.CloudServer, error) {
+				userData.Store(r.UserData)
+				return &deploykit.CloudServer{CloudID: "42", Running: true}, nil
+			}
+			w.open(t)
 
-		w.servers.waitFor(t, s.ID, "running", hasStatus(deploykit.ServerRunning))
-		w.close(t)
-		if got := userData.Load(); got != "" {
-			t.Fatalf("UserData=%q, want none", got)
-		}
-		w.mustLogNothing(t)
+			w.servers.waitFor(t, s.ID, "running", hasStatus(deploykit.ServerRunning))
+			w.close()
+			if got := userData.Load(); got != "" {
+				t.Fatalf("UserData=%q, want none", got)
+			}
+			w.mustLogNothing(t)
+		})
 	})
 
 	t.Run("ReadyIfConnected", func(t *testing.T) {
-		w := newWorker(t)
-		s := newTestServer(w.conn, deploykit.ServerStarting)
-		s.ConnectedAt = w.clock.now()
-		w.servers.put(s)
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			return &deploykit.CloudServer{CloudID: "42", Running: true}, nil
-		}
-		w.open(t)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := newTestServer(w.conn, deploykit.ServerStarting)
+			s.ConnectedAt = w.clock.now()
+			w.servers.put(s)
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				return &deploykit.CloudServer{CloudID: "42", Running: true}, nil
+			}
+			w.open(t)
 
-		w.servers.waitFor(t, s.ID, "ready", hasStatus(deploykit.ServerReady))
-		w.close(t)
-		w.mustLogNothing(t)
+			w.servers.waitFor(t, s.ID, "ready", hasStatus(deploykit.ServerReady))
+			w.close()
+			w.mustLogNothing(t)
+		})
 	})
 
 	t.Run("ReadyIfConnectedMeanwhile", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerCreating)
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
-		}
-		w.cloud.CreateServerFn = func(ctx context.Context, r deploykit.ServerRequest) (*deploykit.CloudServer, error) {
-			now := w.clock.now()
-			if _, err := w.servers.UpdateServer(ctx, s.OrganizationID, s.ID, deploykit.ServerUpdate{ConnectedAt: &now}); err != nil {
-				t.Error(err)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerCreating)
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
 			}
-			return &deploykit.CloudServer{CloudID: "42", Running: true}, nil
-		}
-		w.open(t)
+			w.cloud.CreateServerFn = func(ctx context.Context, r deploykit.ServerRequest) (*deploykit.CloudServer, error) {
+				now := w.clock.now()
+				if _, err := w.servers.UpdateServer(ctx, s.OrganizationID, s.ID, deploykit.ServerUpdate{ConnectedAt: &now}); err != nil {
+					t.Error(err)
+				}
+				return &deploykit.CloudServer{CloudID: "42", Running: true}, nil
+			}
+			w.open(t)
 
-		w.servers.waitFor(t, s.ID, "ready", hasStatus(deploykit.ServerReady))
-		w.close(t)
-		w.mustLogNothing(t)
+			w.servers.waitFor(t, s.ID, "ready", hasStatus(deploykit.ServerReady))
+			w.close()
+			w.mustLogNothing(t)
+		})
 	})
 
 	t.Run("RunsWithoutAgent", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerStarting)
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			return &deploykit.CloudServer{CloudID: "42", Running: true}, nil
-		}
-		w.open(t)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerStarting)
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				return &deploykit.CloudServer{CloudID: "42", Running: true}, nil
+			}
+			w.open(t)
 
-		w.servers.waitFor(t, s.ID, "running", hasStatus(deploykit.ServerRunning))
-		w.clock.add(24 * time.Hour)
-		n := w.servers.ticks()
-		w.servers.waitTicks(t, n+3)
-		w.close(t)
-		if got, _ := w.servers.get(s.ID); got.Status != deploykit.ServerRunning {
-			t.Fatalf("Status=%q, want %q", got.Status, deploykit.ServerRunning)
-		}
-		w.mustLogNothing(t)
+			w.servers.waitFor(t, s.ID, "running", hasStatus(deploykit.ServerRunning))
+			w.clock.add(24 * time.Hour)
+			n := w.servers.ticks()
+			w.servers.waitTicks(t, n+3)
+			w.close()
+			if got, _ := w.servers.get(s.ID); got.Status != deploykit.ServerRunning {
+				t.Fatalf("Status=%q, want %q", got.Status, deploykit.ServerRunning)
+			}
+			w.mustLogNothing(t)
+		})
 	})
 
 	t.Run("ResumesConflict", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerCreating)
-		var mu sync.Mutex
-		looks := 0
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			if looks++; looks == 1 {
-				return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerCreating)
+			var mu sync.Mutex
+			looks := 0
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				if looks++; looks == 1 {
+					return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+				}
+				return &deploykit.CloudServer{CloudID: "42"}, nil
 			}
-			return &deploykit.CloudServer{CloudID: "42"}, nil
-		}
-		w.cloud.CreateServerFn = func(ctx context.Context, r deploykit.ServerRequest) (*deploykit.CloudServer, error) {
-			return nil, deploykit.Errorf(deploykit.ECONFLICT, "Hetzner already has a server made for this one.")
-		}
-		w.open(t)
+			w.cloud.CreateServerFn = func(ctx context.Context, r deploykit.ServerRequest) (*deploykit.CloudServer, error) {
+				return nil, deploykit.Errorf(deploykit.ECONFLICT, "Hetzner already has a server made for this one.")
+			}
+			w.open(t)
 
-		got := w.servers.waitFor(t, s.ID, "started", hasStatus(deploykit.ServerStarting))
-		if got.CloudID != "42" {
-			t.Fatalf("CloudID=%q, want 42", got.CloudID)
-		}
-		w.close(t)
+			got := w.servers.waitFor(t, s.ID, "started", hasStatus(deploykit.ServerStarting))
+			if got.CloudID != "42" {
+				t.Fatalf("CloudID=%q, want 42", got.CloudID)
+			}
+			w.close()
+		})
 	})
 
 	t.Run("FailsConflict", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerCreating)
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
-		}
-		w.cloud.CreateServerFn = func(ctx context.Context, r deploykit.ServerRequest) (*deploykit.CloudServer, error) {
-			return nil, deploykit.Errorf(deploykit.ECONFLICT, "The Hetzner project already has a server with this name.")
-		}
-		w.open(t)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerCreating)
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+			}
+			w.cloud.CreateServerFn = func(ctx context.Context, r deploykit.ServerRequest) (*deploykit.CloudServer, error) {
+				return nil, deploykit.Errorf(deploykit.ECONFLICT, "The Hetzner project already has a server with this name.")
+			}
+			w.open(t)
 
-		got := w.servers.waitFor(t, s.ID, "failed", hasStatus(deploykit.ServerFailed))
-		if got.Problem == nil || got.Problem.Code != deploykit.ECONFLICT {
-			t.Fatalf("Problem=%v, want the provider's conflict", got.Problem)
-		}
-		w.close(t)
+			got := w.servers.waitFor(t, s.ID, "failed", hasStatus(deploykit.ServerFailed))
+			if got.Problem == nil || got.Problem.Code != deploykit.ECONFLICT {
+				t.Fatalf("Problem=%v, want the provider's conflict", got.Problem)
+			}
+			w.close()
+		})
 	})
 
 	t.Run("ResumesCreated", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerCreating)
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			return &deploykit.CloudServer{CloudID: "42", Running: true}, nil
-		}
-		w.open(t)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerCreating)
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				return &deploykit.CloudServer{CloudID: "42", Running: true}, nil
+			}
+			w.open(t)
 
-		got := w.servers.waitFor(t, s.ID, "running", hasStatus(deploykit.ServerRunning))
-		if got, want := got.CloudID, "42"; got != want {
-			t.Fatalf("CloudID=%q, want %q", got, want)
-		}
-		w.close(t)
-		w.mustLogNothing(t)
+			got := w.servers.waitFor(t, s.ID, "running", hasStatus(deploykit.ServerRunning))
+			if got, want := got.CloudID, "42"; got != want {
+				t.Fatalf("CloudID=%q, want %q", got, want)
+			}
+			w.close()
+			w.mustLogNothing(t)
+		})
 	})
 
 	t.Run("Runs", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerStarting)
-		var running atomic.Bool
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			return &deploykit.CloudServer{CloudID: "42", Running: running.Load(), IPv4: netip.MustParseAddr("192.0.2.1")}, nil
-		}
-		w.open(t)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerStarting)
+			var running atomic.Bool
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				return &deploykit.CloudServer{CloudID: "42", Running: running.Load(), IPv4: netip.MustParseAddr("192.0.2.1")}, nil
+			}
+			w.open(t)
 
-		w.servers.waitTicks(t, 3)
-		if got, _ := w.servers.get(s.ID); got.Status != deploykit.ServerStarting {
-			t.Fatalf("Status=%q while not running, want %q", got.Status, deploykit.ServerStarting)
-		}
-		running.Store(true)
-		got := w.servers.waitFor(t, s.ID, "running", hasStatus(deploykit.ServerRunning))
-		if got, want := got.IPv4, netip.MustParseAddr("192.0.2.1"); got != want {
-			t.Fatalf("IPv4=%v, want %v", got, want)
-		}
-		w.close(t)
-		w.mustLogNothing(t)
+			w.servers.waitTicks(t, 3)
+			if got, _ := w.servers.get(s.ID); got.Status != deploykit.ServerStarting {
+				t.Fatalf("Status=%q while not running, want %q", got.Status, deploykit.ServerStarting)
+			}
+			running.Store(true)
+			got := w.servers.waitFor(t, s.ID, "running", hasStatus(deploykit.ServerRunning))
+			if got, want := got.IPv4, netip.MustParseAddr("192.0.2.1"); got != want {
+				t.Fatalf("IPv4=%v, want %v", got, want)
+			}
+			w.close()
+			w.mustLogNothing(t)
+		})
 	})
 
 	t.Run("FailsStartTimeout", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerStarting)
-		w.clock.add(w.clouds.StartTimeout + time.Second)
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			return &deploykit.CloudServer{CloudID: "42"}, nil
-		}
-		w.open(t)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerStarting)
+			w.clock.add(w.clouds.StartTimeout + time.Second)
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				return &deploykit.CloudServer{CloudID: "42"}, nil
+			}
+			w.open(t)
 
-		got := w.servers.waitFor(t, s.ID, "failed", hasStatus(deploykit.ServerFailed))
-		mustProblem(t, got, deploykit.EINTERNAL, "The server didn't start in time.")
+			got := w.servers.waitFor(t, s.ID, "failed", hasStatus(deploykit.ServerFailed))
+			mustProblem(t, got, deploykit.EINTERNAL, "The server didn't start in time.")
+		})
 	})
 
 	t.Run("FailsGoneAtProvider", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerStarting)
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
-		}
-		w.open(t)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerStarting)
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+			}
+			w.open(t)
 
-		got := w.servers.waitFor(t, s.ID, "failed", hasStatus(deploykit.ServerFailed))
-		mustProblem(t, got, deploykit.ENOTFOUND, "The server was deleted at the provider.")
+			got := w.servers.waitFor(t, s.ID, "failed", hasStatus(deploykit.ServerFailed))
+			mustProblem(t, got, deploykit.ENOTFOUND, "The server was deleted at the provider.")
+		})
 	})
 
 	t.Run("FailsRefused", func(t *testing.T) {
 		for _, code := range []string{deploykit.EINVALID, deploykit.EFORBIDDEN} {
 			t.Run(code, func(t *testing.T) {
-				w := newWorker(t)
-				s := w.add(deploykit.ServerCreating)
-				w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-					return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
-				}
-				w.cloud.CreateServerFn = func(ctx context.Context, req deploykit.ServerRequest) (*deploykit.CloudServer, error) {
-					return nil, deploykit.Errorf(code, "The provider has no more of this size.")
-				}
-				w.open(t)
+				synctest.Test(t, func(t *testing.T) {
+					w := newWorker(t)
+					s := w.add(deploykit.ServerCreating)
+					w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+						return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+					}
+					w.cloud.CreateServerFn = func(ctx context.Context, req deploykit.ServerRequest) (*deploykit.CloudServer, error) {
+						return nil, deploykit.Errorf(code, "The provider has no more of this size.")
+					}
+					w.open(t)
 
-				got := w.servers.waitFor(t, s.ID, "failed", hasStatus(deploykit.ServerFailed))
-				mustProblem(t, got, code, "The provider has no more of this size.")
+					got := w.servers.waitFor(t, s.ID, "failed", hasStatus(deploykit.ServerFailed))
+					mustProblem(t, got, code, "The provider has no more of this size.")
+				})
 			})
 		}
 	})
 
 	t.Run("RetriesUntilStartTimeout", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerCreating)
-		var creates atomic.Int64
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
-		}
-		w.cloud.CreateServerFn = func(ctx context.Context, req deploykit.ServerRequest) (*deploykit.CloudServer, error) {
-			creates.Add(1)
-			return nil, errors.New("connection reset by peer")
-		}
-		w.open(t)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerCreating)
+			var creates atomic.Int64
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+			}
+			w.cloud.CreateServerFn = func(ctx context.Context, req deploykit.ServerRequest) (*deploykit.CloudServer, error) {
+				creates.Add(1)
+				return nil, errors.New("connection reset by peer")
+			}
+			w.open(t)
 
-		start := w.clock.now()
-		got := w.servers.waitFor(t, s.ID, "retried", hasAttempts(1))
-		if got.Status != deploykit.ServerCreating || !got.NextAttemptAt.Equal(start.Add(5*time.Second)) {
-			t.Fatalf("Status=%q NextAttemptAt=%v, want creating in 5s", got.Status, got.NextAttemptAt)
-		}
-		ticks := w.servers.ticks()
-		w.servers.waitTicks(t, ticks+3)
-		if n := creates.Load(); n != 1 {
-			t.Fatalf("%d attempts before the next is due, want 1", n)
-		}
+			start := w.clock.now()
+			got := w.servers.waitFor(t, s.ID, "retried", hasAttempts(1))
+			if got.Status != deploykit.ServerCreating || !got.NextAttemptAt.Equal(start.Add(5*time.Second)) {
+				t.Fatalf("Status=%q NextAttemptAt=%v, want creating in 5s", got.Status, got.NextAttemptAt)
+			}
+			ticks := w.servers.ticks()
+			w.servers.waitTicks(t, ticks+3)
+			if n := creates.Load(); n != 1 {
+				t.Fatalf("%d attempts before the next is due, want 1", n)
+			}
 
-		w.clock.add(5 * time.Second)
-		got = w.servers.waitFor(t, s.ID, "retried again", hasAttempts(2))
-		if want := start.Add(5*time.Second + 10*time.Second); !got.NextAttemptAt.Equal(want) {
-			t.Fatalf("NextAttemptAt=%v, want %v: the wait doubles", got.NextAttemptAt, want)
-		}
+			w.clock.add(5 * time.Second)
+			got = w.servers.waitFor(t, s.ID, "retried again", hasAttempts(2))
+			if want := start.Add(5*time.Second + 10*time.Second); !got.NextAttemptAt.Equal(want) {
+				t.Fatalf("NextAttemptAt=%v, want %v: the wait doubles", got.NextAttemptAt, want)
+			}
 
-		w.clock.add(w.clouds.StartTimeout)
-		got = w.servers.waitFor(t, s.ID, "failed", hasStatus(deploykit.ServerFailed))
-		mustProblem(t, got, deploykit.EINTERNAL, "The server didn't start in time.")
-		if got.Attempts != 0 || !got.NextAttemptAt.IsZero() {
-			t.Fatalf("Attempts=%d NextAttemptAt=%v once failed, want reset", got.Attempts, got.NextAttemptAt)
-		}
-		w.close(t)
-		if !strings.Contains(w.log.String(), "connection reset by peer") {
-			t.Fatalf("log=%q, want the transient error", w.log.String())
-		}
+			w.clock.add(w.clouds.StartTimeout)
+			got = w.servers.waitFor(t, s.ID, "failed", hasStatus(deploykit.ServerFailed))
+			mustProblem(t, got, deploykit.EINTERNAL, "The server didn't start in time.")
+			if got.Attempts != 0 || !got.NextAttemptAt.IsZero() {
+				t.Fatalf("Attempts=%d NextAttemptAt=%v once failed, want reset", got.Attempts, got.NextAttemptAt)
+			}
+			w.close()
+			if !strings.Contains(w.log.String(), "connection reset by peer") {
+				t.Fatalf("log=%q, want the transient error", w.log.String())
+			}
+		})
 	})
 
 	t.Run("RetriesAfterProvider", func(t *testing.T) {
@@ -899,274 +930,296 @@ func TestClouds_Worker(t *testing.T) {
 			{"Capped", time.Hour, 5 * time.Minute},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
-				w := newWorker(t)
-				s := w.add(deploykit.ServerStarting)
-				w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-					return nil, deploykit.TooManyRequests(tt.retryAfter)
-				}
-				w.open(t)
+				synctest.Test(t, func(t *testing.T) {
+					w := newWorker(t)
+					s := w.add(deploykit.ServerStarting)
+					w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+						return nil, deploykit.TooManyRequests(tt.retryAfter)
+					}
+					w.open(t)
 
-				got := w.servers.waitFor(t, s.ID, "retried", hasAttempts(1))
-				if want := w.clock.now().Add(tt.want); !got.NextAttemptAt.Equal(want) {
-					t.Fatalf("NextAttemptAt=%v, want %v", got.NextAttemptAt, want)
-				}
-				w.close(t)
+					got := w.servers.waitFor(t, s.ID, "retried", hasAttempts(1))
+					if want := w.clock.now().Add(tt.want); !got.NextAttemptAt.Equal(want) {
+						t.Fatalf("NextAttemptAt=%v, want %v", got.NextAttemptAt, want)
+					}
+					w.close()
+				})
 			})
 		}
 	})
 
 	t.Run("DeletesAtOnceWhileWaiting", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerCreating)
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			return nil, errors.New("connection reset by peer")
-		}
-		var deleted atomic.Bool
-		w.cloud.DeleteServerFn = func(ctx context.Context, id deploykit.ServerID) error {
-			deleted.Store(true)
-			return nil
-		}
-		w.open(t)
-		w.servers.waitFor(t, s.ID, "retried", hasAttempts(1))
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerCreating)
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				return nil, errors.New("connection reset by peer")
+			}
+			var deleted atomic.Bool
+			w.cloud.DeleteServerFn = func(ctx context.Context, id deploykit.ServerID) error {
+				deleted.Store(true)
+				return nil
+			}
+			w.open(t)
+			w.servers.waitFor(t, s.ID, "retried", hasAttempts(1))
 
-		if _, err := w.clouds.DeleteServer(context.Background(), s.OrganizationID, s.ID); err != nil {
-			t.Fatal(err)
-		}
-		w.servers.waitFor(t, s.ID, "forgotten", forgotten)
-		if !deleted.Load() {
-			t.Fatal("not deleted at the provider")
-		}
-		w.close(t)
+			if _, err := w.clouds.DeleteServer(context.Background(), s.OrganizationID, s.ID); err != nil {
+				t.Fatal(err)
+			}
+			w.servers.waitFor(t, s.ID, "forgotten", forgotten)
+			if !deleted.Load() {
+				t.Fatal("not deleted at the provider")
+			}
+			w.close()
+		})
 	})
 
 	t.Run("MaxSteps", func(t *testing.T) {
-		w := newWorker(t)
-		w.clouds.MaxSteps = 1
-		first := w.add(deploykit.ServerCreating)
-		second := w.add(deploykit.ServerCreating)
-		var running, most atomic.Int64
-		release := make(chan struct{})
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			if n := running.Add(1); n > most.Load() {
-				most.Store(n)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			w.clouds.MaxSteps = 1
+			first := w.add(deploykit.ServerCreating)
+			second := w.add(deploykit.ServerCreating)
+			var running, most atomic.Int64
+			release := make(chan struct{})
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				if n := running.Add(1); n > most.Load() {
+					most.Store(n)
+				}
+				defer running.Add(-1)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				return &deploykit.CloudServer{CloudID: "42", Running: true}, nil
 			}
-			defer running.Add(-1)
-			select {
-			case <-release:
-			case <-ctx.Done():
-			}
-			return &deploykit.CloudServer{CloudID: "42", Running: true}, nil
-		}
-		w.open(t)
+			w.open(t)
 
-		mustWait(t, "a step", func() bool { return running.Load() > 0 })
-		w.servers.waitTicks(t, w.servers.ticks()+3)
-		close(release)
-		w.servers.waitFor(t, first.ID, "running", hasStatus(deploykit.ServerRunning))
-		w.servers.waitFor(t, second.ID, "running", hasStatus(deploykit.ServerRunning))
-		w.close(t)
-		if n := most.Load(); n != 1 {
-			t.Fatalf("%d steps at once, want 1", n)
-		}
+			mustWait(t, "a step", func() bool { return running.Load() > 0 })
+			w.servers.waitTicks(t, w.servers.ticks()+3)
+			close(release)
+			w.servers.waitFor(t, first.ID, "running", hasStatus(deploykit.ServerRunning))
+			w.servers.waitFor(t, second.ID, "running", hasStatus(deploykit.ServerRunning))
+			w.close()
+			if n := most.Load(); n != 1 {
+				t.Fatalf("%d steps at once, want 1", n)
+			}
+		})
 	})
 
 	t.Run("Deletes", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerDeleting)
-		var deleted atomic.Bool
-		w.cloud.DeleteServerFn = func(ctx context.Context, id deploykit.ServerID) error {
-			if id != s.ID {
-				t.Errorf("DeleteServer(%v), want %v", id, s.ID)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerDeleting)
+			var deleted atomic.Bool
+			w.cloud.DeleteServerFn = func(ctx context.Context, id deploykit.ServerID) error {
+				if id != s.ID {
+					t.Errorf("DeleteServer(%v), want %v", id, s.ID)
+				}
+				if _, ok := w.servers.get(id); !ok {
+					t.Error("row forgotten before the server was deleted at the provider")
+				}
+				deleted.Store(true)
+				return nil
 			}
-			if _, ok := w.servers.get(id); !ok {
-				t.Error("row forgotten before the server was deleted at the provider")
-			}
-			deleted.Store(true)
-			return nil
-		}
-		w.open(t)
+			w.open(t)
 
-		w.servers.waitFor(t, s.ID, "forgotten", forgotten)
-		if !deleted.Load() {
-			t.Fatal("not deleted at the provider")
-		}
-		w.close(t)
-		w.mustDisconnected(t, s.ID)
-		w.mustLogNothing(t)
+			w.servers.waitFor(t, s.ID, "forgotten", forgotten)
+			if !deleted.Load() {
+				t.Fatal("not deleted at the provider")
+			}
+			w.close()
+			w.mustDisconnected(t, s.ID)
+			w.mustLogNothing(t)
+		})
 	})
 
 	t.Run("DeletesBroughtWithoutAskingTheProvider", func(t *testing.T) {
-		w := newWorker(t)
-		s := newTestServer(w.conn, deploykit.ServerDeleting)
-		s.ConnectionID, s.Region, s.Size = deploykit.ConnectionID{}, "", ""
-		w.servers.put(s)
-		w.open(t)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := newTestServer(w.conn, deploykit.ServerDeleting)
+			s.ConnectionID, s.Region, s.Size = deploykit.ConnectionID{}, "", ""
+			w.servers.put(s)
+			w.open(t)
 
-		w.servers.waitFor(t, s.ID, "forgotten", forgotten)
-		w.close(t)
-		w.mustDisconnected(t, s.ID)
-		w.mustLogNothing(t)
+			w.servers.waitFor(t, s.ID, "forgotten", forgotten)
+			w.close()
+			w.mustDisconnected(t, s.ID)
+			w.mustLogNothing(t)
+		})
 	})
 
 	t.Run("DeletesGoneAtProvider", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerDeleting)
-		w.cloud.DeleteServerFn = func(ctx context.Context, id deploykit.ServerID) error {
-			return deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
-		}
-		w.open(t)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerDeleting)
+			w.cloud.DeleteServerFn = func(ctx context.Context, id deploykit.ServerID) error {
+				return deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+			}
+			w.open(t)
 
-		w.servers.waitFor(t, s.ID, "forgotten", forgotten)
-		w.close(t)
-		w.mustLogNothing(t)
+			w.servers.waitFor(t, s.ID, "forgotten", forgotten)
+			w.close()
+			w.mustLogNothing(t)
+		})
 	})
 
 	t.Run("FailsDeleteRefused", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerDeleting)
-		w.cloud.DeleteServerFn = func(ctx context.Context, id deploykit.ServerID) error {
-			return deploykit.Errorf(deploykit.ECONFLICT, "The server is protected from deletion.")
-		}
-		w.open(t)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerDeleting)
+			w.cloud.DeleteServerFn = func(ctx context.Context, id deploykit.ServerID) error {
+				return deploykit.Errorf(deploykit.ECONFLICT, "The server is protected from deletion.")
+			}
+			w.open(t)
 
-		got := w.servers.waitFor(t, s.ID, "failed", hasStatus(deploykit.ServerFailed))
-		mustProblem(t, got, deploykit.ECONFLICT, "The server is protected from deletion.")
+			got := w.servers.waitFor(t, s.ID, "failed", hasStatus(deploykit.ServerFailed))
+			mustProblem(t, got, deploykit.ECONFLICT, "The server is protected from deletion.")
+		})
 	})
 
 	// Deleting has no deadline: giving up would leave a server billing at
 	// the provider with no record of it.
 	t.Run("RetriesDeletePastStartTimeout", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerDeleting)
-		w.clock.add(w.clouds.StartTimeout + time.Hour)
-		var deletes atomic.Int64
-		w.cloud.DeleteServerFn = func(ctx context.Context, id deploykit.ServerID) error {
-			deletes.Add(1)
-			return errors.New("connection reset by peer")
-		}
-		w.open(t)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerDeleting)
+			w.clock.add(w.clouds.StartTimeout + time.Hour)
+			var deletes atomic.Int64
+			w.cloud.DeleteServerFn = func(ctx context.Context, id deploykit.ServerID) error {
+				deletes.Add(1)
+				return errors.New("connection reset by peer")
+			}
+			w.open(t)
 
-		for n := range int64(3) {
-			mustWait(t, "another attempt", func() bool { return deletes.Load() > n })
-			w.servers.waitFor(t, s.ID, "retried", hasAttempts(int(n)+1))
-			w.clock.add(w.clouds.MaxRetryDelay)
-		}
-		w.close(t)
-		if got, _ := w.servers.get(s.ID); got.Status != deploykit.ServerDeleting {
-			t.Fatalf("Status=%q, want %q", got.Status, deploykit.ServerDeleting)
-		}
+			for n := range int64(3) {
+				mustWait(t, "another attempt", func() bool { return deletes.Load() > n })
+				w.servers.waitFor(t, s.ID, "retried", hasAttempts(int(n)+1))
+				w.clock.add(w.clouds.MaxRetryDelay)
+			}
+			w.close()
+			if got, _ := w.servers.get(s.ID); got.Status != deploykit.ServerDeleting {
+				t.Fatalf("Status=%q, want %q", got.Status, deploykit.ServerDeleting)
+			}
+		})
 	})
 
 	t.Run("DeletedWhileCreating", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerCreating)
-		entered, proceed := make(chan struct{}, 1), make(chan struct{})
-		var mu sync.Mutex
-		var made *deploykit.CloudServer
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			if made == nil {
-				return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerCreating)
+			entered, proceed := make(chan struct{}, 1), make(chan struct{})
+			var mu sync.Mutex
+			var made *deploykit.CloudServer
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				if made == nil {
+					return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+				}
+				return made, nil
 			}
-			return made, nil
-		}
-		w.cloud.CreateServerFn = func(ctx context.Context, req deploykit.ServerRequest) (*deploykit.CloudServer, error) {
-			signal(entered)
-			select {
-			case <-proceed:
-			case <-ctx.Done():
-				return nil, ctx.Err()
+			w.cloud.CreateServerFn = func(ctx context.Context, req deploykit.ServerRequest) (*deploykit.CloudServer, error) {
+				signal(entered)
+				select {
+				case <-proceed:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				made = &deploykit.CloudServer{CloudID: "42"}
+				return made, nil
 			}
-			mu.Lock()
-			defer mu.Unlock()
-			made = &deploykit.CloudServer{CloudID: "42"}
-			return made, nil
-		}
-		w.cloud.DeleteServerFn = func(ctx context.Context, id deploykit.ServerID) error {
-			mu.Lock()
-			defer mu.Unlock()
-			if made == nil {
-				t.Error("deleted at the provider before it was made there")
+			w.cloud.DeleteServerFn = func(ctx context.Context, id deploykit.ServerID) error {
+				mu.Lock()
+				defer mu.Unlock()
+				if made == nil {
+					t.Error("deleted at the provider before it was made there")
+				}
+				made = nil
+				return nil
 			}
-			made = nil
-			return nil
-		}
-		w.open(t)
+			w.open(t)
 
-		mustReceive(t, entered, "CreateServer")
-		if _, err := w.clouds.DeleteServer(context.Background(), s.OrganizationID, s.ID); err != nil {
-			t.Fatal(err)
-		}
-		close(proceed)
-		w.servers.waitFor(t, s.ID, "forgotten", forgotten)
-		w.close(t)
-		w.mustLogNothing(t)
+			mustReceive(t, entered, "CreateServer")
+			if _, err := w.clouds.DeleteServer(context.Background(), s.OrganizationID, s.ID); err != nil {
+				t.Fatal(err)
+			}
+			close(proceed)
+			w.servers.waitFor(t, s.ID, "forgotten", forgotten)
+			w.close()
+			w.mustLogNothing(t)
+		})
 	})
 
 	t.Run("OneStepPerServer", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerCreating)
-		var finds, creates atomic.Int64
-		entered, proceed := make(chan struct{}, 1), make(chan struct{})
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			if finds.Add(1) == 1 {
-				return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerCreating)
+			var finds, creates atomic.Int64
+			entered, proceed := make(chan struct{}, 1), make(chan struct{})
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				if finds.Add(1) == 1 {
+					return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+				}
+				return &deploykit.CloudServer{CloudID: "42"}, nil
 			}
-			return &deploykit.CloudServer{CloudID: "42"}, nil
-		}
-		w.cloud.CreateServerFn = func(ctx context.Context, req deploykit.ServerRequest) (*deploykit.CloudServer, error) {
-			creates.Add(1)
-			signal(entered)
-			select {
-			case <-proceed:
-			case <-ctx.Done():
-				return nil, ctx.Err()
+			w.cloud.CreateServerFn = func(ctx context.Context, req deploykit.ServerRequest) (*deploykit.CloudServer, error) {
+				creates.Add(1)
+				signal(entered)
+				select {
+				case <-proceed:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				return &deploykit.CloudServer{CloudID: "42"}, nil
 			}
-			return &deploykit.CloudServer{CloudID: "42"}, nil
-		}
-		w.open(t)
+			w.open(t)
 
-		mustReceive(t, entered, "CreateServer")
-		ticks := w.servers.ticks()
-		w.servers.waitTicks(t, ticks+5)
-		if got := finds.Load(); got != 1 {
-			t.Fatalf("FindServer called %d times while CreateServer ran, want 1", got)
-		}
-		close(proceed)
-		w.servers.waitFor(t, s.ID, "started", hasStatus(deploykit.ServerStarting))
-		w.close(t)
-		if got := creates.Load(); got != 1 {
-			t.Fatalf("CreateServer called %d times, want 1", got)
-		}
-		w.mustLogNothing(t)
+			mustReceive(t, entered, "CreateServer")
+			ticks := w.servers.ticks()
+			w.servers.waitTicks(t, ticks+5)
+			if got := finds.Load(); got != 1 {
+				t.Fatalf("FindServer called %d times while CreateServer ran, want 1", got)
+			}
+			close(proceed)
+			w.servers.waitFor(t, s.ID, "started", hasStatus(deploykit.ServerStarting))
+			w.close()
+			if got := creates.Load(); got != 1 {
+				t.Fatalf("CreateServer called %d times, want 1", got)
+			}
+			w.mustLogNothing(t)
+		})
 	})
 
 	t.Run("CloseCancelsSteps", func(t *testing.T) {
-		w := newWorker(t)
-		s := w.add(deploykit.ServerCreating)
-		entered := make(chan struct{})
-		var returned bool
-		w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-			return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
-		}
-		w.cloud.CreateServerFn = func(ctx context.Context, req deploykit.ServerRequest) (*deploykit.CloudServer, error) {
-			close(entered)
-			<-ctx.Done()
-			returned = true // read after Close without a lock: -race reports it unless Close waited
-			return nil, ctx.Err()
-		}
-		w.open(t)
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			s := w.add(deploykit.ServerCreating)
+			entered := make(chan struct{})
+			var returned bool
+			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+			}
+			w.cloud.CreateServerFn = func(ctx context.Context, req deploykit.ServerRequest) (*deploykit.CloudServer, error) {
+				close(entered)
+				<-ctx.Done()
+				returned = true // read after Close without a lock: -race reports it unless Close waited
+				return nil, ctx.Err()
+			}
+			w.open(t)
 
-		mustReceive(t, entered, "CreateServer")
-		w.close(t)
-		if !returned {
-			t.Fatal("Close returned before the step it cancelled")
-		}
-		if got, _ := w.servers.get(s.ID); got.Status != deploykit.ServerCreating {
-			t.Fatalf("Status=%q after Close, want %q to resume", got.Status, deploykit.ServerCreating)
-		}
-		w.mustLogNothing(t)
+			mustReceive(t, entered, "CreateServer")
+			w.close()
+			if !returned {
+				t.Fatal("Close returned before the step it cancelled")
+			}
+			if got, _ := w.servers.get(s.ID); got.Status != deploykit.ServerCreating {
+				t.Fatalf("Status=%q after Close, want %q to resume", got.Status, deploykit.ServerCreating)
+			}
+			w.mustLogNothing(t)
+		})
 	})
 }
 
@@ -1221,14 +1274,9 @@ func (w *worker) open(tb testing.TB) {
 	mustOpenClouds(tb, w.clouds)
 }
 
-func (w *worker) close(tb testing.TB) {
-	tb.Helper()
-	done := make(chan struct{})
-	go func() {
-		w.clouds.Close()
-		close(done)
-	}()
-	mustReceive(tb, done, "Close")
+func (w *worker) close() {
+	synctest.Wait()
+	w.clouds.Close()
 }
 
 func (w *worker) mustDisconnected(tb testing.TB, id deploykit.ServerID) {

@@ -12,7 +12,6 @@ import (
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/argon2"
-	"github.com/deploykitdev/deploykit/inmem"
 	"github.com/deploykitdev/deploykit/internal/sqlitetest"
 	"github.com/deploykitdev/deploykit/sqlite"
 )
@@ -40,7 +39,7 @@ func TestPasswordSignup_SignUp(t *testing.T) {
 		if found.Client != "203.0.113.7" || found.UserAgent != "Firefox" {
 			t.Fatalf("Client=%q UserAgent=%q, want the sign-up's", found.Client, found.UserAgent)
 		}
-		logins := deploykit.NewPasswordLogin(sqlite.NewUserService(db), sqlite.NewPasswordService(db), sqlite.NewSessionService(db), cheapHasher(), inmem.NewRateLimiter())
+		logins := deploykit.NewPasswordLogin(sqlite.NewUserService(db), sqlite.NewPasswordService(db), sqlite.NewSessionService(db), cheapHasher(), newStoppedRateLimiter())
 		if _, _, err := logins.LogIn(ctx, deploykit.LoginAttempt{Email: "jo@example.com", Password: strongPassword}); err != nil {
 			t.Fatalf("log in with the new account: %v", err)
 		}
@@ -163,7 +162,7 @@ func TestPasswordSignup_SignUp(t *testing.T) {
 	t.Run("ErrSetPassword", func(t *testing.T) {
 		db := sqlitetest.MustOpenDB(t)
 		users := sqlite.NewUserService(db)
-		s := deploykit.NewPasswordSignup(users, failingPasswords{sqlite.NewPasswordService(db)}, sqlite.NewOrganizationService(db), sqlite.NewSessionService(db), cheapHasher(), inmem.NewRateLimiter())
+		s := deploykit.NewPasswordSignup(users, failingPasswords{sqlite.NewPasswordService(db)}, sqlite.NewOrganizationService(db), sqlite.NewSessionService(db), cheapHasher(), newStoppedRateLimiter())
 		ctx := context.Background()
 		if _, _, err := s.SignUp(ctx, deploykit.Signup{Name: "Jo", Email: "jo@example.com", Password: strongPassword}); err == nil {
 			t.Fatal("want an error")
@@ -178,7 +177,7 @@ func TestPasswordSignup_SignUp(t *testing.T) {
 	// have nowhere to work.
 	t.Run("ErrCreateOrganization", func(t *testing.T) {
 		db := sqlitetest.MustOpenDB(t)
-		s := deploykit.NewPasswordSignup(sqlite.NewUserService(db), sqlite.NewPasswordService(db), failingOrganizations{sqlite.NewOrganizationService(db)}, sqlite.NewSessionService(db), cheapHasher(), inmem.NewRateLimiter())
+		s := deploykit.NewPasswordSignup(sqlite.NewUserService(db), sqlite.NewPasswordService(db), failingOrganizations{sqlite.NewOrganizationService(db)}, sqlite.NewSessionService(db), cheapHasher(), newStoppedRateLimiter())
 		ctx := context.Background()
 		if _, _, err := s.SignUp(ctx, deploykit.Signup{Name: "Jo", Email: "jo@example.com", Password: strongPassword}); err == nil {
 			t.Fatal("want an error")
@@ -263,7 +262,7 @@ func newPasswordSignup(tb testing.TB) (*deploykit.PasswordSignup, *sqlite.DB, *h
 	tb.Helper()
 	db := sqlitetest.MustOpenDB(tb)
 	hasher := &hashCountingHasher{PasswordHasher: cheapHasher()}
-	s := deploykit.NewPasswordSignup(sqlite.NewUserService(db), sqlite.NewPasswordService(db), sqlite.NewOrganizationService(db), sqlite.NewSessionService(db), hasher, inmem.NewRateLimiter())
+	s := deploykit.NewPasswordSignup(sqlite.NewUserService(db), sqlite.NewPasswordService(db), sqlite.NewOrganizationService(db), sqlite.NewSessionService(db), hasher, newStoppedRateLimiter())
 	return s, db, hasher
 }
 

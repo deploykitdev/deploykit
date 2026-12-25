@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/deploykitdev/deploykit/agentdist"
+	"github.com/deploykitdev/deploykit/inmem"
 	"github.com/deploykitdev/deploykit/internal/sqlitetest"
 )
 
@@ -92,9 +93,9 @@ func startServerLogging(t *testing.T, dataDir string, getenv func(string) string
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		args := append([]string{"deploykit", "serve", "--http", "127.0.0.1:0", "--data", dataDir, "--agent-dist", agentDist, "--catalog-url", unreachableCatalog}, flags...)
-		err := run(ctx, args, getenv, io.Discard, pw)
-		pw.CloseWithError(fmt.Errorf("run returned: %v", err))
+		args := append([]string{"--http", "127.0.0.1:0", "--data", dataDir, "--agent-dist", agentDist, "--catalog-url", unreachableCatalog}, flags...)
+		err := runServe(ctx, args, getenv, pw, newStoppedRateLimiter())
+		pw.CloseWithError(fmt.Errorf("runServe returned: %v", err))
 		done <- err
 	}()
 	t.Cleanup(func() {
@@ -103,7 +104,7 @@ func startServerLogging(t *testing.T, dataDir string, getenv func(string) string
 		http.DefaultClient.CloseIdleConnections()
 		cancel()
 		if err := <-done; err != nil {
-			t.Errorf("run: %v", err)
+			t.Errorf("runServe: %v", err)
 		}
 	})
 
@@ -124,13 +125,24 @@ func startServerLogging(t *testing.T, dataDir string, getenv func(string) string
 		io.Copy(io.Discard, pr) // keep later log lines from blocking the server
 		close(urls)
 	}()
-	select {
-	case url = <-urls:
-		if url == "" {
-			t.Fatal("serve exited before listening")
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("serve didn't start listening")
+	if url = <-urls; url == "" {
+		t.Fatal("serve exited before listening")
 	}
 	return url
+}
+
+func newStoppedRateLimiter() *inmem.RateLimiter {
+	now := time.Now()
+	limiter := inmem.NewRateLimiter()
+	limiter.Now = func() time.Time { return now }
+	return limiter
+}
+
+func mustEventually(tb testing.TB, what string, done func() bool) {
+	tb.Helper()
+	for deadline := time.Now().Add(time.Minute); !done(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			tb.Fatalf("still waiting for %s", what)
+		}
+	}
 }

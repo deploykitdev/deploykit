@@ -11,6 +11,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/deploykitdev/deploykit"
@@ -391,12 +392,14 @@ func (e *fakeEngine) lose(name string) {
 }
 
 func (e *fakeEngine) has(name, image string) bool {
+	synctest.Wait()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return slices.ContainsFunc(e.containers, func(c *fakeContainer) bool { return c.Name == name && c.spec.Image == image })
 }
 
 func (e *fakeEngine) imageOf(name string) string {
+	synctest.Wait()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, c := range e.containers {
@@ -408,6 +411,7 @@ func (e *fakeEngine) imageOf(name string) string {
 }
 
 func (e *fakeEngine) runs(name string) bool {
+	synctest.Wait()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return slices.ContainsFunc(e.containers, func(c *fakeContainer) bool { return c.Name == name && c.Status.Up() })
@@ -415,6 +419,7 @@ func (e *fakeEngine) runs(name string) bool {
 
 func (e *fakeEngine) mustRun(tb testing.TB, want ...string) {
 	tb.Helper()
+	synctest.Wait()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var got []string
@@ -436,6 +441,7 @@ func (e *fakeEngine) clearLog() {
 }
 
 func (e *fakeEngine) logged() []string {
+	synctest.Wait()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return slices.Clone(e.log)

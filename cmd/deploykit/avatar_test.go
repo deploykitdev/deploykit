@@ -177,13 +177,7 @@ func TestUserAvatarUpdate_HangUpsLeaveOneFilePerAvatar(t *testing.T) {
 	}
 	wg.Wait()
 
-	deadline := time.Now().Add(30 * time.Second)
-	for handled.Load() < sent.Load() {
-		if time.Now().After(deadline) {
-			t.Fatalf("handled %d of %d requests", handled.Load(), sent.Load())
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	mustEventually(t, "every request to be handled", func() bool { return handled.Load() == sent.Load() })
 
 	mustOneFilePerAvatar(t, db)
 	for _, u := range users {
@@ -208,13 +202,12 @@ func TestUserAvatarUpdate_ErrRateLimit(t *testing.T) {
 	}
 	tenth := mustSetAvatar(t, client, url, picture, "")
 	resp := mustDo(t, client, http.MethodPut, url+"/api/user/avatar", string(picture))
-	seconds, err := strconv.Atoi(resp.Header.Get("Retry-After"))
-	if err != nil || seconds < 50 || seconds > 60 {
-		t.Fatalf("Retry-After=%q, want about 60 seconds", resp.Header.Get("Retry-After"))
+	if got, want := resp.Header.Get("Retry-After"), "60"; got != want {
+		t.Fatalf("Retry-After=%q, want %q", got, want)
 	}
-	e := mustError(t, resp, http.StatusTooManyRequests, fmt.Sprintf("Too many attempts. Try again in %d seconds.", seconds))
-	if e.Code != deploykit.ETOOMANYREQUESTS || e.Params["seconds"] != float64(seconds) || e.Fields != nil {
-		t.Fatalf("error=%+v, want too_many_requests with seconds=%d", e, seconds)
+	e := mustError(t, resp, http.StatusTooManyRequests, "Too many attempts. Try again in 60 seconds.")
+	if e.Code != deploykit.ETOOMANYREQUESTS || e.Params["seconds"] != float64(60) || e.Fields != nil {
+		t.Fatalf("error=%+v, want too_many_requests with seconds=60", e)
 	}
 
 	if got := mustSessionUser(t, client, url).AvatarURL; got != tenth.AvatarURL {

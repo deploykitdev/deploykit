@@ -407,6 +407,7 @@ func (f *fleet) succeed() {
 
 func (f *fleet) mustUpgraded(tb testing.TB, want ...deploykit.ServerID) {
 	tb.Helper()
+	synctest.Wait()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !slices.Equal(f.upgraded, want) {
@@ -416,6 +417,7 @@ func (f *fleet) mustUpgraded(tb testing.TB, want ...deploykit.ServerID) {
 
 func (f *fleet) mustFailed(tb testing.TB, id deploykit.ServerID, version string) {
 	tb.Helper()
+	synctest.Wait()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	i := slices.IndexFunc(f.servers, func(s *deploykit.Server) bool { return s.ID == id })

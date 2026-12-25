@@ -19,7 +19,6 @@ import (
 	"github.com/deploykitdev/deploykit/catalog"
 	"github.com/deploykitdev/deploykit/hetzner"
 	"github.com/deploykitdev/deploykit/http"
-	"github.com/deploykitdev/deploykit/inmem"
 	"github.com/deploykitdev/deploykit/multipass"
 	"github.com/deploykitdev/deploykit/sqlite"
 	"github.com/deploykitdev/deploykit/ssh"
@@ -27,7 +26,7 @@ import (
 	"github.com/deploykitdev/deploykit/ximage"
 )
 
-func runServe(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
+func runServe(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer, limiter deploykit.RateLimiter) error {
 	fs := flag.NewFlagSet("deploykit serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	httpAddr := fs.String("http", envOr(getenv, "DEPLOYKIT_HTTP", ":8080"), "HTTP listen `address`")
@@ -172,7 +171,6 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	passwords := sqlite.NewPasswordService(db)
 	organizations := sqlite.NewOrganizationService(db)
 	hasher := argon2.NewHasher()
-	limiter := inmem.NewRateLimiter()
 	tokens := sqlite.NewAccessTokenService(db)
 	logins := deploykit.NewPasswordLogin(users, passwords, sessions, hasher, limiter)
 	signups := deploykit.NewPasswordSignup(users, passwords, organizations, sessions, hasher, limiter)
