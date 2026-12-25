@@ -47,6 +47,42 @@ func TestDB_Open_Pragmas(t *testing.T) {
 	}
 }
 
+func TestDB_Open_WaitsLongerForOtherProcesses(t *testing.T) {
+	t.Parallel()
+	db := NewDB(filepath.Join(t.TempDir(), "db"))
+	db.migrations = fstest.MapFS{"migration/0001_a.sql": {Data: []byte(`
+		CREATE TABLE while_opening (busy_timeout INTEGER NOT NULL) STRICT;
+		INSERT INTO while_opening SELECT timeout FROM pragma_busy_timeout;
+	`)}}
+	mustOpen(t, db)
+	var got int64
+	if err := db.write.QueryRow(`SELECT busy_timeout FROM while_opening`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := openBusyTimeout.Milliseconds(); got != want {
+		t.Fatalf("busy_timeout=%d while opening, want %d", got, want)
+	}
+}
+
+func TestDB_optimize(t *testing.T) {
+	t.Parallel()
+	db := mustOpenEmptyDB(t)
+	outOfTime, cancel := context.WithDeadline(t.Context(), time.Now())
+	defer cancel()
+
+	if err := db.optimize(outOfTime); err != nil {
+		t.Fatalf("out of time: err=%v, want nil, since optimizing is optional", err)
+	}
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := db.optimize(outOfTime); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("in a transaction nobody ended: err=%v, want %v", err, context.DeadlineExceeded)
+	}
+}
+
 // Connections switching one new file to WAL together can get SQLITE_BUSY at
 // once, whatever their busy_timeout (sqlite3BtreeSetVersion, from OP_JournalMode).
 func TestDB_Open_ProcessesAtOnce(t *testing.T) {
