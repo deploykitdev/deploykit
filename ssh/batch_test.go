@@ -46,9 +46,20 @@ func TestBatchWriter(t *testing.T) {
 			t.Error("the pieces don't add up to what was written")
 		}
 		for _, w := range got.writes {
-			if len(w) > batchSize {
-				t.Errorf("a piece of %d bytes, want at most %d", len(w), batchSize)
+			if len(w) > packetSize {
+				t.Errorf("a piece of %d bytes, want at most %d", len(w), packetSize)
 			}
+		}
+	})
+	t.Run("CutsALongLine", func(t *testing.T) {
+		got := &recordedWrites{}
+		b := newBatchWriter(got)
+		long := strings.Repeat("x", 3*packetSize+1)
+		if n, err := b.Write([]byte(long)); n != len(long) || err != nil {
+			t.Fatalf("n=%d err=%v", n, err)
+		}
+		if b.Flush(); strings.Join(got.writes, "") != long || len(got.writes) != 4 {
+			t.Errorf("a long line went in %d pieces, want 4 that add up to it", len(got.writes))
 		}
 	})
 	t.Run("ErrIsKept", func(t *testing.T) {

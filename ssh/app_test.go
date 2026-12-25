@@ -268,7 +268,7 @@ func (p *pieces) Read(b []byte) (int, error) {
 func TestJSONLines(t *testing.T) {
 	t.Parallel()
 	read := func(r io.Reader) (texts []string, err error) {
-		err = jsonLines(func(line *deploykit.LogLine) error { texts = append(texts, line.Text); return nil })(r)
+		err = jsonLines(usualLine, func(line *deploykit.LogLine) error { texts = append(texts, line.Text); return nil })(r)
 		return texts, err
 	}
 	got, err := read(&pieces{`{"text":"a"}` + "\n" + `{"te`, `xt":"b"`, "}\n", `{"text":"cut o`})

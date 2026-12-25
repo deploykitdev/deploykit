@@ -1,11 +1,14 @@
 package ssh
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/deploykitdev/deploykit"
 )
 
 func (s *AgentService) Handler() http.Handler {
@@ -33,10 +36,13 @@ func (s *AgentService) handleConnect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	conn := abruptConn{Conn: websocket.NetConn(r.Context(), c, websocket.MessageBinary), ws: c}
-	if err := s.serveDirect(conn, release); err != nil {
+	conn := abruptConn{Conn: websocket.NetConn(context.Background(), c, websocket.MessageBinary), ws: c}
+	sess, err := s.begin(conn, deploykit.CarrierDirect, deploykit.ServerID{}, "")
+	if err != nil {
 		s.Logger.Info("direct stream ended", "client", s.Client(r), "err", err)
+		return
 	}
+	go s.attend(sess)
 }
 
 // websocket.Conn.Close waits up to 5 seconds for the peer to answer its

@@ -127,7 +127,7 @@ func (a *Agent) do(ctx context.Context, ch ssh.Channel, req request) (any, error
 		if err := decode(req.Args, &args); err != nil {
 			return nil, err
 		}
-		code, err := a.machine.Exec(ctx, args.Argv, ch, ch.Stderr())
+		code, err := a.machine.Exec(ctx, args.Argv, smallPackets{ch}, smallPackets{ch.Stderr()})
 		return execResult{ExitCode: code}, err
 	case opPut:
 		var args putArgs
@@ -148,7 +148,7 @@ func (a *Agent) do(ctx context.Context, ch ssh.Channel, req request) (any, error
 		if err != nil {
 			return nil, err
 		}
-		st, err := a.jobs.AttachJob(ctx, id, args.Offset, args.Follow, ch)
+		st, err := a.jobs.AttachJob(ctx, id, args.Offset, args.Follow, smallPackets{ch})
 		return wireStatus(st), err
 	case opJobCancel:
 		var args jobArgs

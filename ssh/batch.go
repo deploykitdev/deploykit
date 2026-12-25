@@ -6,10 +6,22 @@ import (
 	"time"
 )
 
-const (
-	batchSize  = 8 << 10
-	batchDelay = 20 * time.Millisecond
-)
+// x/crypto keeps, for as long as a connection lasts, a buffer as large as
+// the largest packet it sent and another for the largest it received.
+const packetSize = 8 << 10
+
+type smallPackets struct{ w io.Writer }
+
+func (s smallPackets) Write(p []byte) (written int, err error) {
+	for len(p) > 0 && err == nil {
+		var n int
+		n, err = s.w.Write(p[:min(len(p), packetSize)])
+		written, p = written+n, p[n:]
+	}
+	return written, err
+}
+
+const batchDelay = 20 * time.Millisecond
 
 type batchWriter struct {
 	w io.Writer
@@ -20,12 +32,12 @@ type batchWriter struct {
 	err error
 }
 
-func newBatchWriter(w io.Writer) *batchWriter { return &batchWriter{w: w} }
+func newBatchWriter(w io.Writer) *batchWriter { return &batchWriter{w: smallPackets{w}} }
 
 func (b *batchWriter) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.buf) > 0 && len(b.buf)+len(p) > batchSize {
+	if len(b.buf) > 0 && len(b.buf)+len(p) > packetSize {
 		b.flushLocked()
 	}
 	if b.err != nil {
@@ -33,7 +45,7 @@ func (b *batchWriter) Write(p []byte) (int, error) {
 	}
 	b.buf = append(b.buf, p...)
 	switch {
-	case len(b.buf) >= batchSize:
+	case len(b.buf) >= packetSize:
 		b.flushLocked()
 	case b.due == nil:
 		b.due = time.AfterFunc(batchDelay, func() { b.Flush() })

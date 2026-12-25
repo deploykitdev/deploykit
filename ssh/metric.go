@@ -182,7 +182,7 @@ func (s *AgentService) collectMetricPage(ctx context.Context, sess *session, las
 	}
 	args := metricMinutesArgs{After: *last, Until: until, Stream: true}
 	var unstreamed metricMinutesResult
-	if err := sess.call(ctx, opMetricMinutes, args, nil, jsonLines(add), nil, &unstreamed); err != nil {
+	if err := sess.call(ctx, opMetricMinutes, args, nil, jsonLines(usualLine, add), nil, &unstreamed); err != nil {
 		return received, refusal(err, nil)
 	}
 	for i := range unstreamed.Minutes {

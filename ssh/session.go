@@ -29,9 +29,11 @@ type session struct {
 	version    string
 	agentKey   string
 	conn       *ssh.ServerConn
+	heard      *heardConn
 	since      time.Time
 	ctx        context.Context
 	wg         sync.WaitGroup
+	leave      func()
 }
 
 const (
@@ -39,16 +41,21 @@ const (
 	maxClientHandshakes = 128
 )
 
-func (s *AgentService) serveDirect(conn net.Conn, release func()) error {
-	return s.serve(conn, deploykit.CarrierDirect, deploykit.ServerID{}, "", release)
-}
-
 func (s *AgentService) serveListen(conn net.Conn, bound deploykit.ServerID) error {
-	return s.serve(conn, deploykit.CarrierListen, bound, "", func() {})
+	return s.serveDialled(conn, deploykit.CarrierListen, bound, "")
 }
 
 func (s *AgentService) serveSSH(conn net.Conn, bound deploykit.ServerID, hostKey string) error {
-	return s.serve(conn, deploykit.CarrierSSH, bound, hostKey, func() {})
+	return s.serveDialled(conn, deploykit.CarrierSSH, bound, hostKey)
+}
+
+func (s *AgentService) serveDialled(conn net.Conn, via deploykit.Carrier, bound deploykit.ServerID, sshHostKey string) error {
+	sess, err := s.begin(conn, via, bound, sshHostKey)
+	if err != nil {
+		return err
+	}
+	s.attend(sess)
+	return nil
 }
 
 func (s *AgentService) clientSlot(client string) (func(), error) {
@@ -62,16 +69,13 @@ func (s *AgentService) clientSlot(client string) (func(), error) {
 	}
 	s.handshaking[client]++
 	s.inbound++
-	var once sync.Once
 	return func() {
-		once.Do(func() {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if s.handshaking[client]--; s.handshaking[client] == 0 {
-				delete(s.handshaking, client)
-			}
-			s.inbound--
-		})
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.handshaking[client]--; s.handshaking[client] == 0 {
+			delete(s.handshaking, client)
+		}
+		s.inbound--
 	}, nil
 }
 
@@ -80,20 +84,27 @@ var (
 	errUnknownServer = errors.New("unknown server")
 )
 
-func (s *AgentService) serve(conn net.Conn, via deploykit.Carrier, bound deploykit.ServerID, sshHostKey string, release func()) error {
-	defer release()
+func (s *AgentService) begin(conn net.Conn, via deploykit.Carrier, bound deploykit.ServerID, sshHostKey string) (begun *session, err error) {
 	s.mu.Lock()
 	ctx := s.ctx
 	if ctx == nil || ctx.Err() != nil {
 		s.mu.Unlock()
 		conn.Close()
-		return errNotServing
+		return nil, errNotServing
 	}
 	s.serving.Add(1)
 	s.mu.Unlock()
-	defer s.serving.Done()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
+	leave := func() {
+		stop()
+		s.serving.Done()
+	}
+	defer func() {
+		if begun == nil {
+			conn.Close()
+			leave()
+		}
+	}()
 	timer := time.AfterFunc(s.HandshakeTimeout, func() { conn.Close() })
 	defer timer.Stop()
 
@@ -102,34 +113,28 @@ func (s *AgentService) serve(conn net.Conn, via deploykit.Carrier, bound deployk
 		fmt.Fprintf(conn, "deploykit: unsupported protocol deploykit-agent/%d\r\n", pre.Major)
 	}
 	if err != nil {
-		conn.Close()
-		return err
+		return nil, err
 	}
 	id, err := deploykit.ParseID[deploykit.Server](pre.ServerID)
 	if err != nil {
-		conn.Close()
-		return errUnknownServer
+		return nil, errUnknownServer
 	}
 	if !bound.IsZero() && id != bound {
-		conn.Close()
-		return fmt.Errorf("a stream carried to %s claims to be %s", bound, id)
+		return nil, fmt.Errorf("a stream carried to %s claims to be %s", bound, id)
 	}
 	if _, err := s.agents.FindAgentServer(ctx, id); err != nil {
-		conn.Close()
-		return errUnknownServer
+		return nil, errUnknownServer
 	}
 	kp := s.keyPair(pre.KeyID)
 	heard := newHeardConn(conn)
 	sc, chans, reqs, err := ssh.NewServerConn(heard, s.serverConfig(ctx, id, pre.ServerID, via, kp))
 	if err != nil {
-		conn.Close()
-		return fmt.Errorf("handshake: %w", err)
+		return nil, fmt.Errorf("handshake: %w", err)
 	}
-	release()
 	srv, err := s.agents.FindAgentServer(ctx, id)
 	if err != nil {
 		sc.Close()
-		return err
+		return nil, err
 	}
 	whileOpen, closed := context.WithCancel(ctx)
 	sess := &session{
@@ -140,22 +145,27 @@ func (s *AgentService) serve(conn net.Conn, via deploykit.Carrier, bound deployk
 		version:    strings.TrimPrefix(string(sc.ClientVersion()), "SSH-2.0-deploykit-agent_"),
 		agentKey:   sc.Permissions.Extensions["key"],
 		conn:       sc,
+		heard:      heard,
 		since:      s.Now(),
 		ctx:        whileOpen,
+		leave:      leave,
 	}
-	defer sess.wg.Wait()
 	sess.wg.Go(func() {
 		defer closed()
 		s.answer(sess, chans, reqs)
 	})
+	defer func() {
+		if begun == nil {
+			sc.Close()
+			sess.wg.Wait()
+		}
+	}()
 	in, pinned, err := s.settlePins(ctx, sess, srv)
 	if !timer.Stop() || err != nil {
-		sc.Close()
-		return fmt.Errorf("after the handshake: %v", err)
+		return nil, fmt.Errorf("after the handshake: %v", err)
 	}
 	if err := s.attach(ctx, sess, in, pinned); err != nil {
-		sc.Close()
-		return err
+		return nil, err
 	}
 	sc.SendRequest(reqAccepted, false, nil)
 	s.Logger.Info("server connected", "server", id, "via", via, "agent", sess.version, "key", kp.id)
@@ -163,13 +173,18 @@ func (s *AgentService) serve(conn net.Conn, via deploykit.Carrier, bound deployk
 	sess.wg.Go(func() { s.deleteEndedJobs(ctx, sess) })
 	sess.wg.Go(func() { s.collectMetrics(sess) })
 	sess.wg.Go(func() { s.OnSession(sess.ctx, sess.orgID, sess.serverID) })
-	if !keepAlive(sess.ctx, sc, heard, s.agentPingsFirst(), s.Keepalive) {
-		s.Logger.Info("agent stopped answering", "server", id, "via", via)
-		sc.Close()
+	return sess, nil
+}
+
+func (s *AgentService) attend(sess *session) {
+	defer sess.leave()
+	if !keepAlive(sess.ctx, sess.conn, sess.heard, s.agentPingsFirst(), s.Keepalive) {
+		s.Logger.Info("agent stopped answering", "server", sess.serverID, "via", sess.via)
+		sess.conn.Close()
 	}
-	sc.Wait()
+	sess.conn.Wait()
 	s.detach(sess)
-	return nil
+	sess.wg.Wait()
 }
 
 func (s *AgentService) agentPingsFirst() time.Duration { return s.Keepalive * 3 / 2 }
@@ -405,6 +420,7 @@ func (s *AgentService) readEvents(sess *session, ch ssh.Channel) {
 	}}
 	defer reports.flush()
 	sc := bufio.NewScanner(ch)
+	sc.Buffer(make([]byte, usualLine), bufio.MaxScanTokenSize)
 	for sc.Scan() {
 		var ev event
 		if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.Carriers != nil {
@@ -523,7 +539,7 @@ func (sess *session) call(ctx context.Context, op string, args any, in io.Reader
 		close(results)
 	}()
 	if in != nil {
-		if _, err := io.Copy(ch, in); err != nil {
+		if _, err := io.Copy(smallPackets{ch}, in); err != nil {
 			ch.Close()
 			if res, ok := <-results; ok && res.Error != nil {
 				return res.Error
