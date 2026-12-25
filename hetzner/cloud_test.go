@@ -22,23 +22,28 @@ func mustConnect(t *testing.T, mux *http.ServeMux) deploykit.ServerCloud {
 		t.Errorf("unexpected request %s %s", r.Method, r.URL)
 		http.NotFound(w, r)
 	})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	p := hetzner.NewProvider()
+	p.HTTPClient = &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
 		if got, want := r.Header.Get("Authorization"), "Bearer "+token; got != want {
 			t.Errorf("%s %s: Authorization=%q, want %q", r.Method, r.URL.Path, got, want)
 		}
+		if r.Body == nil {
+			r.Body = http.NoBody
+		}
+		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
-	}))
-	t.Cleanup(srv.Close)
-
-	p := hetzner.NewProvider()
-	p.BaseURL = srv.URL + "/v1"
-	p.HTTPClient = srv.Client()
+		return w.Result(), nil
+	})}
 	sc, ok := p.Connect(deploykit.Credentials{"token": token}).(deploykit.ServerCloud)
 	if !ok {
 		t.Fatal("cloud isn't a ServerCloud")
 	}
 	return sc
 }
+
+type transport func(*http.Request) (*http.Response, error)
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func writeJSON(w http.ResponseWriter, status int, body string) {
 	w.Header().Set("Content-Type", "application/json")
