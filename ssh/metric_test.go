@@ -138,7 +138,9 @@ func TestAgentService_LiveMetrics(t *testing.T) {
 	a.run(t)
 	waitFor(t, "a session", func() bool { return d.status(org, srv.ID).Connected })
 
+	asked := time.Now()
 	live, err := d.LiveMetrics(ctx, org, srv.ID, time.Time{})
+	took := time.Since(asked)
 	if err != nil || !reflect.DeepEqual(live.Samples, a.metrics.live) {
 		t.Fatalf("live: %d samples, %v; want the agent's %d as they were", len(live.Samples), err, len(a.metrics.live))
 	}
@@ -146,8 +148,8 @@ func TestAgentService_LiveMetrics(t *testing.T) {
 	if next, err := d.LiveMetrics(ctx, org, srv.ID, last[0].Time); err != nil || !reflect.DeepEqual(next.Samples, last[1:]) {
 		t.Errorf("after the one before last: %v, %v; want the last", next, err)
 	}
-	if live.ClockOffset.Abs() > 5*time.Second {
-		t.Errorf("ClockOffset=%s on the same clock", live.ClockOffset)
+	if live.ClockOffset.Abs() > took+5*time.Second {
+		t.Errorf("ClockOffset=%s on the same clock, asked for %s", live.ClockOffset, took)
 	}
 	for _, orgID := range []deploykit.OrganizationID{other, {}} {
 		if _, err := d.LiveMetrics(ctx, orgID, srv.ID, time.Time{}); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {

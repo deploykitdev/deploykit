@@ -5,13 +5,16 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -25,10 +28,22 @@ type fakeSSHD struct {
 	offered  atomic.Bool
 	listener net.Listener
 	config   *ssh.ServerConfig
-	bridge   string
+	bridge   func(ssh.Channel)
 }
 
 func newFakeSSHD(t *testing.T, authorizedKeys, bridge string) *fakeSSHD {
+	t.Helper()
+	sshd := newFakeSSHDInMemory(t, authorizedKeys, func(ch ssh.Channel) { Bridge(bridge, ch, ch) })
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	sshd.listener, sshd.port = l, l.Addr().(*net.TCPAddr).Port
+	return sshd
+}
+
+func newFakeSSHDInMemory(t *testing.T, authorizedKeys string, bridge func(ssh.Channel)) *fakeSSHD {
 	t.Helper()
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	hostKey, err := ssh.NewSignerFromKey(priv)
@@ -50,12 +65,6 @@ func newFakeSSHD(t *testing.T, authorizedKeys, bridge string) *fakeSSHD {
 		},
 	}
 	sshd.config.AddHostKey(hostKey)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
-	sshd.listener, sshd.port = l, l.Addr().(*net.TCPAddr).Port
 	return sshd
 }
 
@@ -66,13 +75,13 @@ func (sshd *fakeSSHD) answerConnections() {
 			if err != nil {
 				return
 			}
-			go serveFakeSSHD(conn, sshd.config, sshd.bridge)
+			go sshd.serve(conn)
 		}
 	}()
 }
 
-func serveFakeSSHD(conn net.Conn, cfg *ssh.ServerConfig, bridge string) {
-	sc, chans, reqs, err := ssh.NewServerConn(conn, cfg)
+func (sshd *fakeSSHD) serve(conn net.Conn) {
+	sc, chans, reqs, err := ssh.NewServerConn(conn, sshd.config)
 	if err != nil {
 		conn.Close()
 		return
@@ -96,7 +105,7 @@ func serveFakeSSHD(conn net.Conn, cfg *ssh.ServerConfig, bridge string) {
 					continue
 				}
 				r.Reply(true, nil)
-				Bridge(bridge, ch, ch)
+				sshd.bridge(ch)
 				ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
 				return
 			}
@@ -175,11 +184,8 @@ func TestCarriers(t *testing.T) {
 func newDialingDeploykit(t *testing.T) *testDeploykit {
 	t.Helper()
 	st := newStore()
-	s := NewAgentService(deploykit.Keyring{Current: deploykit.NewKey()}, st, st, st, st)
-	s.Keepalive = time.Second
+	s := newTestService(t, st, deploykit.Keyring{Current: deploykit.NewKey()})
 	s.DialAfter = 0
-	s.Logger = testLogger(t)
-	s.Builds = testBuilds()
 	if err := s.Open(); err != nil {
 		t.Fatal(err)
 	}
@@ -187,110 +193,96 @@ func newDialingDeploykit(t *testing.T) *testDeploykit {
 	return &testDeploykit{AgentService: s, st: st, stop: func() { s.Close() }}
 }
 
-func newSilencingProxy(t *testing.T, port int) (proxyPort int, silence func()) {
-	t.Helper()
-	l, err := net.Listen("tcp", net.JoinHostPort(loopback.String(), "0"))
-	if err != nil {
-		t.Fatal(err)
+func bridgeInMemory(a *testAgent) func(ssh.Channel) {
+	return func(ch ssh.Channel) {
+		ours, theirs := bufferedPipe()
+		go a.establish(theirs, deploykit.CarrierSSH)
+		go func() {
+			io.Copy(ours, ch)
+			ours.Close()
+		}()
+		io.Copy(ch, ours)
 	}
-	silent := make(chan struct{})
-	t.Cleanup(func() { l.Close() })
-	forward := func(to, from net.Conn) {
-		defer to.Close()
-		buf := make([]byte, 32<<10)
-		for {
-			n, err := from.Read(buf)
-			select {
-			case <-silent:
-				<-t.Context().Done()
-				return
-			default:
-			}
-			if err != nil {
-				return
-			}
-			to.Write(buf[:n])
-		}
-	}
-	go func() {
-		for {
-			in, err := l.Accept()
-			if err != nil {
-				return
-			}
-			out, err := net.Dial("tcp", net.JoinHostPort(loopback.String(), strconv.Itoa(port)))
-			if err != nil {
-				in.Close()
-				continue
-			}
-			go forward(out, in)
-			go forward(in, out)
-		}
-	}()
-	return l.Addr().(*net.TCPAddr).Port, func() { close(silent) }
 }
 
 func TestAgentService_DropsASilentSessionOverSSH(t *testing.T) {
 	t.Parallel()
-	d := newDialingDeploykit(t)
-	d.Keepalive = 100 * time.Millisecond
-	dir := t.TempDir()
-	p := Paths{
-		Config: filepath.Join(dir, "agent.json"), Key: filepath.Join(dir, "agent.key"),
-		AuthorizedKeys: filepath.Join(dir, "authorized_keys"), Bridge: filepath.Join(shortDir(t), "b.sock"), Bin: agentBin,
-	}
-	sshd := newFakeSSHD(t, p.AuthorizedKeys, p.Bridge)
-	port, silence := newSilencingProxy(t, sshd.port)
-	srv, join := d.newServer(t, &deploykit.Server{IPv4: loopback, SSHPort: port})
-	a := newAgentAt(t, p, join, func(c *config) { c.URL = "" })
-	sshd.answerConnections()
-	a.run(t)
-	waitFor(t, "an ssh session", func() bool { return d.status(org, srv.ID).Via == deploykit.CarrierSSH })
+	synctest.Test(t, func(t *testing.T) {
+		d := newDialingDeploykit(t)
+		d.Keepalive = 10 * time.Second
+		srv, join := d.newServer(t, nil)
+		withoutPings := func(c *config) { c.KeepaliveSeconds = int(noTimeout.Seconds()) }
+		a := newAgent(t, join, withoutPings)
+		d.enroll(t, srv, a)
+		defer a.endSessions()
+		sshd := newFakeSSHDInMemory(t, a.paths.AuthorizedKeys, bridgeInMemory(a))
+		silent := make(chan struct{})
+		d.dialTCP = func(context.Context, netip.AddrPort) (net.Conn, error) {
+			select {
+			case <-silent:
+				return nil, errors.New("no route to host")
+			default:
+			}
+			ours, theirs := bufferedPipe()
+			go sshd.serve(theirs)
+			return &gatedConn{Conn: ours, gate: silent, closed: make(chan struct{})}, nil
+		}
+		srv = d.st.server(srv.ID)
+		srv.IPv4, srv.SSHPort = loopback, 22
+		go d.dial(srv, deploykit.CarrierSSH)
+		waitFor(t, "an ssh session", func() bool { return d.status(org, srv.ID).Via == deploykit.CarrierSSH })
 
-	silence()
-	waitFor(t, "the silent session's end", func() bool { return !d.status(org, srv.ID).Connected })
-	closed := make(chan struct{})
-	go func() {
-		defer close(closed)
-		d.AgentService.Close()
-	}()
-	select {
-	case <-closed:
-	case <-time.After(5 * time.Second):
-		t.Error("Close waits for a server that doesn't answer")
-	}
+		close(silent)
+		time.Sleep(d.quietBeforePinging() + missedKeepalives*d.Keepalive)
+		synctest.Wait()
+		if d.status(org, srv.ID).Connected {
+			t.Error("a session whose server went silent is still up")
+		}
+		t0 := time.Now()
+		d.stop()
+		if took := time.Since(t0); took > 0 {
+			t.Errorf("Close waited %s for a server that doesn't answer", took)
+		}
+	})
 }
 
 func TestAgentService_GivesUpOnAnSSHDThatGoesQuietAfterTheLogin(t *testing.T) {
 	t.Parallel()
-	d := newDialingDeploykit(t)
-	d.HandshakeTimeout = 500 * time.Millisecond
-	dir := t.TempDir()
-	p := Paths{
-		Config: filepath.Join(dir, "agent.json"), Key: filepath.Join(dir, "agent.key"),
-		AuthorizedKeys: filepath.Join(dir, "authorized_keys"), Bridge: filepath.Join(dir, "b.sock"), Bin: agentBin,
-	}
-	sshd := newFakeSSHD(t, p.AuthorizedKeys, p.Bridge)
-	_, join := d.newServer(t, &deploykit.Server{IPv4: loopback, SSHPort: sshd.port})
-	newAgentAt(t, p, join, func(c *config) { c.URL = "" })
-	conn, err := sshd.listener.Accept()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	if _, _, _, err := ssh.NewServerConn(conn, sshd.config); err != nil {
-		t.Fatal(err)
-	}
-	closed := make(chan struct{})
-	go func() {
-		defer close(closed)
-		d.AgentService.Close()
-	}()
-	select {
-	case <-closed:
-	case <-time.After(5 * time.Second):
-		t.Error("Close waits for an sshd that never opens the session")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		d := newDialingDeploykit(t)
+		d.HandshakeTimeout = 10 * time.Second
+		srv, join := d.newServer(t, nil)
+		a := newAgent(t, join, nil)
+		sshd := newFakeSSHDInMemory(t, a.paths.AuthorizedKeys, nil)
+		loggedIn := make(chan struct{})
+		d.dialTCP = func(context.Context, netip.AddrPort) (net.Conn, error) {
+			ours, theirs := bufferedPipe()
+			go func() {
+				_, chans, reqs, err := ssh.NewServerConn(theirs, sshd.config)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				go ssh.DiscardRequests(reqs)
+				close(loggedIn)
+				for range chans {
+				}
+			}()
+			return ours, nil
+		}
+		srv = d.st.server(srv.ID)
+		srv.IPv4, srv.SSHPort = loopback, 22
+		dialled := make(chan error, 1)
+		t0 := time.Now()
+		go func() { dialled <- d.dial(srv, deploykit.CarrierSSH) }()
+		await(t, "the login", loggedIn)
+		if err := await(t, "deploykit to give up", dialled); !errors.Is(err, errSSHBridge) {
+			t.Errorf("dial: %v, want errSSHBridge", err)
+		}
+		if took := time.Since(t0); took != d.HandshakeTimeout {
+			t.Errorf("deploykit gave up on an sshd that never opens the session after %s, want %s", took, d.HandshakeTimeout)
+		}
+	})
 }
 
 func TestAgentService_SSHRefusalIsReported(t *testing.T) {

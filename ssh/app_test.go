@@ -123,13 +123,8 @@ func TestAgentService_Apps_Watch(t *testing.T) {
 	}()
 	waitFor(t, "a watch", a.apps.isWatched)
 	d.Disconnect(org, srv.ID)
-	select {
-	case err := <-ended:
-		if err == nil {
-			t.Error("a watch cut off by a lost connection ended as if all was seen")
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("a watch outlived its session")
+	if err := await(t, "the watch to end with its session", ended); err == nil {
+		t.Error("a watch cut off by a lost connection ended as if all was seen")
 	}
 }
 
@@ -141,16 +136,6 @@ func TestAgentService_OnSession_LastsAsLongAsTheSession(t *testing.T) {
 		ctx    context.Context
 	}
 	started := make(chan start, 10)
-	next := func(what string) start {
-		t.Helper()
-		select {
-		case s := <-started:
-			return s
-		case <-time.After(10 * time.Second):
-			t.Fatalf("timed out waiting for %s", what)
-			return start{}
-		}
-	}
 	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
 	d.OnSession = func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) {
 		if err := d.Apps(orgID, id).Apply(ctx, specOf()); err != nil {
@@ -163,7 +148,7 @@ func TestAgentService_OnSession_LastsAsLongAsTheSession(t *testing.T) {
 	a := newAgent(t, join, nil)
 	a.run(t)
 
-	first := next("the first session")
+	first := await(t, "the first session", started)
 	if first.org != org || first.server != srv.ID {
 		t.Errorf("served %s of %s, want %s of %s", first.server, first.org, srv.ID, org)
 	}
@@ -171,8 +156,8 @@ func TestAgentService_OnSession_LastsAsLongAsTheSession(t *testing.T) {
 		t.Error("it ended while the server was connected")
 	}
 	d.Disconnect(org, srv.ID)
-	waitFor(t, "the first to end", func() bool { return first.ctx.Err() != nil })
-	second := next("the session after it")
+	await(t, "the first to end", first.ctx.Done())
+	second := await(t, "the session after it", started)
 	d.stop()
 	if second.ctx.Err() == nil {
 		t.Error("it outlived deploykit")

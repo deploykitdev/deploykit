@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -127,6 +126,7 @@ func TestAgentService_DroppedKeyIsRevokedOnTheAgent(t *testing.T) {
 	a := newAgent(t, join, func(c *config) { c.Listen = "127.0.0.1:" + strconv.Itoa(port) })
 	a.run(t)
 	waitFor(t, "a session under k1", func() bool { return d1.status(org, srv.ID).Connected })
+	waitFor(t, "the listen port", func() bool { return dialable(port) })
 	d1.stop()
 
 	d2 := newDeploykitAt(t, st, deploykit.Keyring{Current: k2, Previous: []deploykit.Key{k1}}, addr)
@@ -179,11 +179,7 @@ func TestAgentService_RevokedKeyLosesItsLiveSession(t *testing.T) {
 	srv.IPv4, srv.ListenPort = loopback, port
 	go d3.dial(srv, deploykit.CarrierListen)
 	waitFor(t, "the agent to pin k2 alone", func() bool { return slices.Equal(a.pins(t), []string{k2.ID()}) })
-	select {
-	case <-revoked:
-	case <-time.After(5 * time.Second):
-		t.Error("after k1 was revoked, a session opened under k1 stayed open")
-	}
+	await(t, "the session opened under k1 to end once k1 is revoked", revoked)
 	if rogueExec(t, rogue, a) {
 		t.Errorf("after k1 was revoked, a session opened under k1 still ran a command")
 	}

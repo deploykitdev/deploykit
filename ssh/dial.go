@@ -172,7 +172,7 @@ func (s *AgentService) dial(srv *deploykit.Server, c deploykit.Carrier) error {
 	case deploykit.CarrierSSH:
 		return s.dialSSH(srv)
 	case deploykit.CarrierListen:
-		conn, err := dialTCP(s.ctx, netip.AddrPortFrom(dialAddr(srv), uint16(srv.ListenPort)))
+		conn, err := s.dialTCP(s.ctx, netip.AddrPortFrom(dialAddr(srv), uint16(srv.ListenPort)))
 		if err != nil {
 			return fmt.Errorf("%w: %w", errUnreachable(srv.ListenPort), err)
 		}
@@ -198,7 +198,7 @@ func (s *AgentService) dialSSH(srv *deploykit.Server) error {
 		return fmt.Errorf("%w until %s", errSSHWait, until.Format(time.TimeOnly))
 	}
 	ap := netip.AddrPortFrom(dialAddr(srv), uint16(srv.SSHPort))
-	conn, err := dialTCP(s.ctx, ap)
+	conn, err := s.dialTCP(s.ctx, ap)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUnreachable(srv.SSHPort), err)
 	}

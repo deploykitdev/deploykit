@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -62,43 +63,47 @@ func TestAgentService_DialLoopWakesOnlyForItsServer(t *testing.T) {
 	changed, _ := d.newServer(t, dialledLater())
 	quiet, _ := d.newServer(t, dialledLater())
 	waitFor(t, "both loops to wait", func() bool {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		return d.changed[changed.ID] != nil && d.changed[quiet.ID] != nil
+		return d.st.agentReadCount(changed.ID) == 1 && d.st.agentReadCount(quiet.ID) == 1
 	})
-	changedReads, quietReads := d.st.agentReadCount(changed.ID), d.st.agentReadCount(quiet.ID)
 
 	d.mu.Lock()
 	d.signalLocked(changed.ID)
 	d.mu.Unlock()
 
-	waitFor(t, "the changed server's loop to read it again", func() bool { return d.st.agentReadCount(changed.ID) > changedReads })
+	waitFor(t, "the changed server's loop to read it again", func() bool { return d.st.agentReadCount(changed.ID) > 1 })
 	time.Sleep(50 * time.Millisecond)
-	if n := d.st.agentReadCount(quiet.ID); n != quietReads {
-		t.Fatalf("the other server was read %d times more, want 0", n-quietReads)
+	if n := d.st.agentReadCount(quiet.ID); n != 1 {
+		t.Fatalf("the other server was read %d times more, want 0", n-1)
 	}
 }
 
 func TestAgentService_DialLoopSleepsWhileConnected(t *testing.T) {
 	t.Parallel()
-	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
-	d.addressChangePoll = 10 * time.Millisecond
-	d.DialAfter = 0
-	defer d.stop()
-	srv, join := d.newServer(t, &deploykit.Server{IPv4: loopback, ListenPort: 1})
-	stop := newAgent(t, join, nil).run(t)
-	waitFor(t, "a session", func() bool { return d.st.server(srv.ID).Status == deploykit.ServerReady })
+	synctest.Test(t, func(t *testing.T) {
+		d := newDeploykitInMemory(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+		d.addressChangePoll = 10 * time.Millisecond
+		d.DialAfter = 0
+		d.dialTCP = func(context.Context, netip.AddrPort) (net.Conn, error) { return nil, errors.New("connection refused") }
+		srv, join := d.newServer(t, &deploykit.Server{IPv4: loopback, ListenPort: 1})
+		a := newAgent(t, join, func(c *config) { c.Listen = "" })
+		a.HTTPClient = d.httpClient
+		stop := a.run(t)
+		waitFor(t, "a session", func() bool { return d.status(org, srv.ID).Connected })
 
-	time.Sleep(100 * time.Millisecond)
-	before := d.st.agentReadCount(srv.ID)
-	const longerThanTheBackoff = 2500 * time.Millisecond
-	time.Sleep(longerThanTheBackoff)
-	if n := d.st.agentReadCount(srv.ID); n != before {
-		t.Fatalf("a connected server was read %d times in %s, want 0", n-before, longerThanTheBackoff)
-	}
+		const longerThanTheBackoff = time.Minute
+		time.Sleep(longerThanTheBackoff)
+		before := d.st.agentReadCount(srv.ID)
+		time.Sleep(longerThanTheBackoff)
+		if n := d.st.agentReadCount(srv.ID); n != before {
+			t.Fatalf("a connected server was read %d times in %s, want 0", n-before, longerThanTheBackoff)
+		}
 
-	stop()
-	waitFor(t, "the loop to go on once it disconnects", func() bool { return d.st.agentReadCount(srv.ID) > before })
+		stop()
+		synctest.Wait()
+		if d.st.agentReadCount(srv.ID) == before {
+			t.Error("the loop didn't go on once the server disconnected")
+		}
+	})
 }
 
 func TestAgentService_ServerWithNothingToDialIsNotPolled(t *testing.T) {
@@ -134,7 +139,7 @@ func TestAgentService_DialLoopEndsWithItsServer(t *testing.T) {
 	waitFor(t, "the loop to end", func() bool {
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		return !d.dialing[srv.ID] && d.changed[srv.ID] == nil
+		return d.sessions[srv.ID] == nil && !d.dialing[srv.ID] && d.changed[srv.ID] == nil
 	})
 }
 

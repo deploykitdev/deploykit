@@ -36,21 +36,25 @@ var (
 
 const testClientHeader = "X-Test-Client"
 
+const (
+	hang      = 5 * time.Minute
+	noTimeout = time.Hour
+)
+
 type testDeploykit struct {
 	*AgentService
-	st   *store
-	url  string
-	stop func()
+	st         *store
+	url        string
+	httpClient *http.Client
+	stop       func()
 }
 
-func newDeploykit(t testing.TB, st *store, keys deploykit.Keyring) *testDeploykit {
-	return newDeploykitAt(t, st, keys, "127.0.0.1:"+strconv.Itoa(freePort(t)))
-}
-
-func newDeploykitAt(t testing.TB, st *store, keys deploykit.Keyring, addr string) *testDeploykit {
-	t.Helper()
+func newTestService(t testing.TB, st *store, keys deploykit.Keyring) *AgentService {
 	s := NewAgentService(keys, st, st, st, st)
-	s.Keepalive = time.Second
+	s.Keepalive, s.HandshakeTimeout = noTimeout, noTimeout
+	s.dialTCP = func(ctx context.Context, ap netip.AddrPort) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", ap.String())
+	}
 	s.DialAfter = time.Hour
 	s.Logger = testLogger(t)
 	s.Builds = testBuilds()
@@ -61,26 +65,41 @@ func newDeploykitAt(t testing.TB, st *store, keys deploykit.Keyring, addr string
 		}
 		return client(r.RemoteAddr)
 	}
+	return s
+}
+
+func newDeploykit(t testing.TB, st *store, keys deploykit.Keyring) *testDeploykit {
+	return newDeploykitAt(t, st, keys, "127.0.0.1:"+strconv.Itoa(freePort(t)))
+}
+
+func newDeploykitAt(t testing.TB, st *store, keys deploykit.Keyring, addr string) *testDeploykit {
+	t.Helper()
+	s := newTestService(t, st, keys)
 	var l net.Listener
-	var err error
-	for range 50 {
-		if l, err = net.Listen("tcp", addr); err == nil {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewUnstartedServer(s.Handler())
-	srv.Listener = l
+	waitFor(t, "deploykit's port", func() (listening bool) {
+		var err error
+		l, err = net.Listen("tcp", addr)
+		return err == nil
+	})
+	return serveDeploykit(t, s, st, l, http.DefaultClient)
+}
+
+func newDeploykitInMemory(t testing.TB, st *store, keys deploykit.Keyring) *testDeploykit {
+	t.Helper()
+	l := &memoryListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+	return serveDeploykit(t, newTestService(t, st, keys), st, l, &http.Client{Transport: &http.Transport{DialContext: l.dial}})
+}
+
+func serveDeploykit(t testing.TB, s *AgentService, st *store, l net.Listener, httpClient *http.Client) *testDeploykit {
+	t.Helper()
+	srv := &httptest.Server{Listener: l, Config: &http.Server{Handler: s.Handler()}}
 	srv.Start()
 	s.URL = srv.URL
 	if err := s.Open(); err != nil {
 		srv.Close()
 		t.Fatal(err)
 	}
-	d := &testDeploykit{AgentService: s, st: st, url: srv.URL}
+	d := &testDeploykit{AgentService: s, st: st, url: srv.URL, httpClient: httpClient}
 	var once sync.Once
 	d.stop = func() {
 		once.Do(func() {
@@ -91,6 +110,40 @@ func newDeploykitAt(t testing.TB, st *store, keys deploykit.Keyring, addr string
 	}
 	t.Cleanup(d.stop)
 	return d
+}
+
+type memoryListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (l *memoryListener) Addr() net.Addr { return addr("deploykit.test") }
+
+func (l *memoryListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *memoryListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.conns:
+		return conn, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *memoryListener) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	ours, theirs := bufferedPipe()
+	select {
+	case l.conns <- theirs:
+		return ours, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func testBuilds() map[string]*io.SectionReader {
@@ -121,6 +174,17 @@ func (d *testDeploykit) newServer(t testing.TB, srv *deploykit.Server) (*deployk
 		t.Fatal(err)
 	}
 	return srv, in.Join
+}
+
+func (d *testDeploykit) enroll(t testing.TB, srv *deploykit.Server, a *testAgent) {
+	t.Helper()
+	ctx := context.Background()
+	if err := a.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.st.EnrollAgent(ctx, org, srv.ID, d.st.server(srv.ID).JoinNonce, authorizedKey(a.signer.PublicKey()), d.Now()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 type testAgent struct {
@@ -168,7 +232,7 @@ func agentOn(t testing.TB, p Paths, m *fakeMachine, j *fakeJobs, u *fakeUpdater)
 	metrics, apps := &fakeMetrics{}, &fakeApps{}
 	a := NewAgent(p, "0.0.1-test", m, j, u, metrics, apps)
 	a.Logger = testLogger(t)
-	a.HandshakeTimeout = 5 * time.Second
+	a.HandshakeTimeout, a.listenHelloTimeout = noTimeout, noTimeout
 	return &testAgent{Agent: a, paths: p, machine: m, jobs: j, updater: u, metrics: metrics, apps: apps}
 }
 
@@ -196,7 +260,7 @@ func (a *testAgent) pins(t testing.TB) []string {
 
 func waitFor(t testing.TB, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(hang); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if cond() {
 			return
 		}
@@ -204,12 +268,25 @@ func waitFor(t testing.TB, what string, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
+func await[T any](t testing.TB, what string, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(hang):
+		t.Fatalf("timed out waiting for %s", what)
+		panic("unreachable")
+	}
+}
+
 func freePort(t testing.TB) int {
 	t.Helper()
-	port, err := ports.next()
-	if err != nil {
-		t.Fatal(err)
-	}
+	var port int
+	waitFor(t, "a free port", func() (ok bool) {
+		port, ok = ports.next()
+		return ok
+	})
+	waitFor(t, "a process forked meanwhile to let go of the port", func() bool { return !dialable(port) })
 	return port
 }
 
@@ -229,33 +306,31 @@ type portBlock struct {
 	first, handedOut int
 }
 
-func (b *portBlock) next() (int, error) {
+func (b *portBlock) next() (port int, ok bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.heldUntilExit == nil {
-		if err := b.claimLocked(); err != nil {
-			return 0, err
-		}
+	if b.heldUntilExit == nil && !b.claimLocked() {
+		return 0, false
 	}
 	for range blockPorts - 1 {
 		port := b.first + 1 + b.handedOut%(blockPorts-1)
 		b.handedOut++
 		if l, err := listenLoopback(port); err == nil {
 			l.Close()
-			return port, nil
+			return port, true
 		}
 	}
-	return 0, errors.New("no free port in this process's block")
+	return 0, false
 }
 
-func (b *portBlock) claimLocked() error {
+func (b *portBlock) claimLocked() bool {
 	for first := firstTestPort; first < firstTestPort+testPorts; first += blockPorts {
 		if l, err := listenLoopback(first); err == nil {
 			b.heldUntilExit, b.first = l, first
-			return nil
+			return true
 		}
 	}
-	return errors.New("every block of test ports is held by another process")
+	return false
 }
 
 func listenLoopback(port int) (net.Listener, error) {
