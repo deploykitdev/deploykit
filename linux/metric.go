@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -45,6 +44,8 @@ type MetricRecorder struct {
 	slot     [metricSlotSize]byte
 	previous *counters
 	failing  map[string]bool
+
+	text bytes.Buffer
 }
 
 func NewMetricRecorder(path string) *MetricRecorder {
@@ -316,59 +317,73 @@ func (r *MetricRecorder) read() (*deploykit.ServerMetrics, error) {
 	return m, nil
 }
 
-func (r *MetricRecorder) readCounters() (*counters, error) {
-	c := &counters{at: r.Now(), networks: map[string]traffic{}}
-	b, err := os.ReadFile(filepath.Join(r.Proc, "stat"))
+func (r *MetricRecorder) readProc(name string) ([]byte, error) {
+	f, err := os.Open(filepath.Join(r.Proc, name))
 	if err != nil {
 		return nil, err
 	}
-	for line := range strings.Lines(string(b)) {
-		f := strings.Fields(line)
-		if len(f) == 0 || !strings.HasPrefix(f[0], "cpu") {
+	defer f.Close()
+	r.text.Reset()
+	if _, err := r.text.ReadFrom(f); err != nil {
+		return nil, err
+	}
+	return r.text.Bytes(), nil
+}
+
+func (r *MetricRecorder) readCounters() (*counters, error) {
+	c := &counters{at: r.Now(), networks: map[string]traffic{}}
+	stat, err := r.readProc("stat")
+	if err != nil {
+		return nil, err
+	}
+	for line := range bytes.Lines(stat) {
+		if !bytes.HasPrefix(line, []byte("cpu")) {
 			break
 		}
-		if f[0] != "cpu" {
+		times, isTotal := bytes.CutPrefix(line, []byte("cpu "))
+		if !isTotal {
 			c.cores++
 			continue
 		}
 		// user nice system idle iowait irq softirq steal; the guest times
 		// after them are already counted in user and nice.
-		times, err := parseInts(f[1:min(len(f), 9)])
-		if err != nil || len(times) < 5 {
+		var t [8]int64
+		n, err := parseInts(times, t[:])
+		if err != nil || n < 5 {
 			return nil, fmt.Errorf("parse %s/stat: %q", r.Proc, line)
 		}
-		for _, t := range times {
-			c.total += t
+		for _, v := range t {
+			c.total += v
 		}
-		c.busy = c.total - times[3] - times[4]
+		c.busy = c.total - t[3] - t[4]
 	}
 
-	b, err = os.ReadFile(filepath.Join(r.Proc, "net", "dev"))
+	dev, err := r.readProc("net/dev")
 	if err != nil {
 		return nil, err
 	}
-	for line := range strings.Lines(string(b)) {
-		name, rest, ok := strings.Cut(line, ":")
-		name = strings.TrimSpace(name)
+	for line := range bytes.Lines(dev) {
+		name, rest, ok := bytes.Cut(line, []byte(":"))
+		name = bytes.TrimSpace(name)
 		if !ok || !r.isPhysical(name) {
 			continue
 		}
-		n, err := parseInts(strings.Fields(rest))
-		if err != nil || len(n) < 9 {
+		var t [9]int64
+		if n, err := parseInts(rest, t[:]); err != nil || n < len(t) {
 			return nil, fmt.Errorf("parse %s/net/dev: %q", r.Proc, line)
 		}
-		c.networks[name] = traffic{in: n[0], out: n[8]}
+		c.networks[string(name)] = traffic{in: t[0], out: t[8]}
 	}
 	return c, nil
 }
 
-func (r *MetricRecorder) isPhysical(network string) bool {
-	_, err := os.Stat(filepath.Join(r.Networks, network, "device"))
+func (r *MetricRecorder) isPhysical(network []byte) bool {
+	_, err := os.Stat(filepath.Join(r.Networks, string(network), "device"))
 	return err == nil
 }
 
 func (r *MetricRecorder) readMemory() (used, total int64, err error) {
-	b, err := os.ReadFile(filepath.Join(r.Proc, "meminfo"))
+	b, err := r.readProc("meminfo")
 	if err != nil {
 		return 0, 0, err
 	}
@@ -379,9 +394,13 @@ func (r *MetricRecorder) readMemory() (used, total int64, err error) {
 
 func meminfo(b []byte, name string) (int64, error) {
 	for line := range bytes.Lines(b) {
-		if f := strings.Fields(string(line)); len(f) == 3 && f[0] == name {
-			kib, err := strconv.ParseInt(f[1], 10, 64)
-			return kib << 10, err
+		if value, ok := bytes.CutPrefix(line, []byte(name)); ok {
+			kib, isKiB := bytes.CutSuffix(bytes.TrimSpace(value), []byte(" kB"))
+			n, err := strconv.ParseInt(string(kib), 10, 64)
+			if !isKiB || err != nil {
+				break
+			}
+			return n << 10, nil
 		}
 	}
 	return 0, fmt.Errorf("no %s in meminfo", name)
@@ -397,13 +416,15 @@ func (r *MetricRecorder) readDisk() (used, total int64, err error) {
 	return used, used + int64(st.Bavail)*block, nil
 }
 
-func parseInts(fields []string) ([]int64, error) {
-	n := make([]int64, len(fields))
-	for i, f := range fields {
-		var err error
-		if n[i], err = strconv.ParseInt(f, 10, 64); err != nil {
-			return nil, err
+func parseInts(text []byte, into []int64) (n int, err error) {
+	for field := range bytes.FieldsSeq(text) {
+		if n == len(into) {
+			break
 		}
+		if into[n], err = strconv.ParseInt(string(field), 10, 64); err != nil {
+			return n, err
+		}
+		n++
 	}
 	return n, nil
 }

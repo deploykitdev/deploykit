@@ -1,10 +1,12 @@
 package ssh
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -250,30 +252,43 @@ func TestAgentService_Apps_ErrOutOfReach(t *testing.T) {
 	}
 }
 
+type pieces []string
+
+func (p *pieces) Read(b []byte) (int, error) {
+	if len(*p) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(b, (*p)[0])
+	if (*p)[0] = (*p)[0][n:]; (*p)[0] == "" {
+		*p = (*p)[1:]
+	}
+	return n, nil
+}
+
 func TestJSONLines(t *testing.T) {
 	t.Parallel()
-	var got []string
-	lines := &jsonLines[deploykit.LogLine]{each: func(line *deploykit.LogLine) error { got = append(got, line.Text); return nil }}
-	for _, piece := range []string{`{"text":"a"}` + "\n" + `{"te`, `xt":"b"`, "}\n"} {
-		if n, err := lines.Write([]byte(piece)); err != nil || n != len(piece) {
-			t.Fatalf("%q: n=%d err=%v", piece, n, err)
-		}
+	read := func(r io.Reader) (texts []string, err error) {
+		err = jsonLines(func(line *deploykit.LogLine) error { texts = append(texts, line.Text); return nil })(r)
+		return texts, err
 	}
-	if !slices.Equal(got, []string{"a", "b"}) {
-		t.Errorf("got=%q", got)
+	got, err := read(&pieces{`{"text":"a"}` + "\n" + `{"te`, `xt":"b"`, "}\n", `{"text":"cut o`})
+	if err != nil || !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("got=%q err=%v, want the two lines that ended", got, err)
 	}
-	if _, err := lines.Write([]byte("not JSON\n")); err == nil {
+	if _, err := read(strings.NewReader("not JSON\n")); err == nil {
 		t.Error("a line that isn't JSON was read")
 	}
-
-	endless := &jsonLines[deploykit.LogLine]{}
-	var err error
-	for range 1000 {
-		if _, err = endless.Write(bytes.Repeat([]byte("x"), 32<<10)); err != nil {
-			break
-		}
-	}
-	if !errors.Is(err, errLineTooLong) {
+	endless := io.LimitReader(repeating('x'), 32<<20)
+	if _, err := read(endless); !errors.Is(err, bufio.ErrTooLong) {
 		t.Errorf("err=%v, want a server that never ends its line cut off", err)
 	}
+}
+
+type repeating byte
+
+func (r repeating) Read(b []byte) (int, error) {
+	for i := range b {
+		b[i] = byte(r)
+	}
+	return len(b), nil
 }

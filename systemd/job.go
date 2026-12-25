@@ -96,9 +96,10 @@ func (r *JobRunner) AttachJob(ctx context.Context, id deploykit.JobID, offset in
 		return nil, err
 	}
 	unitChecked := time.Now()
+	buf := make([]byte, 32<<10)
 	for {
 		if f, err := os.Open(r.path(id, "log")); err == nil {
-			n, err := io.Copy(w, io.NewSectionReader(f, offset, 1<<62))
+			n, err := io.CopyBuffer(w, io.NewSectionReader(f, offset, 1<<62), buf)
 			f.Close()
 			offset += n
 			if err != nil {

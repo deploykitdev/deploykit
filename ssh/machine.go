@@ -346,7 +346,8 @@ func (a *Agent) establish(conn net.Conn, via deploykit.Carrier) error {
 		auth = append(auth, ssh.Password(cfg.Token))
 	}
 	var pinID string
-	sc, chans, reqs, err := ssh.NewClientConn(conn, "deploykit", &ssh.ClientConfig{
+	heard := newHeardConn(conn)
+	sc, chans, reqs, err := ssh.NewClientConn(heard, "deploykit", &ssh.ClientConfig{
 		User: cfg.ServerID,
 		Auth: auth,
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
@@ -375,7 +376,7 @@ func (a *Agent) establish(conn net.Conn, via deploykit.Carrier) error {
 		sc.Close()
 		return errors.New("the pin it matched was replaced during the handshake")
 	}
-	s := &agentSession{a: a, conn: sc, via: via, pinID: pinID, started: time.Now()}
+	s := &agentSession{a: a, conn: sc, heard: heard, via: via, pinID: pinID, started: time.Now()}
 	a.sessions[s] = struct{}{}
 	a.signalLocked()
 	a.mu.Unlock()

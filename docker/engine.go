@@ -35,6 +35,8 @@ const (
 	pingTimeout   = 10 * time.Second
 	readTimeout   = time.Minute
 	changeTimeout = 2 * time.Minute
+
+	maxReaders = 4
 )
 
 type Engine struct {
@@ -44,21 +46,30 @@ type Engine struct {
 	host     string
 	filesDir string
 	docker   *client.Client
+	readers  chan struct{}
 }
 
 var _ deploykit.ContainerEngine = (*Engine)(nil)
 
 func NewEngine(host, filesDir string) *Engine {
-	return &Engine{host: host, filesDir: filesDir, PullStall: 5 * time.Minute}
+	return &Engine{host: host, filesDir: filesDir, PullStall: 5 * time.Minute, readers: make(chan struct{}, maxReaders)}
 }
 
 func (e *Engine) Open() error {
-	docker, err := client.New(client.WithHost(e.host))
+	docker, err := e.connect()
 	if err != nil {
-		return fmt.Errorf("docker: %w", err)
+		return err
 	}
 	e.docker = docker
 	return nil
+}
+
+func (e *Engine) connect() (*client.Client, error) {
+	docker, err := client.New(client.WithHost(e.host))
+	if err != nil {
+		return nil, fmt.Errorf("docker: %w", err)
+	}
+	return docker, nil
 }
 
 func (e *Engine) Ping(ctx context.Context) error {
@@ -68,6 +79,21 @@ func (e *Engine) Ping(ctx context.Context) error {
 		return fmt.Errorf("docker: %w", err)
 	}
 	return nil
+}
+
+func (e *Engine) Version(ctx context.Context) (string, error) {
+	// A moby client's first call locks out all others, whatever their
+	// deadline, until Docker answers it.
+	docker, err := e.connect()
+	if err != nil {
+		return "", err
+	}
+	defer docker.Close()
+	v, err := docker.ServerVersion(ctx, client.ServerVersionOptions{})
+	if err != nil {
+		return "", fmt.Errorf("docker: %w", err)
+	}
+	return v.Version, nil
 }
 
 func (e *Engine) Close() error {
@@ -83,6 +109,12 @@ func (e *Engine) FindContainers(ctx context.Context, id deploykit.AppID) ([]*dep
 	}
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
+	select {
+	case e.readers <- struct{}{}:
+		defer func() { <-e.readers }()
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait to list containers: %w", ctx.Err())
+	}
 	list, err := e.docker.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: labelled(id)})
 	if err != nil {
 		return nil, fmt.Errorf("list containers: %w", err)

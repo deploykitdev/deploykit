@@ -3,6 +3,7 @@
 package linux
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -103,6 +104,9 @@ func (f appFiles) save(id deploykit.AppID, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
+	}
+	if saved, err := os.ReadFile(f.path(id)); err == nil && bytes.Equal(saved, b) {
+		return nil
 	}
 	if err := os.MkdirAll(f.dir, 0o700); err != nil {
 		return err

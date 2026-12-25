@@ -27,6 +27,13 @@ func TestEngine(t *testing.T) {
 	t.Parallel()
 	engine, files := mustOpenEngine(t)
 
+	t.Run("Version", func(t *testing.T) {
+		t.Parallel()
+		if v, err := engine.Version(t.Context()); err != nil || v == "" || strings.ContainsAny(v, " \n") {
+			t.Errorf("version=%q err=%v", v, err)
+		}
+	})
+
 	t.Run("RunsAndDeletes", func(t *testing.T) {
 		t.Parallel()
 		app := newApp(t, engine, "cat /etc/greeting; echo oops >&2; echo $PRICE; exec sleep 60")

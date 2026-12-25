@@ -20,6 +20,7 @@ import (
 type agentSession struct {
 	a       *Agent
 	conn    ssh.Conn
+	heard   *heardConn
 	via     deploykit.Carrier
 	pinID   string
 	started time.Time
@@ -55,29 +56,11 @@ func (s *agentSession) serve(chans <-chan ssh.NewChannel, reqs <-chan *ssh.Reque
 }
 
 func (s *agentSession) keepalive(ctx context.Context) {
-	d := s.a.config().keepalive()
-	for missed := 0; missed < 2; {
-		sleep(ctx, d)
-		if ctx.Err() != nil {
-			return
-		}
-		res := make(chan error, 1)
-		go func() {
-			_, _, err := s.conn.SendRequest(reqKeepalive, true, nil)
-			res <- err
-		}()
-		select {
-		case err := <-res:
-			if err != nil {
-				return
-			}
-			missed = 0
-		case <-time.After(d):
-			missed++
-		}
+	interval := s.a.config().keepalive()
+	if !keepAlive(ctx, s.conn, s.heard, interval, interval) {
+		s.a.Logger.Info("deploykit stopped answering", "via", s.via)
+		s.conn.Close()
 	}
-	s.a.Logger.Info("deploykit stopped answering", "via", s.via)
-	s.conn.Close()
 }
 
 func (s *agentSession) events(ctx context.Context) {
@@ -144,7 +127,7 @@ func (a *Agent) do(ctx context.Context, ch ssh.Channel, req request) (any, error
 		if err := decode(req.Args, &args); err != nil {
 			return nil, err
 		}
-		code, err := a.machine.Exec(ctx, args.Argv, ch, ch.Stderr())
+		code, err := a.machine.Exec(ctx, args.Argv, smallPackets{ch}, smallPackets{ch.Stderr()})
 		return execResult{ExitCode: code}, err
 	case opPut:
 		var args putArgs
@@ -165,7 +148,7 @@ func (a *Agent) do(ctx context.Context, ch ssh.Channel, req request) (any, error
 		if err != nil {
 			return nil, err
 		}
-		st, err := a.jobs.AttachJob(ctx, id, args.Offset, args.Follow, ch)
+		st, err := a.jobs.AttachJob(ctx, id, args.Offset, args.Follow, smallPackets{ch})
 		return wireStatus(st), err
 	case opJobCancel:
 		var args jobArgs
@@ -233,6 +216,10 @@ func (a *Agent) do(ctx context.Context, ch ssh.Channel, req request) (any, error
 		var args metricMinutesArgs
 		if err := decode(req.Args, &args); err != nil {
 			return nil, err
+		}
+		if args.StreamAtMost > 0 {
+			limit := min(args.StreamAtMost, maxMetricMinutes)
+			return nil, streamMetrics(ch, wireMetricsOf(a.metrics.FinishedMetricMinutes(args.After, args.Until, limit)))
 		}
 		return metricMinutesResult{Minutes: wireMetricsOf(a.metrics.FinishedMetricMinutes(args.After, args.Until, maxMetricMinutes))}, nil
 	}

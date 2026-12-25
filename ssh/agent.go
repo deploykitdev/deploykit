@@ -66,6 +66,8 @@ type AgentService struct {
 	carrierWriteInterval time.Duration
 	addressChangePoll    time.Duration
 
+	storingMetrics chan struct{}
+
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
@@ -148,6 +150,8 @@ func NewAgentService(keys deploykit.Keyring, servers deploykit.ServerService, ag
 		carrierWriteInterval: 10 * time.Second,
 		addressChangePoll:    5 * time.Second,
 
+		storingMetrics: make(chan struct{}, 1),
+
 		sessions:    map[deploykit.ServerID]*session{},
 		downSince:   map[deploykit.ServerID]time.Time{},
 		dialing:     map[deploykit.ServerID]bool{},
@@ -193,7 +197,9 @@ func (s *AgentService) Open() error {
 		if !srv.ConnectedAt.IsZero() {
 			s.recordDisconnected(srv.OrganizationID, srv.ID)
 		}
-		s.startDialing(srv.ID)
+		if worthDialing(srv) {
+			s.startDialing(srv.ID)
+		}
 	}
 	for _, job := range jobs {
 		s.follow(job)
@@ -252,7 +258,9 @@ func (s *AgentService) scan() {
 			continue
 		}
 		for _, srv := range servers {
-			s.startDialing(srv.ID)
+			if worthDialing(srv) {
+				s.startDialing(srv.ID)
+			}
 		}
 	}
 }

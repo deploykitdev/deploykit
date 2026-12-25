@@ -41,7 +41,7 @@ func (s *AgentService) Exec(ctx context.Context, orgID deploykit.OrganizationID,
 		return 0, err
 	}
 	var res execResult
-	if err := sess.call(ctx, opExec, execArgs{Argv: argv}, nil, stdout, stderr, &res); err != nil {
+	if err := sess.call(ctx, opExec, execArgs{Argv: argv}, nil, into(stdout), into(stderr), &res); err != nil {
 		return 0, refusal(err, errExecRefused)
 	}
 	return res.ExitCode, nil

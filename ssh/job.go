@@ -172,7 +172,7 @@ func (s *AgentService) runJob(ctx context.Context, f *follower, sess *session, j
 	}
 	out := &jobOutput{ctx: ctx, jobs: s.jobs, job: job, max: s.MaxJobOutput, stored: job.OutputLen}
 	stop := s.storeOutputEvery(ctx, out)
-	err := sess.call(ctx, opJobAttach, jobAttachArgs{ID: job.ID.String(), Offset: job.OutputLen, Follow: true}, nil, out, nil, &st)
+	err := sess.call(ctx, opJobAttach, jobAttachArgs{ID: job.ID.String(), Offset: job.OutputLen, Follow: true}, nil, into(out), nil, &st)
 	stop()
 	if serr := out.store(); err == nil {
 		err = serr

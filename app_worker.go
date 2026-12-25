@@ -204,6 +204,9 @@ func (w *appWorker) keepLive(ctx context.Context, v *appView) (*AppState, time.D
 		w.record.Late = nil
 		w.saveRecordNowOrLater()
 	}
+	if v.allReady() {
+		return w.deleteOld(ctx, v)
+	}
 	refused, err := splitRefusal(w.pullMissing(ctx, v))
 	if err == nil && refused == nil {
 		refused, err = splitRefusal(w.startMissing(ctx, v))

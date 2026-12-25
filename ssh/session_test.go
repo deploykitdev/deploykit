@@ -377,7 +377,7 @@ func TestAgentService_StatusAndDisconnectAreScopedToTheOrganization(t *testing.T
 	d.Disconnect(other, srv.ID)
 	d.Disconnect(deploykit.OrganizationID{}, srv.ID)
 	select {
-	case <-sess.closed:
+	case <-sess.ctx.Done():
 		t.Error("another organization's Disconnect closed the session")
 	case <-time.After(300 * time.Millisecond):
 	}
@@ -705,7 +705,7 @@ func TestAgentService_CarrierReportsAreThrottled(t *testing.T) {
 	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
 	d.carrierWriteInterval = time.Hour
 	srv, _ := d.newServer(t, nil)
-	sess := &session{serverID: srv.ID, orgID: org, via: deploykit.CarrierDirect, closed: make(chan struct{})}
+	sess := &session{serverID: srv.ID, orgID: org, via: deploykit.CarrierDirect}
 	agentEnd, ours := net.Pipe()
 	done := make(chan struct{})
 	go func() {
@@ -798,14 +798,14 @@ func TestAgentService_SSHSessionOverAHostKeyTheAgentDoesntReportIsClosed(t *test
 	d.checkSSHHostKey(ctx, live, []string{reported})
 	d.checkSSHHostKey(ctx, &session{serverID: srv.ID, orgID: org, via: deploykit.CarrierSSH, sshHostKey: reported, conn: live.conn}, []string{reported})
 	select {
-	case <-live.closed:
+	case <-live.ctx.Done():
 		t.Fatal("a session was closed though its sshd, if any, is the server's")
 	case <-time.After(300 * time.Millisecond):
 	}
 
 	d.checkSSHHostKey(ctx, &session{serverID: srv.ID, orgID: org, via: deploykit.CarrierSSH, sshHostKey: interceptor, conn: live.conn}, []string{reported})
 	select {
-	case <-live.closed:
+	case <-live.ctx.Done():
 	case <-time.After(5 * time.Second):
 		t.Fatal("a session carried over sshd with a host key the agent doesn't report is still open")
 	}
@@ -970,5 +970,34 @@ func TestAgent_DirectDialThatLandsDuringADialledSessionIsDropped(t *testing.T) {
 	}
 	if !d.status(org, srv.ID).Connected {
 		t.Error("the dialled session ended")
+	}
+}
+
+type slowToDescribe struct {
+	*fakeMachine
+	asked, answer chan struct{}
+}
+
+func (m slowToDescribe) Info(ctx context.Context) (*deploykit.AgentInfo, error) {
+	close(m.asked)
+	<-m.answer
+	return m.fakeMachine.Info(ctx)
+}
+
+func TestAgentService_KnownAgentHoldsNoHandshakeSlot(t *testing.T) {
+	t.Parallel()
+	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+	_, join := d.newServer(t, nil)
+	a := newAgent(t, join, nil)
+	m := slowToDescribe{a.machine, make(chan struct{}), make(chan struct{})}
+	a.Agent.machine = m
+	a.run(t)
+	<-m.asked
+	d.mu.Lock()
+	held := d.inbound
+	d.mu.Unlock()
+	close(m.answer)
+	if held != 0 {
+		t.Errorf("%d handshake slots are held by an agent that has proved who it is", held)
 	}
 }

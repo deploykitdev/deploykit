@@ -47,6 +47,42 @@ func TestAppRecordStore(t *testing.T) {
 	}
 }
 
+func TestAppSpecStore_WritesOnlyAChange(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "apps")
+	store := linux.NewAppSpecStore(dir)
+	spec := &deploykit.AppSpec{AppID: deploykit.NewID[deploykit.App](&deploykit.IDGenerator{}, time.Now()), Want: deploykit.WantRunning}
+	path := filepath.Join(dir, spec.AppID.String()+".json")
+	save := func() os.FileInfo {
+		t.Helper()
+		if err := store.SaveAppSpec(spec); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+
+	first := save()
+	if again := save(); !os.SameFile(first, again) {
+		t.Error("the same spec was written twice")
+	}
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	save()
+	if got, err := store.LoadAppSpec(spec.AppID); err != nil || got.Want != spec.Want {
+		t.Errorf("a damaged file saved over: %+v, %v", got, err)
+	}
+	spec.Want = deploykit.WantStopped
+	save()
+	if got, err := store.LoadAppSpec(spec.AppID); err != nil || got.Want != deploykit.WantStopped {
+		t.Errorf("a changed spec saved: %+v, %v", got, err)
+	}
+}
+
 func TestAppSpecStore(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "apps")

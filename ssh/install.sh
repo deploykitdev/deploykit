@@ -116,6 +116,7 @@ Wants=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
+Environment=GODEBUG=disablethp=1
 ExecStart=$BIN run
 Restart=always
 RestartSec=1

@@ -29,6 +29,8 @@ type Machine struct {
 
 	OSRelease     string
 	KernelRelease string
+
+	DockerVersion func(context.Context) (string, error)
 }
 
 func NewMachine() *Machine {
@@ -56,10 +58,12 @@ func (m *Machine) Info(ctx context.Context) (*deploykit.AgentInfo, error) {
 	if b, err := os.ReadFile(m.KernelRelease); err == nil {
 		info.Kernel = strings.TrimSpace(string(b))
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	if out, err := exec.CommandContext(ctx, "docker", "version", "--format", "{{.Server.Version}}").Output(); err == nil {
-		info.Docker = strings.TrimSpace(string(out))
+	if m.DockerVersion != nil {
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		if v, err := m.DockerVersion(ctx); err == nil {
+			info.Docker = v
+		}
 	}
 	return info, nil
 }
