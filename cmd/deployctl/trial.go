@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -24,6 +25,9 @@ const (
 
 	unusualPostgresPort = 6543
 	unusualMySQLPort    = 3399
+
+	firstTrialPort = 20000
+	trialPorts     = 10_000
 
 	trialStopTimeout    = 5 * time.Second
 	deleteTimeout       = 2 * time.Minute
@@ -42,22 +46,29 @@ type startError struct {
 	timedOut bool
 }
 
+type trialEngine interface {
+	deploykit.ContainerEngine
+
+	FindVolumes(ctx context.Context, id deploykit.AppID) ([]string, error)
+}
+
 type trial struct {
 	StartTimeout time.Duration
 	Stage        func(string)
 	Warn         func(string)
 	Logs         func(services []string, logs string)
 
-	engine   *docker.Engine
-	template *deploykit.Template
-	answers  map[string]string
-	id       deploykit.AppID
-	facts    map[string]string
-	values   map[string]string
-	runner   *deploykit.Reconciler
+	engine       trialEngine
+	template     *deploykit.Template
+	answers      map[string]string
+	id           deploykit.AppID
+	facts        map[string]string
+	values       map[string]string
+	reservations []io.Closer
+	runner       *deploykit.Reconciler
 }
 
-func newTrial(engine *docker.Engine, t *deploykit.Template, answers map[string]string) *trial {
+func newTrial(engine trialEngine, t *deploykit.Template, answers map[string]string) *trial {
 	return &trial{
 		StartTimeout: 5 * time.Minute,
 		Stage:        func(string) {},
@@ -116,7 +127,7 @@ func cacheDir(getenv func(string) string) (string, error) {
 	return filepath.Join(home, ".cache", "deployctl"), nil
 }
 
-func newReconciler(engine *docker.Engine) *deploykit.Reconciler {
+func newReconciler(engine trialEngine) *deploykit.Reconciler {
 	r := deploykit.NewReconciler(engine, savesNothing{}, savesNothing{})
 	r.StopTimeout = trialStopTimeout
 	return r
@@ -175,7 +186,7 @@ func errAlreadyRunning(t *deploykit.Template) error {
 	}
 }
 
-func isLeft(ctx context.Context, engine *docker.Engine, id deploykit.AppID) (bool, error) {
+func isLeft(ctx context.Context, engine trialEngine, id deploykit.AppID) (bool, error) {
 	containers, err := engine.FindContainers(ctx, id)
 	if err != nil {
 		return false, err
@@ -372,6 +383,7 @@ func (a *trial) waitForDomain(ctx context.Context, d deploykit.TemplateDomain) e
 }
 
 func (a *trial) Close() error {
+	defer a.releasePorts()
 	if a.runner == nil {
 		return nil
 	}
@@ -391,7 +403,7 @@ func (a *trial) Close() error {
 	return nil
 }
 
-func deleteTrial(ctx context.Context, engine *docker.Engine, id deploykit.AppID) error {
+func deleteTrial(ctx context.Context, engine trialEngine, id deploykit.AppID) error {
 	ctx, cancel := context.WithTimeout(ctx, deleteTimeout)
 	defer cancel()
 	runner := newReconciler(engine)
@@ -429,33 +441,28 @@ func (a *trial) newFacts() ([]deploykit.PortSpec, error) {
 			c.Close()
 		}
 	}()
-	hold := func(protocol deploykit.Protocol, port int) (int, error) {
-		c, address, err := listen(protocol, port)
-		if err != nil {
-			return 0, err
-		}
-		holding = append(holding, c)
-		held, err := netip.ParseAddrPort(address.String())
-		return int(held.Port()), err
-	}
 
 	for _, p := range a.template.Ports {
-		wanted := 0
+		port := p.Port
 		if p.Fixed {
-			wanted = p.Port
-		}
-		port, err := hold(p.Protocol, wanted)
-		onlyDockerMayBind := p.Fixed && errors.Is(err, fs.ErrPermission)
-		if onlyDockerMayBind {
-			port, err = wanted, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("the app needs %s port %d on this computer: %w", p.Protocol, wanted, err)
+			c, err := listen(p.Protocol, port)
+			onlyDockerMayBind := errors.Is(err, fs.ErrPermission)
+			if err != nil && !onlyDockerMayBind {
+				return nil, fmt.Errorf("the app needs %s port %d on this computer: %w", p.Protocol, port, err)
+			}
+			if err == nil {
+				holding = append(holding, c)
+			}
+		} else {
+			var err error
+			if port, err = a.reservePort(p.Protocol); err != nil {
+				return nil, err
+			}
 		}
 		ports = append(ports, deploykit.AppPort{Name: p.Name, Protocol: p.Protocol, HostPort: port})
 	}
 	for _, d := range a.template.Domains {
-		port, err := hold(deploykit.ProtocolTCP, 0)
+		port, err := a.reservePort(deploykit.ProtocolTCP)
 		if err != nil {
 			return nil, err
 		}
@@ -473,18 +480,40 @@ func (a *trial) newFacts() ([]deploykit.PortSpec, error) {
 	return published, nil
 }
 
-func listen(protocol deploykit.Protocol, port int) (io.Closer, net.Addr, error) {
+func (a *trial) reservePort(protocol deploykit.Protocol) (int, error) {
+	unused := deploykit.ProtocolUDP
+	if protocol == deploykit.ProtocolUDP {
+		unused = deploykit.ProtocolTCP
+	}
+	for _, i := range rand.Perm(trialPorts) {
+		port := firstTrialPort + i
+		reservation, err := listen(unused, port)
+		if err != nil {
+			continue
+		}
+		free, err := listen(protocol, port)
+		if err != nil {
+			reservation.Close()
+			continue
+		}
+		free.Close()
+		a.reservations = append(a.reservations, reservation)
+		return port, nil
+	}
+	return 0, fmt.Errorf("no %s port from %d to %d is free on this computer", protocol, firstTrialPort, firstTrialPort+trialPorts-1)
+}
+
+func (a *trial) releasePorts() {
+	for _, r := range a.reservations {
+		r.Close()
+	}
+	a.reservations = nil
+}
+
+func listen(protocol deploykit.Protocol, port int) (io.Closer, error) {
 	address := netip.AddrPortFrom(loopback, uint16(port)).String()
 	if protocol == deploykit.ProtocolUDP {
-		c, err := net.ListenPacket("udp4", address)
-		if err != nil {
-			return nil, nil, err
-		}
-		return c, c.LocalAddr(), nil
+		return net.ListenPacket("udp4", address)
 	}
-	l, err := net.Listen("tcp4", address)
-	if err != nil {
-		return nil, nil, err
-	}
-	return l, l.Addr(), nil
+	return net.Listen("tcp4", address)
 }

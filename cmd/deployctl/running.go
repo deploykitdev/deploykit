@@ -41,7 +41,12 @@ func holdRun(file string) (release func(), err error) {
 		f.Close()
 		return nil, err
 	}
-	return func() { f.Close() }, nil
+	return func() { unlock(f) }, nil
+}
+
+func unlock(f *os.File) {
+	syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	f.Close()
 }
 
 func writePID(f *os.File) error {
@@ -60,7 +65,7 @@ func findRun(file string) (pid int, err error) {
 	defer f.Close()
 	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
 	if err == nil {
-		return 0, nil
+		return 0, syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	}
 	if !errors.Is(err, syscall.EWOULDBLOCK) {
 		return 0, fmt.Errorf("lock %s: %w", file, err)

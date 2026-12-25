@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/deploykitdev/deploykit/internal/enginetest"
 )
 
 const testCatalog = "testdata/catalog"
@@ -61,7 +64,9 @@ func TestCatalogRun(t *testing.T) {
 	t.Run("OK", func(t *testing.T) {
 		t.Parallel()
 		mustOpenEngine(t)
-		out, err := runCommandIn(t, os.Getenv, "catalog", "run", "--dir", testCatalog, "notes", "--set", "TITLE=Mine", "--test")
+		enginetest.HoldNetworkSlot(t)
+		dir, slug := catalogOfItsOwn(t)
+		out, err := runCommandIn(t, withOwnCache(t), "catalog", "run", "--dir", dir, slug, "--set", "TITLE=Mine", "--test")
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
@@ -75,8 +80,9 @@ func TestCatalogRun(t *testing.T) {
 	t.Run("ErrNotRunning", func(t *testing.T) {
 		t.Parallel()
 		mustOpenEngine(t)
+		getenv := withOwnCache(t)
 		for _, command := range []string{"logs", "stop"} {
-			if _, err := runCommandIn(t, os.Getenv, "catalog", command, "never-started"); err == nil || !strings.Contains(shown(err), "Never-started isn't running on this computer") {
+			if _, err := runCommandIn(t, getenv, "catalog", command, "never-started"); err == nil || !strings.Contains(shown(err), "Never-started isn't running on this computer") {
 				t.Errorf("%s: err=%v", command, err)
 			}
 		}
@@ -129,6 +135,19 @@ func TestCatalogRun(t *testing.T) {
 			}
 		}
 	})
+}
+
+func catalogOfItsOwn(tb testing.TB) (dir, slug string) {
+	tb.Helper()
+	dir, slug = tb.TempDir(), newSlug()
+	err := errors.Join(
+		os.CopyFS(dir, os.DirFS(testCatalog)),
+		os.Rename(filepath.Join(dir, "apps/notes"), filepath.Join(dir, "apps", slug)),
+	)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return dir, slug
 }
 
 func brokenCatalog(tb testing.TB) string {
