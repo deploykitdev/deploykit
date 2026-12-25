@@ -153,8 +153,8 @@ export function ChartTooltip({ x, y, width, side = "top", children }: { x: numbe
   return (
     <div
       aria-hidden
-      className={cx(floatingSurface, "pointer-events-none absolute z-10 rounded-md px-2.5 py-1.5 text-xs whitespace-nowrap")}
-      style={{ left, top: y, transform }}
+      className={cx(floatingSurface, "pointer-events-none absolute z-10 w-max rounded-md px-2.5 py-1.5 text-xs")}
+      style={{ left, top: y, maxWidth: width, transform }}
     >
       {children}
     </div>
