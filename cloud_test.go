@@ -1198,21 +1198,21 @@ func TestClouds_Worker(t *testing.T) {
 			w := newWorker(t)
 			s := w.add(deploykit.ServerCreating)
 			entered := make(chan struct{})
-			var returned bool
+			var returnedWithoutLock bool
 			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
 				return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
 			}
 			w.cloud.CreateServerFn = func(ctx context.Context, req deploykit.ServerRequest) (*deploykit.CloudServer, error) {
 				close(entered)
 				<-ctx.Done()
-				returned = true // read after Close without a lock: -race reports it unless Close waited
+				returnedWithoutLock = true
 				return nil, ctx.Err()
 			}
 			w.open(t)
 
 			mustReceive(t, entered, "CreateServer")
 			w.close()
-			if !returned {
+			if !returnedWithoutLock {
 				t.Fatal("Close returned before the step it cancelled")
 			}
 			if got, _ := w.servers.get(s.ID); got.Status != deploykit.ServerCreating {
