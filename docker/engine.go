@@ -56,12 +56,20 @@ func NewEngine(host, filesDir string) *Engine {
 }
 
 func (e *Engine) Open() error {
-	docker, err := client.New(client.WithHost(e.host))
+	docker, err := e.connect()
 	if err != nil {
-		return fmt.Errorf("docker: %w", err)
+		return err
 	}
 	e.docker = docker
 	return nil
+}
+
+func (e *Engine) connect() (*client.Client, error) {
+	docker, err := client.New(client.WithHost(e.host))
+	if err != nil {
+		return nil, fmt.Errorf("docker: %w", err)
+	}
+	return docker, nil
 }
 
 func (e *Engine) Ping(ctx context.Context) error {
@@ -74,7 +82,14 @@ func (e *Engine) Ping(ctx context.Context) error {
 }
 
 func (e *Engine) Version(ctx context.Context) (string, error) {
-	v, err := e.docker.ServerVersion(ctx, client.ServerVersionOptions{})
+	// A moby client's first call locks out all others, whatever their
+	// deadline, until Docker answers it.
+	docker, err := e.connect()
+	if err != nil {
+		return "", err
+	}
+	defer docker.Close()
+	v, err := docker.ServerVersion(ctx, client.ServerVersionOptions{})
 	if err != nil {
 		return "", fmt.Errorf("docker: %w", err)
 	}

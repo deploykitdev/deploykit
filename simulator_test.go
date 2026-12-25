@@ -64,6 +64,15 @@ func TestSimulator(t *testing.T) {
 	}
 }
 
+func TestSimulator_ReplaysARolloutThatIsDoneAtOnce(t *testing.T) {
+	t.Parallel()
+	s := randomScenario(131620)
+	first := simulate(t, s).trace
+	for range 30 {
+		mustReplay(t, s, first)
+	}
+}
+
 func TestSimulator_KeepsEnginePromises(t *testing.T) {
 	t.Parallel()
 	for _, promise := range enginetest.Promises() {
