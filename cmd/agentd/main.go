@@ -101,6 +101,7 @@ func run(
 			return err
 		}
 		defer engine.Close()
+		machine.DockerVersion = engine.Version
 		apps := deploykit.NewReconciler(engine, linux.NewAppRecordStore(filepath.Join(kept, "records")), linux.NewAppSpecStore(paths.AppSpecs))
 		apps.Logger = logger
 		if err := apps.Open(); err != nil {

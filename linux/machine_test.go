@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -160,11 +161,17 @@ func TestMachine_Info(t *testing.T) {
 	m.KernelRelease = filepath.Join(dir, "osrelease")
 	os.WriteFile(m.OSRelease, []byte("NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04.5 LTS\"\n"), 0o644)
 	os.WriteFile(m.KernelRelease, []byte("6.8.0-51-generic\n"), 0o644)
+	m.DockerVersion = func(context.Context) (string, error) { return "29.1.0", nil }
 	info, err := m.Info(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.OS != "Ubuntu 24.04.5 LTS" || info.Kernel != "6.8.0-51-generic" || info.Hostname == "" || info.Arch == "" {
+	if info.OS != "Ubuntu 24.04.5 LTS" || info.Kernel != "6.8.0-51-generic" || info.Docker != "29.1.0" || info.Hostname == "" || info.Arch == "" {
 		t.Fatalf("info %+v", info)
+	}
+
+	m.DockerVersion = func(context.Context) (string, error) { return "", errors.New("connection refused") }
+	if info, err := m.Info(context.Background()); err != nil || info.Docker != "" || info.Hostname == "" {
+		t.Errorf("without Docker: info=%+v err=%v", info, err)
 	}
 }
