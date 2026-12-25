@@ -2,7 +2,6 @@ package ssh
 
 import (
 	"context"
-	"io"
 	"net"
 	"slices"
 	"sync"
@@ -32,33 +31,39 @@ func (e *sshEnd) answerPings(reqs <-chan *ssh.Request) {
 
 type bufferedConn struct {
 	net.Conn
-	in, out chan []byte
-	unread  []byte
+	written chan []byte
 	closed  chan struct{}
-	close   *sync.Once
+	once    sync.Once
 }
 
 func bufferedPipe() (a, b net.Conn) {
-	ab, ba, closed, once := make(chan []byte, 64), make(chan []byte, 64), make(chan struct{}), &sync.Once{}
-	return &bufferedConn{in: ba, out: ab, closed: closed, close: once}, &bufferedConn{in: ab, out: ba, closed: closed, close: once}
+	x, y := net.Pipe()
+	return newBufferedConn(x), newBufferedConn(y)
 }
 
-func (c *bufferedConn) Read(p []byte) (int, error) {
-	if len(c.unread) == 0 {
+func newBufferedConn(conn net.Conn) *bufferedConn {
+	c := &bufferedConn{Conn: conn, written: make(chan []byte, 64), closed: make(chan struct{})}
+	go c.send()
+	return c
+}
+
+func (c *bufferedConn) send() {
+	defer c.Close()
+	for {
 		select {
-		case c.unread = <-c.in:
+		case b := <-c.written:
+			if _, err := c.Conn.Write(b); err != nil {
+				return
+			}
 		case <-c.closed:
-			return 0, io.EOF
+			return
 		}
 	}
-	n := copy(p, c.unread)
-	c.unread = c.unread[n:]
-	return n, nil
 }
 
 func (c *bufferedConn) Write(p []byte) (int, error) {
 	select {
-	case c.out <- slices.Clone(p):
+	case c.written <- slices.Clone(p):
 		return len(p), nil
 	case <-c.closed:
 		return 0, net.ErrClosed
@@ -66,12 +71,9 @@ func (c *bufferedConn) Write(p []byte) (int, error) {
 }
 
 func (c *bufferedConn) Close() error {
-	c.close.Do(func() { close(c.closed) })
-	return nil
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
 }
-
-func (c *bufferedConn) RemoteAddr() net.Addr { return addr("peer") }
-func (c *bufferedConn) LocalAddr() net.Addr  { return addr("here") }
 
 func sshPair(t *testing.T, wrap func(net.Conn) net.Conn) (deploykitEnd, agentEnd *sshEnd) {
 	t.Helper()

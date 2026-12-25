@@ -1,0 +1,284 @@
+package docker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
+
+	"github.com/deploykitdev/deploykit"
+)
+
+type memoryListener struct {
+	conns  chan net.Conn
+	closed context.Context
+	close  context.CancelFunc
+}
+
+func newMemoryListener() *memoryListener {
+	l := &memoryListener{conns: make(chan net.Conn)}
+	l.closed, l.close = context.WithCancel(context.Background())
+	return l
+}
+
+func (l *memoryListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.closed.Done():
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *memoryListener) Dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	ours, theirs := net.Pipe()
+	select {
+	case l.conns <- theirs:
+		return ours, nil
+	case <-l.closed.Done():
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (l *memoryListener) Close() error {
+	l.close()
+	return nil
+}
+
+func (l *memoryListener) Addr() net.Addr { return &net.UnixAddr{Name: "docker", Net: "memory"} }
+
+func newFakeDocker(t *testing.T, routes map[string]http.HandlerFunc) *Engine {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/_ping", func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Api-Version", "1.47") })
+	for route, handle := range routes {
+		method, path, _ := strings.Cut(route, " ")
+		mux.HandleFunc(method+" /v1.47"+path, handle)
+	}
+	listener, server := newMemoryListener(), &http.Server{Handler: mux}
+	go server.Serve(listener)
+	t.Cleanup(func() { server.Close() })
+
+	const host = "tcp://docker"
+	engine := NewEngine(host, t.TempDir())
+	var err error
+	if engine.docker, err = client.New(client.WithHost(host), client.WithDialContext(listener.Dial)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { engine.Close() })
+	return engine
+}
+
+func answers(status int, body any) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(body)
+	}
+}
+
+func refuses(status int, message string) http.HandlerFunc {
+	return answers(status, map[string]string{"message": message})
+}
+
+var ids deploykit.IDGenerator
+
+func newContainerOf(app deploykit.AppID, id string) container.InspectResponse {
+	return container.InspectResponse{
+		ID:    id,
+		State: &container.State{Status: container.StateRunning},
+		Config: &container.Config{Labels: map[string]string{
+			labelApp:        app.String(),
+			labelDeployment: deploykit.NewID[deploykit.Deployment](&ids, time.Now()).String(),
+			labelContainer:  "web",
+		}},
+	}
+}
+
+func mustRefuse(tb testing.TB, err error, code deploykit.AppProblemCode, detail string) {
+	tb.Helper()
+	var p *deploykit.AppProblem
+	if !errors.As(err, &p) || p.Code != code || !strings.Contains(p.Detail, detail) {
+		tb.Fatalf("err=%v, want %s with %q", err, code, detail)
+	}
+}
+
+func TestEngine_FindContainers_FewAppsAtOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const apps = 40
+		var asking atomic.Int64
+		answer := make(chan struct{})
+		engine := newFakeDocker(t, map[string]http.HandlerFunc{
+			"GET /containers/json": func(w http.ResponseWriter, r *http.Request) {
+				asking.Add(1)
+				<-answer
+				asking.Add(-1)
+				answers(http.StatusOK, []container.Summary{})(w, r)
+			},
+		})
+		var looks sync.WaitGroup
+		for range apps {
+			looks.Go(func() {
+				if _, err := engine.FindContainers(t.Context(), deploykit.NewID[deploykit.App](&ids, time.Now())); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		for answered := range int64(apps) {
+			synctest.Wait()
+			if n, want := asking.Load(), min(4, apps-answered); n != want {
+				t.Errorf("Docker is asked for %d apps at once after %d answers, want %d", n, answered, want)
+			}
+			answer <- struct{}{}
+		}
+		looks.Wait()
+	})
+}
+
+func TestEngine_FindContainers_DeletedMeanwhile(t *testing.T) {
+	t.Parallel()
+	app := deploykit.NewID[deploykit.App](&ids, time.Now())
+	const goneMessage = "No such container: old"
+	for _, tt := range []struct {
+		name  string
+		lists [][]container.Summary
+		want  string
+	}{
+		{"ReplacementIsFound", [][]container.Summary{{{ID: "old"}}, {{ID: "new"}}}, "new"},
+		{"StillListedIsBelievedGone", [][]container.Summary{{{ID: "old"}, {ID: "new"}}, {{ID: "old"}, {ID: "new"}}}, "new"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				looks := 0
+				engine := newFakeDocker(t, map[string]http.HandlerFunc{
+					"GET /containers/json": func(w http.ResponseWriter, r *http.Request) {
+						answers(http.StatusOK, tt.lists[min(looks, len(tt.lists)-1)])(w, r)
+						looks++
+					},
+					"GET /containers/old/json": refuses(http.StatusNotFound, goneMessage),
+					"GET /containers/new/json": answers(http.StatusOK, newContainerOf(app, "new")),
+				})
+				found, err := engine.FindContainers(t.Context(), app)
+				if err != nil || len(found) != 1 || found[0].ID != tt.want || looks != len(tt.lists) {
+					t.Errorf("found=%v err=%v after %d looks, want %s after %d", found, err, looks, tt.want, len(tt.lists))
+				}
+			})
+		})
+	}
+}
+
+func TestEngine_StartContainer_ErrNoRoomForItsNetwork(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		app := deploykit.NewID[deploykit.App](&ids, time.Now())
+		const noRoom = "all predefined address pools have been fully subnetted"
+		engine := newFakeDocker(t, map[string]http.HandlerFunc{
+			"POST /containers/web/start": refuses(http.StatusNotFound, "failed to set up container networking: network "+app.String()+" not found"),
+			"GET /containers/web/json":   answers(http.StatusOK, newContainerOf(app, "web")),
+			"GET /networks/{network}":    refuses(http.StatusNotFound, "network "+app.String()+" not found"),
+			"POST /networks/create":      refuses(http.StatusBadRequest, noRoom),
+		})
+		mustRefuse(t, engine.StartContainer(t.Context(), &deploykit.Container{ID: "web", AppID: app, Name: "web"}), deploykit.ProblemRefused, noRoom)
+	})
+}
+
+func TestEngine_ReadLogs_OfADeletedContainer(t *testing.T) {
+	t.Parallel()
+	for name, answer := range map[string]http.HandlerFunc{
+		"BeingDeleted": refuses(http.StatusConflict, "can not get logs from container which is dead or marked for removal"),
+		"Deleted":      refuses(http.StatusNotFound, "No such container: web"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				engine := newFakeDocker(t, map[string]http.HandlerFunc{"GET /containers/web/logs": answer})
+				err := engine.ReadLogs(t.Context(), &deploykit.Container{ID: "web", Name: "web"}, deploykit.LogFilter{Follow: true}, func(line *deploykit.LogLine) error {
+					t.Errorf("line=%+v", line)
+					return nil
+				})
+				if err != nil {
+					t.Errorf("following an app ends when one of its containers is replaced: %v", err)
+				}
+			})
+		})
+	}
+}
+
+func sayDownloaded(w http.ResponseWriter, n int) {
+	fmt.Fprintf(w, `{"id":"a","status":"Downloading","progressDetail":{"current":%d}}`+"\n", n)
+	w.(http.Flusher).Flush()
+}
+
+func TestEngine_PullImage(t *testing.T) {
+	t.Parallel()
+	noImage := refuses(http.StatusNotFound, "No such image: app:latest")
+
+	t.Run("SlowIsNotStalled", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			var engine *Engine
+			engine = newFakeDocker(t, map[string]http.HandlerFunc{
+				"GET /images/{image}/json": noImage,
+				"POST /images/create": func(w http.ResponseWriter, _ *http.Request) {
+					for i := range 30 {
+						sayDownloaded(w, i)
+						time.Sleep(engine.PullStall - time.Second)
+					}
+				},
+			})
+			if err := engine.PullImage(t.Context(), "app"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+
+	t.Run("ErrStalled", func(t *testing.T) {
+		t.Parallel()
+		engine := newFakeDocker(t, map[string]http.HandlerFunc{
+			"GET /images/{image}/json": noImage,
+			"POST /images/create": func(w http.ResponseWriter, r *http.Request) {
+				for r.Context().Err() == nil {
+					sayDownloaded(w, 7)
+					time.Sleep(time.Millisecond)
+				}
+			},
+		})
+		engine.PullStall = 50 * time.Millisecond
+		mustRefuse(t, engine.PullImage(t.Context(), "app"), deploykit.ProblemPullFailed, "no progress for 50ms")
+	})
+
+	for _, tt := range []struct {
+		name         string
+		dockerSaid   string
+		wantsProblem deploykit.AppProblemCode
+	}{
+		{"ErrImageNotFound", `failed to resolve reference "docker.io/library/busybox:0.0.0-nope": docker.io/library/busybox:0.0.0-nope: not found`, deploykit.ProblemImageNotFound},
+		{"ErrImageDenied", `pull access denied for deploykit-nope/nope, repository does not exist or may require 'docker login'`, deploykit.ProblemImageDenied},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				engine := newFakeDocker(t, map[string]http.HandlerFunc{
+					"GET /images/{image}/json": noImage,
+					"POST /images/create":      refuses(http.StatusNotFound, tt.dockerSaid),
+				})
+				mustRefuse(t, engine.PullImage(t.Context(), "app"), tt.wantsProblem, tt.dockerSaid)
+			})
+		})
+	}
+}

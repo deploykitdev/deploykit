@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -65,6 +67,7 @@ type AgentService struct {
 	jobServerCheck       time.Duration
 	carrierWriteInterval time.Duration
 	addressChangePoll    time.Duration
+	dialTCP              func(context.Context, netip.AddrPort) (net.Conn, error)
 
 	storingMetrics chan struct{}
 
@@ -149,6 +152,7 @@ func NewAgentService(keys deploykit.Keyring, servers deploykit.ServerService, ag
 		jobServerCheck:       30 * time.Second,
 		carrierWriteInterval: 10 * time.Second,
 		addressChangePoll:    5 * time.Second,
+		dialTCP:              dialTCP,
 
 		storingMetrics: make(chan struct{}, 1),
 

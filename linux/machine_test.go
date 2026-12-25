@@ -3,6 +3,7 @@
 package linux_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -26,8 +27,10 @@ func TestMachine_Exec(t *testing.T) {
 
 	t.Run("OK", func(t *testing.T) {
 		t.Parallel()
+		m := linux.NewMachine()
+		m.WaitDelay = time.Hour
 		var out, errOut bytes.Buffer
-		code, err := linux.NewMachine().Exec(context.Background(), []string{"sh", "-c", "echo hi; echo oops >&2; exit 3"}, &out, &errOut)
+		code, err := m.Exec(context.Background(), []string{"sh", "-c", "echo hi; echo oops >&2; exit 3"}, &out, &errOut)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -49,22 +52,31 @@ func TestMachine_Exec(t *testing.T) {
 
 	t.Run("CancelKillsTheGroup", func(t *testing.T) {
 		t.Parallel()
-		pidFile := filepath.Join(t.TempDir(), "pid")
-		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-		defer cancel()
-		script := "sleep 30 & echo $! > " + pidFile + "; wait"
-		if _, err := linux.NewMachine().Exec(ctx, []string{"sh", "-c", script}, io.Discard, io.Discard); err != nil {
+		r, w, err := os.Pipe()
+		if err != nil {
 			t.Fatal(err)
 		}
-		b, _ := os.ReadFile(pidFile)
-		pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
-		if pid == 0 {
-			t.Fatal("no pid")
+		defer r.Close()
+		defer w.Close()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := linux.NewMachine().Exec(ctx, []string{"sh", "-c", "sleep 3600 & echo ready; wait"}, w, io.Discard)
+			w.Close()
+			done <- err
+		}()
+		heldByGroup := bufio.NewReader(r)
+		if line, err := heldByGroup.ReadString('\n'); err != nil || line != "ready\n" {
+			t.Fatalf("read %q, %v; want ready", line, err)
 		}
-		for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("the command's child %d outlived the cancel", pid)
-			}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		r.SetReadDeadline(time.Now().Add(time.Minute))
+		if _, err := heldByGroup.ReadByte(); err != io.EOF {
+			t.Fatalf("the command's child outlived the cancel: %v", err)
 		}
 	})
 
@@ -72,21 +84,21 @@ func TestMachine_Exec(t *testing.T) {
 		t.Parallel()
 		m := linux.NewMachine()
 		m.WaitDelay = 200 * time.Millisecond
-		pr, pw := io.Pipe()
-		go io.Copy(io.Discard, pr)
-		defer pw.Close()
-		done := make(chan error, 1)
-		go func() {
-			_, err := m.Exec(context.Background(), []string{"sh", "-c", "sleep 30 & echo hi"}, pw, io.Discard)
-			done <- err
-		}()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatal(err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("Exec waits for a child that keeps its output open")
+		pidFile := filepath.Join(t.TempDir(), "pid")
+		var out bytes.Buffer
+		if _, err := m.Exec(context.Background(), []string{"sh", "-c", `sleep 3600 & echo $! > "$1"`, "sh", pidFile}, &out, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(pidFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+			t.Fatalf("the command's child didn't keep its output open: %v", err)
 		}
 	})
 

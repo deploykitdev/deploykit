@@ -115,22 +115,36 @@ func (e *Engine) FindContainers(ctx context.Context, id deploykit.AppID) ([]*dep
 	case <-ctx.Done():
 		return nil, fmt.Errorf("wait to list containers: %w", ctx.Err())
 	}
+	gone := map[string]bool{}
+	for {
+		found, newlyGone, err := e.look(ctx, id, gone)
+		if err != nil || len(newlyGone) == 0 {
+			return found, err
+		}
+		for _, id := range newlyGone {
+			gone[id] = true
+		}
+	}
+}
+
+func (e *Engine) look(ctx context.Context, id deploykit.AppID, gone map[string]bool) (found []*deploykit.Container, newlyGone []string, err error) {
 	list, err := e.docker.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: labelled(id)})
 	if err != nil {
-		return nil, fmt.Errorf("list containers: %w", err)
+		return nil, nil, fmt.Errorf("list containers: %w", err)
 	}
-	var found []*deploykit.Container
 	for _, x := range list.Items {
 		c, err := e.inspect(ctx, x.ID)
-		if errdefs.IsNotFound(err) {
-			continue
+		switch {
+		case errdefs.IsNotFound(err) && gone[x.ID]:
+		case errdefs.IsNotFound(err):
+			newlyGone = append(newlyGone, x.ID)
+		case err != nil:
+			return nil, nil, err
+		default:
+			found = append(found, c)
 		}
-		if err != nil {
-			return nil, err
-		}
-		found = append(found, c)
 	}
-	return found, nil
+	return found, newlyGone, nil
 }
 
 func labelled(id deploykit.AppID) client.Filters {
@@ -495,7 +509,10 @@ func (e *Engine) StartContainer(ctx context.Context, c *deploykit.Container) err
 	ctx, cancel := finishing(ctx)
 	defer cancel()
 	_, err := e.docker.ContainerStart(ctx, c.ID, client.ContainerStartOptions{})
-	if errdefs.IsNotFound(err) && e.reconnect(ctx, c) == nil {
+	if errdefs.IsNotFound(err) {
+		if err := e.reconnect(ctx, c); err != nil {
+			return refusal(err)
+		}
 		_, err = e.docker.ContainerStart(ctx, c.ID, client.ContainerStartOptions{})
 	}
 	return refusal(err)

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -74,24 +75,35 @@ func TestWatcher_SettlesBursts(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	w := newWatcher(dir, func(string, bool) bool { return true })
-	write := func(i int) { os.WriteFile(filepath.Join(dir, "a.go"), []byte{byte(i)}, 0o644) }
-	write(0) // before settled starts, so it sees the burst begin
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for i := 1; i < 6; i++ {
-			time.Sleep(settleFor / 10)
-			write(i)
+	synctest.Test(t, func(t *testing.T) {
+		w := newWatcher(dir, func(string, bool) bool { return true })
+		write := func(i int) {
+			if err := os.WriteFile(filepath.Join(dir, "a.go"), make([]byte, i), 0o644); err != nil {
+				t.Error(err)
+			}
 		}
-	}()
-	if got, _ := w.settled(context.Background()); got == nil {
-		t.Fatal("missed the burst")
-	}
-	<-done
-	if got, _ := w.settled(context.Background()); got != nil {
-		t.Fatalf("reported the burst twice: %v", got)
-	}
+		write(1)
+		start := time.Now()
+		var last time.Time
+		go func() {
+			for i := 2; i <= 6; i++ {
+				time.Sleep(settleFor * 7 / 10)
+				write(i)
+			}
+			last = time.Now()
+		}()
+		got, seen := w.settled(t.Context())
+		if got == nil {
+			t.Fatal("missed the burst")
+		}
+		synctest.Wait()
+		if !seen.Equal(start) || last.IsZero() || time.Since(last) < settleFor {
+			t.Fatalf("reported %v after the burst began and %v after its last write", time.Since(seen), time.Since(last))
+		}
+		if got, _ := w.settled(t.Context()); got != nil {
+			t.Fatalf("reported the burst twice: %v", got)
+		}
+	})
 }
 
 func TestIsAPISource(t *testing.T) {

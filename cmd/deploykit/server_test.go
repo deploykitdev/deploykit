@@ -75,7 +75,7 @@ func TestServerLifecycle(t *testing.T) {
 	}
 	serverURL := base + "/servers/" + server.ID.String()
 
-	server = awaitServer(t, admin, serverURL, func(s serverBody) bool { return s.Status == deploykit.ServerRunning })
+	server = mustBecomeRunning(t, admin, serverURL)
 	if server.CloudID != "srv-"+strings.TrimPrefix(server.ID.String(), "srv_") || server.IPv4.String() != "192.168.64.5" {
 		t.Fatalf("server=%+v", server)
 	}
@@ -86,13 +86,9 @@ func TestServerLifecycle(t *testing.T) {
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("status=%d: %s", resp.StatusCode, mustBody(t, resp))
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for mustDo(t, admin, http.MethodGet, serverURL, "").StatusCode != http.StatusNotFound {
-		if time.Now().After(deadline) {
-			t.Fatal("server wasn't deleted")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	mustEventually(t, "the server to be gone", func() bool {
+		return mustDo(t, admin, http.MethodGet, serverURL, "").StatusCode == http.StatusNotFound
+	})
 
 	if resp := mustDo(t, admin, http.MethodDelete, base+"/connections/"+conn.ID.String(), ""); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("status=%d: %s", resp.StatusCode, mustBody(t, resp))
@@ -113,7 +109,7 @@ func TestServerForget(t *testing.T) {
 	var server serverBody
 	mustDecode(t, mustDo(t, admin, http.MethodPost, base+"/servers", `{"connectionId":"`+conn.ID.String()+`","name":"web-1","region":"local","size":"small"}`), &server)
 	serverURL := base + "/servers/" + server.ID.String()
-	awaitServer(t, admin, serverURL, func(s serverBody) bool { return s.Status == deploykit.ServerRunning })
+	mustBecomeRunning(t, admin, serverURL)
 
 	mustError(t, mustDo(t, admin, http.MethodPost, serverURL+"/forget", ""), http.StatusConflict, "Only a failed server can be removed from deploykit.")
 
@@ -205,20 +201,18 @@ type carrierBody struct {
 	Problem   *apiError         `json:"problem"`
 }
 
-func awaitServer(tb testing.TB, client *http.Client, url string, done func(serverBody) bool) serverBody {
+func mustBecomeRunning(tb testing.TB, client *http.Client, url string) serverBody {
 	tb.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var s serverBody
+	var s serverBody
+	mustEventually(tb, "the server to be running", func() bool {
+		s = serverBody{}
 		mustDecode(tb, mustDo(tb, client, http.MethodGet, url, ""), &s)
-		if done(s) {
-			return s
+		if s.Status == deploykit.ServerFailed {
+			tb.Fatalf("server failed: %+v", s)
 		}
-		if time.Now().After(deadline) {
-			tb.Fatalf("server is still %s: %+v", s.Status, s)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return s.Status == deploykit.ServerRunning
+	})
+	return s
 }
 
 func mustConnection(tb testing.TB, o *organization, name string) *deploykit.Connection {
@@ -395,13 +389,9 @@ func TestServerBring(t *testing.T) {
 		if resp := mustDo(t, admin, http.MethodDelete, serverURL, ""); resp.StatusCode != http.StatusAccepted {
 			t.Fatalf("status=%d: %s", resp.StatusCode, mustBody(t, resp))
 		}
-		deadline := time.Now().Add(10 * time.Second)
-		for mustDo(t, admin, http.MethodGet, serverURL, "").StatusCode != http.StatusNotFound {
-			if time.Now().After(deadline) {
-				t.Fatal("server wasn't forgotten")
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
+		mustEventually(t, "the server to be gone", func() bool {
+			return mustDo(t, admin, http.MethodGet, serverURL, "").StatusCode == http.StatusNotFound
+		})
 	})
 }
 
@@ -434,11 +424,7 @@ func TestServer_BeforeAgents(t *testing.T) {
 	if resp := mustDo(t, admin, http.MethodDelete, serverURL, ""); resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("status=%d: %s", resp.StatusCode, mustBody(t, resp))
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for mustDo(t, admin, http.MethodGet, serverURL, "").StatusCode != http.StatusNotFound {
-		if time.Now().After(deadline) {
-			t.Fatal("server wasn't deleted")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	mustEventually(t, "the server to be gone", func() bool {
+		return mustDo(t, admin, http.MethodGet, serverURL, "").StatusCode == http.StatusNotFound
+	})
 }

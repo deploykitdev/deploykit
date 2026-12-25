@@ -31,6 +31,7 @@ const (
 	// Litestream). synchronous=NORMAL is safe in WAL mode: a power
 	// cut can lose the last commits but never corrupts the file.
 	connectionPragmas = "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=synchronous(normal)"
+	resetBusyTimeout  = `PRAGMA busy_timeout = 5000`
 
 	// The writer takes the write lock at BEGIN, so a transaction that reads
 	// and then writes never has to upgrade a read lock.
@@ -38,6 +39,8 @@ const (
 
 	readPragmas = connectionPragmas + "&_pragma=query_only(1)"
 )
+
+const openBusyTimeout = time.Minute
 
 type DB struct {
 	write *sql.DB
@@ -118,6 +121,9 @@ func (db *DB) open() error {
 	if err := enableWAL(db.write); err != nil {
 		return fmt.Errorf("enable wal: %w", err)
 	}
+	if _, err := db.write.Exec(fmt.Sprintf(`PRAGMA busy_timeout = %d`, openBusyTimeout.Milliseconds())); err != nil {
+		return err
+	}
 	if err := db.migrate(db.migrations); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
@@ -125,6 +131,9 @@ func (db *DB) open() error {
 	// SQLite's docs advise when a long-lived connection opens.
 	if _, err := db.write.Exec(`PRAGMA optimize = 0x10002`); err != nil {
 		return fmt.Errorf("optimize: %w", err)
+	}
+	if _, err := db.write.Exec(resetBusyTimeout); err != nil {
+		return err
 	}
 
 	read, err := openCaching(dsn + readPragmas)
@@ -144,7 +153,7 @@ func (db *DB) Close() error {
 		// Only a fully opened DB is optimized. The timeout keeps a
 		// transaction still holding the writer from blocking shutdown.
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if _, err := db.write.ExecContext(ctx, `PRAGMA optimize`); err != nil {
+		if err := db.optimize(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("optimize: %w", err))
 		}
 		cancel()
@@ -154,6 +163,15 @@ func (db *DB) Close() error {
 		errs = append(errs, db.write.Close())
 	}
 	return errors.Join(errs...)
+}
+
+func (db *DB) optimize(ctx context.Context) error {
+	_, err := db.write.ExecContext(ctx, `PRAGMA optimize`)
+	inTransaction := db.write.Stats().InUse > 0
+	if ranOutOfTime := ctx.Err() != nil || isBusy(err); ranOutOfTime && !inTransaction {
+		return nil
+	}
+	return err
 }
 
 // BeginTx starts a transaction: on the read pool when opts.ReadOnly is set,
@@ -197,7 +215,7 @@ func (db *DB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) {
 // new file (a CLI command opening it at the same moment), it retries for
 // as long as busy_timeout would have waited.
 func enableWAL(db *sql.DB) error {
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(openBusyTimeout)
 	for {
 		var mode string
 		err := db.QueryRow(`PRAGMA journal_mode = wal`).Scan(&mode)

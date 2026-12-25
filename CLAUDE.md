@@ -62,6 +62,17 @@ The code says what it means; a comment is almost never the answer. The Comment S
 
 Everything else goes, the root's interfaces included: contracts, errors returned, defaults, reasons, rejected alternatives. What a comment would have said goes into the code: a name (`signalLocked`), a type, a named constant, or a test named after the rule. A method's error codes are pinned by its tests, an exported setting's default by its constructor. A decision about the whole design goes in this file. This replaces the skill's doc-comment rules: exported identifiers, interface contracts and settings' defaults get none.
 
+## Tests
+
+A test that fails now and then is broken, or has found a bug. It is never run again until it passes, skipped or loosened.
+
+- **No test depends on how fast the machine is.** The suite runs beside other work, on a laptop and in CI, where any goroutine may stop for seconds.
+  - Time is virtual (`testing/synctest`) or stopped (`RateLimiter.Now`, `DB.Now`) wherever nothing outside the process is waited for. `synctest.Wait` comes before a look at what other goroutines did, also after a `time.Sleep`, since they may wake at the same instant.
+  - With a real socket, process or container, a test waits for the event itself, never for a time in which it should have happened. A deadline only keeps a hung test from running for ever, so it is a minute or more, and passing never takes that long.
+  - Nothing asserts that something took at most so long, or that nothing happened within so long.
+- **Two runs of the suite don't meet,** nor do two tests in one: each has its own folder, port (`:0`), database and app or container name. A port Docker publishes can't be `:0`, so the test reserves it, and tests share Docker's few networks through `enginetest.HoldNetworkSlot`.
+- **Before a test with goroutines, sockets or processes is done,** run it under load, as `go test -race -c -o /tmp/x.test ./ssh` and then twenty copies of `/tmp/x.test -test.run TestName -test.count=20 -test.cpu=1,2,8` at once, and break the code it covers to see it fail.
+
 ## Uploads
 
 Nothing a user uploads is stored or served as they sent it.

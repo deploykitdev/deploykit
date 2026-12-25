@@ -98,12 +98,14 @@ func TestPrivateFileView(t *testing.T) {
 	t.Run("OK", func(t *testing.T) {
 		mustPutFile(t, s.private, "invoices/1.png", "image/png", "secret")
 
+		signedAt := time.Now()
 		resp := mustDo(t, http.DefaultClient, http.MethodGet, s.url+mustFileURL(t, s.private, "invoices/1.png", time.Hour), "")
+		least := int((time.Hour - time.Since(signedAt)).Seconds()) - 1
 		if body := mustBody(t, resp); resp.StatusCode != http.StatusOK || body != "secret" {
 			t.Fatalf("status=%d body=%q, want 200 and the file", resp.StatusCode, body)
 		}
 		maxAge, ok := strings.CutPrefix(resp.Header.Get("Cache-Control"), "private, max-age=")
-		if n, err := strconv.Atoi(maxAge); !ok || err != nil || n < 3590 || n > 3600 {
+		if n, err := strconv.Atoi(maxAge); !ok || err != nil || n < least || n > 3600 {
 			t.Fatalf("Cache-Control=%q, want private for about an hour", resp.Header.Get("Cache-Control"))
 		}
 	})

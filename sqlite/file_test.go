@@ -78,7 +78,7 @@ func TestFileStorage_Put(t *testing.T) {
 	// would wait for the writer forever, until WriteTimeout.
 	t.Run("ReadsBeforeWriting", func(t *testing.T) {
 		db := sqlitetest.MustOpenDB(t)
-		db.WriteTimeout = time.Second
+		db.WriteTimeout = time.Minute
 		s := sqlite.NewPublicFileStorage(db, "/files")
 		ctx := context.Background()
 
@@ -310,6 +310,7 @@ func MustNewFileURLSigner(tb testing.TB) *deploykit.FileURLSigner {
 	if err != nil {
 		tb.Fatal(err)
 	}
+	signer.Now = func() time.Time { return time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC) }
 	return signer
 }
 

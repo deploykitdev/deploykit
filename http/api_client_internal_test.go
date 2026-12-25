@@ -1,12 +1,18 @@
 package http
 
 import (
+	"context"
 	"errors"
+	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestUnreachableError(t *testing.T) {
@@ -52,4 +58,61 @@ func TestClient_checkPlainHTTP(t *testing.T) {
 			t.Errorf("%s: refused though public HTTP is allowed: %v", address, err)
 		}
 	}
+}
+
+func TestClient_GivesUp(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name        string
+		ctx         func(context.Context) context.Context
+		wantConnect time.Duration
+		wantRequest time.Duration
+	}{
+		{"AfterStandardTimeouts", func(ctx context.Context) context.Context { return ctx }, 10 * time.Second, 30 * time.Second},
+		{"AfterChosenTimeoutThoughUncancelled", func(ctx context.Context) context.Context {
+			return context.WithoutCancel(WithClientTimeout(ctx, time.Hour))
+		}, time.Hour, time.Hour},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				c := NewClient("http://home.lan", "")
+				var dialer *net.Dialer
+				c.client.Transport.(*http.Transport).DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+					dialer = c.plainHTTPDialer(ctx)
+					ours, silent := net.Pipe()
+					go io.Copy(io.Discard, silent)
+					return ours, nil
+				}
+				started := time.Now()
+				err := c.DeleteCurrentAccessToken(tt.ctx(t.Context()))
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("err=%v", err)
+				}
+				if took := time.Since(started); took != tt.wantRequest {
+					t.Errorf("gave up after %s, want %s", took, tt.wantRequest)
+				}
+				if dialer.Timeout != tt.wantConnect {
+					t.Errorf("connects within %s, want %s", dialer.Timeout, tt.wantConnect)
+				}
+			})
+		})
+	}
+}
+
+func TestClient_ErrOnlyPlainHTTP(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := NewClient("https://home.lan", "")
+		c.client.Transport.(*http.Transport).DialContext = func(context.Context, string, string) (net.Conn, error) {
+			ours, plain := net.Pipe()
+			go io.Copy(io.Discard, plain)
+			go io.WriteString(plain, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+			return ours, nil
+		}
+		if err := c.DeleteCurrentAccessToken(t.Context()); err == nil || !strings.Contains(err.Error(), "write the address with http://") {
+			t.Fatalf("err=%v", err)
+		}
+	})
 }

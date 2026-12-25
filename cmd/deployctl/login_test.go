@@ -16,7 +16,9 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/http"
@@ -25,6 +27,8 @@ import (
 	"github.com/deploykitdev/deploykit/mock"
 	"github.com/deploykitdev/deploykit/sqlite"
 )
+
+const hung = 10 * time.Minute
 
 type fakeDeploykit struct {
 	url          string
@@ -38,6 +42,7 @@ type fakeDeploykit struct {
 	clouds        *deploykit.Clouds
 	cloud         *mock.ServerCloud
 	agents        *mock.AgentService
+	joins         atomic.Int64
 }
 
 func startDeploykit(tb testing.TB, email string) *fakeDeploykit {
@@ -55,6 +60,7 @@ func startDeploykit(tb testing.TB, email string) *fakeDeploykit {
 	srv := http.NewServer(slog.New(slog.DiscardHandler), sqlite.NewSessionService(db), d.tokens, d.deviceLogins, nil, nil, nil, nil, nil, d.organizations, sqlite.NewMemberService(db), d.connections, d.servers, d.clouds, d.agents, nil, nil, nil, nil, nil, inmem.NewRateLimiter())
 	srv.Addr = "127.0.0.1:0"
 	srv.AgentVersion = agentRelease
+	srv.ReadHeaderTimeout, srv.ReadTimeout, srv.WriteTimeout = hung, hung, hung
 	if err := srv.Open(); err != nil {
 		tb.Fatal(err)
 	}
@@ -111,6 +117,7 @@ func (c *computer) configFile() string {
 }
 
 func (c *computer) runWith(ctx context.Context, stdin string, stdout io.Writer, args ...string) error {
+	ctx = http.WithClientTimeout(ctx, hung)
 	return run(ctx, append([]string{"deployctl"}, args...), c.getenv, strings.NewReader(stdin), stdout, io.Discard)
 }
 
@@ -229,6 +236,7 @@ func TestLogin_ErrTokenLeftBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.Transport = &nethttp.Transport{}
 	srv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
 		if r.Header.Get("Authorization") != "" {
 			panic(nethttp.ErrAbortHandler)
@@ -297,7 +305,8 @@ func TestLogin_WithToken(t *testing.T) {
 		d, c := startDeploykit(t, "jo@example.com"), newComputer(t)
 		token := d.mustToken(t)
 		c.mustLogInWithToken(t, token, d.url)
-		if err := http.NewClient(d.url, token).DeleteCurrentAccessToken(t.Context()); err != nil {
+		ctx := http.WithClientTimeout(t.Context(), hung)
+		if err := http.NewClient(d.url, token).DeleteCurrentAccessToken(ctx); err != nil {
 			t.Fatal(err)
 		}
 		c.mustFail(t, "has ended or expired\n  Run  deployctl login\n", "whoami")
@@ -408,13 +417,6 @@ func TestClient(t *testing.T) {
 		token, _ := deploykit.NewAccessTokenSecret()
 		ci := (&computer{}).with("DEPLOYCTL_URL", "http://192.0.2.1").with("DEPLOYCTL_TOKEN", token)
 		ci.mustFail(t, "✗ Plain HTTP to the public address 192.0.2.1 would expose your token\n  Use an https:// address\n", "whoami")
-	})
-
-	t.Run("ErrOnlyPlainHTTP", func(t *testing.T) {
-		t.Parallel()
-		srv := httptest.NewServer(nethttp.NotFoundHandler())
-		t.Cleanup(srv.Close)
-		newComputer(t).mustFail(t, "write the address with http://", "login", strings.TrimPrefix(srv.URL, "http://"))
 	})
 
 	t.Run("ErrNotDeploykit", func(t *testing.T) {

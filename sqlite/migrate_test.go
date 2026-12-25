@@ -262,6 +262,7 @@ func mustOpenEmptyDB(tb testing.TB) *DB {
 
 func mustOpen(tb testing.TB, db *DB) *DB {
 	tb.Helper()
+	db.WriteTimeout = 10 * time.Minute
 	if err := db.Open(); err != nil {
 		tb.Fatal(err)
 	}

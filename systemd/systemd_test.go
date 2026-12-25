@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/deploykitdev/deploykit"
+	"github.com/deploykitdev/deploykit/internal/scripttest"
 	"github.com/deploykitdev/deploykit/mock"
 )
 
@@ -40,7 +41,7 @@ func fileMachine(t *testing.T) *mock.Machine {
 
 func waitForFile(t *testing.T, path string) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if _, err := os.Stat(path); err == nil {
 			return
 		}
@@ -51,9 +52,7 @@ func waitForFile(t *testing.T, path string) {
 func fakeBin(t *testing.T, scripts map[string]string) {
 	dir := t.TempDir()
 	for name, script := range scripts {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		scripttest.MustWrite(t, filepath.Join(dir, name), "#!/bin/sh\n"+script)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }

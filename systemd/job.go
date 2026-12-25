@@ -296,10 +296,8 @@ func RunJob(ctx context.Context, machine deploykit.Machine, dir string) error {
 	}
 	defer log.Close()
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Stdout, cmd.Stderr = log, log
-	cmd.WaitDelay = 2 * time.Second
 	code := 0
-	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+	if err := runLogged(cmd, log); err != nil {
 		code = 127
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
@@ -314,6 +312,58 @@ func RunJob(ctx context.Context, machine deploykit.Machine, dir string) error {
 		logErr = errors.Join(logErr, put(ctx, machine, filepath.Join(dir, "omitted"), 0o600, []byte(strconv.FormatInt(omitted, 10)+"\n")))
 	}
 	return errors.Join(logErr, put(ctx, machine, filepath.Join(dir, "exit"), 0o600, []byte(strconv.Itoa(code)+"\n")))
+}
+
+const (
+	backgroundOutputWait = 2 * time.Second
+	maxPipeLen           = 1 << 20
+)
+
+func runLogged(cmd *exec.Cmd, log io.Writer) error {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	cmd.Stdout, cmd.Stderr = w, w
+	err = cmd.Start()
+	w.Close()
+	if err != nil {
+		return err
+	}
+	copied := make(chan struct{})
+	go func() {
+		defer close(copied)
+		io.Copy(log, r)
+	}()
+	err = cmd.Wait()
+	r.SetReadDeadline(time.Now().Add(backgroundOutputWait))
+	<-copied
+	copyBuffered(log, r)
+	return err
+}
+
+func copyBuffered(w io.Writer, pipe *os.File) {
+	if err := pipe.SetReadDeadline(time.Time{}); err != nil {
+		return
+	}
+	conn, err := pipe.SyscallConn()
+	if err != nil {
+		return
+	}
+	buf := make([]byte, 32<<10)
+	for copied := 0; copied < maxPipeLen; {
+		n := 0
+		conn.Read(func(fd uintptr) bool {
+			n, _ = syscall.Read(int(fd), buf)
+			return true
+		})
+		if n <= 0 {
+			return
+		}
+		w.Write(buf[:n])
+		copied += n
+	}
 }
 
 const jobLogTail = deploykit.MaxJobOutput - deploykit.JobOutputHead

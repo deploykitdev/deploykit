@@ -3,10 +3,8 @@ package enginetest
 import (
 	"context"
 	"errors"
-	"net"
 	"net/netip"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -136,6 +134,7 @@ func runOnceEnds(t *testing.T, engine deploykit.ContainerEngine) {
 		if c.ExitCode == nil || *c.ExitCode != code || c.Restarts != 0 {
 			t.Errorf("%s: container=%+v", program, c)
 		}
+		deleteApp(t, engine, app)
 	}
 }
 
@@ -150,19 +149,29 @@ func crashLoopShows(t *testing.T, engine deploykit.ContainerEngine) {
 }
 
 func healthIsFollowed(t *testing.T, engine deploykit.ContainerEngine) {
-	for check, want := range map[Program]deploykit.ContainerStatus{HealthyCheck: deploykit.ContainerHealthy, FailingCheck: deploykit.ContainerUnhealthy} {
+	const neverDuringTheTest = time.Hour
+	for _, tt := range []struct {
+		check Program
+		every time.Duration
+		want  deploykit.ContainerStatus
+	}{
+		{HealthyCheck, neverDuringTheTest, deploykit.ContainerStarting},
+		{HealthyCheck, time.Second, deploykit.ContainerHealthy},
+		{FailingCheck, time.Second, deploykit.ContainerUnhealthy},
+	} {
 		app := newApp(t, engine, StaysUp)
-		app.Containers[0].HealthCheck = &deploykit.TemplateHealthCheck{Test: []string{"CMD-SHELL", string(check)}, Interval: 2 * time.Second, Retries: 1}
+		app.Containers[0].HealthCheck = &deploykit.TemplateHealthCheck{Test: []string{"CMD-SHELL", string(tt.check)}, Interval: tt.every, Retries: 1}
 		mustStart(t, engine, app)
-		if c := mustFind(t, engine, app); c.Status != deploykit.ContainerStarting {
+		if c := mustFind(t, engine, app); tt.every == neverDuringTheTest && c.Status != tt.want {
 			t.Errorf("before its first check it is %s", c.Status)
 		}
-		mustBecome(t, engine, app, want)
+		mustBecome(t, engine, app, tt.want)
+		deleteApp(t, engine, app)
 	}
 }
 
 func takenPortIsRefused(t *testing.T, engine deploykit.ContainerEngine) {
-	port := freePort(t)
+	port := holdPort(t)
 	first, second := newApp(t, engine, StaysUp), newApp(t, engine, StaysUp)
 	for _, app := range []*deploykit.AppSpec{first, second} {
 		app.Ports = []deploykit.PortSpec{{Container: "web", Port: 80, Protocol: deploykit.ProtocolTCP, HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: port}}
@@ -217,37 +226,57 @@ func findsOnlyItsApp(t *testing.T, engine deploykit.ContainerEngine) {
 func changesAreTold(t *testing.T, engine deploykit.ContainerEngine) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	var mu sync.Mutex
-	told := map[deploykit.AppID]int{}
+	herald, app := newApp(t, engine, StaysUp), newApp(t, engine, StaysUp)
+	heralded, told := make(chan struct{}, 1), make(chan struct{}, 1)
 	go engine.WatchContainers(ctx, func(id deploykit.AppID) {
-		mu.Lock()
-		defer mu.Unlock()
-		told[id]++
+		var word chan struct{}
+		switch id {
+		case herald.AppID:
+			word = heralded
+		case app.AppID:
+			word = told
+		}
+		select {
+		case word <- struct{}{}:
+		default:
+		}
 	})
-	time.Sleep(time.Second)
+	hasWord := func(word chan struct{}) bool {
+		select {
+		case <-word:
+			return true
+		default:
+			return false
+		}
+	}
+	waitFor(t, "watch that has begun", func() bool {
+		mustStop(t, engine, mustStart(t, engine, herald))
+		return hasWord(heralded)
+	})
 
-	app := newApp(t, engine, StaysUp)
-	app.Containers[0].HealthCheck = &deploykit.TemplateHealthCheck{Test: []string{"CMD-SHELL", string(HealthyCheck)}, Interval: 2 * time.Second}
+	app.Containers[0].HealthCheck = &deploykit.TemplateHealthCheck{Test: []string{"CMD-SHELL", string(HealthyCheck)}, Interval: time.Second}
 	var c *deploykit.Container
+	var seenWhenTold []*deploykit.Container
+	is := func(want func(deploykit.ContainerStatus) bool) func() bool {
+		return func() bool { return len(seenWhenTold) == 1 && want(seenWhenTold[0].Status) }
+	}
 	for _, change := range []struct {
 		name string
 		do   func()
+		told func() bool
 	}{
-		{"start", func() { c = mustStart(t, engine, app) }},
-		{"health", func() { mustBecome(t, engine, app, deploykit.ContainerHealthy) }},
-		{"stop", func() { mustStop(t, engine, c) }},
-		{"delete", func() { mustDelete(t, engine, c) }},
+		{"start", func() { c = mustStart(t, engine, app) }, is(deploykit.ContainerStatus.Up)},
+		{"health", func() {}, is(func(s deploykit.ContainerStatus) bool { return s == deploykit.ContainerHealthy })},
+		{"stop", func() { mustStop(t, engine, c) }, is(func(s deploykit.ContainerStatus) bool { return s == deploykit.ContainerExited })},
+		{"delete", func() { mustDelete(t, engine, c) }, func() bool { return len(seenWhenTold) == 0 }},
 	} {
 		change.do()
 		waitFor(t, "word of its "+change.name, func() bool {
-			mu.Lock()
-			defer mu.Unlock()
-			return told[app.AppID] > 0
+			if hasWord(told) {
+				seenWhenTold = mustFindAll(t, engine, app)
+			}
+			return change.told()
 		})
-		time.Sleep(100 * time.Millisecond)
-		mu.Lock()
-		clear(told)
-		mu.Unlock()
 	}
 }
 
@@ -259,30 +288,23 @@ func newApp(tb testing.TB, engine deploykit.ContainerEngine, program Program) *d
 		AppID: deploykit.NewID[deploykit.App](&ids, time.Now()), DeploymentID: deploykit.NewID[deploykit.Deployment](&ids, time.Now()), Want: deploykit.WantRunning,
 		Containers: []deploykit.TemplateContainer{{Name: "web", Image: Image, Command: []string{"sh", "-c", string(program)}}},
 	}
-	tb.Cleanup(func() {
-		ctx := context.Background()
-		found, err := engine.FindContainers(ctx, app.AppID)
-		for _, c := range found {
-			err = errors.Join(err, engine.DeleteContainer(ctx, c))
-		}
-		if err := errors.Join(err, engine.DeleteNetworkAndFiles(ctx, app.AppID), engine.DeleteVolumes(ctx, app.AppID)); err != nil {
-			tb.Error(err)
-		}
-	})
+	tb.Cleanup(func() { deleteApp(tb, engine, app) })
 	return app
 }
 
-func ProgramOf(command []string) Program { return Program(command[len(command)-1]) }
-
-func freePort(tb testing.TB) int {
+func deleteApp(tb testing.TB, engine deploykit.ContainerEngine, app *deploykit.AppSpec) {
 	tb.Helper()
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		tb.Fatal(err)
+	ctx := context.Background()
+	found, err := engine.FindContainers(ctx, app.AppID)
+	for _, c := range found {
+		err = errors.Join(err, engine.DeleteContainer(ctx, c))
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	if err := errors.Join(err, engine.DeleteNetworkAndFiles(ctx, app.AppID), engine.DeleteVolumes(ctx, app.AppID)); err != nil {
+		tb.Error(err)
+	}
 }
+
+func ProgramOf(command []string) Program { return Program(command[len(command)-1]) }
 
 func mustCreate(tb testing.TB, engine deploykit.ContainerEngine, app *deploykit.AppSpec) *deploykit.Container {
 	tb.Helper()
@@ -352,11 +374,13 @@ func mustRefuse(tb testing.TB, err error, code deploykit.AppProblemCode) {
 	}
 }
 
+const hung = 5 * time.Minute
+
 func waitFor(tb testing.TB, what string, done func() bool) {
 	tb.Helper()
-	for deadline := time.Now().Add(30 * time.Second); !done(); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(hung); !done(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			tb.Fatalf("no %s after 30 seconds", what)
+			tb.Fatalf("no %s after %s", what, hung)
 		}
 	}
 }

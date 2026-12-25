@@ -183,6 +183,29 @@ func TestAgentUpdater_Upgrade(t *testing.T) {
 		}
 	})
 
+	t.Run("WhileAForkedProcessHoldsTheNewBuildOpen", func(t *testing.T) {
+		fx := newUpgradeFixture(t)
+		put := fx.machine.PutFn
+		fx.machine.PutFn = func(ctx context.Context, u *deploykit.Upload) error {
+			if err := put(ctx, u); err != nil || u.Path != fx.bin+".next" {
+				return err
+			}
+			held, err := os.OpenFile(u.Path, os.O_WRONLY, 0)
+			if err != nil {
+				return err
+			}
+			time.AfterFunc(100*time.Millisecond, func() { held.Close() })
+			return nil
+		}
+		v2, err := fx.upgrade("2.0.0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(fx.binary(), v2) {
+			t.Error("the new build isn't in place")
+		}
+	})
+
 	t.Run("WatchdogRunsNoVersionAsShell", func(t *testing.T) {
 		fx := newUpgradeFixture(t)
 		marker := filepath.Join(t.TempDir(), "ran")

@@ -82,15 +82,13 @@ func TestDB_BeginTx(t *testing.T) {
 	// which the first holds until it ends: without a timeout, forever.
 	t.Run("ErrWriteTimeout", func(t *testing.T) {
 		db := sqlitetest.MustOpenDB(t)
-		db.WriteTimeout = 50 * time.Millisecond
-
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		outer, err := db.BeginTx(ctx, nil)
+		db.WriteTimeout = 0
+		outer, err := db.BeginTx(context.Background(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer outer.Rollback()
+		db.WriteTimeout = 50 * time.Millisecond
 		if _, err := db.BeginTx(context.Background(), nil); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("err=%v, want %v", err, context.DeadlineExceeded)
 		}

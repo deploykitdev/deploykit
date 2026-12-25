@@ -112,7 +112,7 @@ func TestAvatars_SetAvatar(t *testing.T) {
 
 	t.Run("ErrTooManyPixels", func(t *testing.T) {
 		db := sqlitetest.MustOpenDB(t)
-		a := deploykit.NewAvatars(sqlite.NewUserService(db), sqlite.NewPublicFileStorage(db, "/storage/public"), &ximage.AvatarEncoder{MaxDecodeMemory: 1 << 20}, inmem.NewRateLimiter())
+		a := deploykit.NewAvatars(sqlite.NewUserService(db), sqlite.NewPublicFileStorage(db, "/storage/public"), &ximage.AvatarEncoder{MaxDecodeMemory: 1 << 20}, newStoppedRateLimiter())
 		_, err := a.SetAvatar(context.Background(), mustAvatarUser(t, db), bytes.NewReader(mustPicture(t, "image/jpeg", 300, 300)))
 		mustFields(t, err, deploykit.EINVALID, fieldWant{Field: "avatar", Code: deploykit.FieldInvalid, Message: "Use a picture with a smaller width and height."})
 	})
@@ -290,7 +290,7 @@ func newLimitedAvatars(tb testing.TB) (*deploykit.Avatars, *sqlite.DB, *counting
 	tb.Helper()
 	db := sqlitetest.MustOpenDB(tb)
 	encoder := &countingEncoder{AvatarEncoder: ximage.NewAvatarEncoder()}
-	limiter := inmem.NewRateLimiter()
+	limiter := newStoppedRateLimiter()
 	a := deploykit.NewAvatars(sqlite.NewUserService(db), sqlite.NewPublicFileStorage(db, "/storage/public"), encoder, limiter)
 	a.UploadLimit = deploykit.Limit{Burst: 2, Every: time.Minute}
 	return a, db, encoder, limiter
@@ -620,7 +620,7 @@ func newSteppedAvatars(tb testing.TB) (*deploykit.Avatars, *sqlite.DB, deploykit
 	tb.Helper()
 	db := sqlitetest.MustOpenDB(tb)
 	files := sqlite.NewPublicFileStorage(db, "/storage/public")
-	return deploykit.NewAvatars(steppedUsers{sqlite.NewUserService(db)}, steppedFiles{files}, plainEncoder{}, inmem.NewRateLimiter()), db, files
+	return deploykit.NewAvatars(steppedUsers{sqlite.NewUserService(db)}, steppedFiles{files}, plainEncoder{}, newStoppedRateLimiter()), db, files
 }
 
 func mustUserWithAvatar(tb testing.TB, a *deploykit.Avatars, db *sqlite.DB) *deploykit.User {
@@ -765,7 +765,7 @@ func newAvatars(tb testing.TB) (*deploykit.Avatars, *sqlite.DB, *recordingFiles,
 	db := sqlitetest.MustOpenDB(tb)
 	files := &recordingFiles{FileStorage: sqlite.NewPublicFileStorage(db, "/storage/public")}
 	encoder := &countingEncoder{AvatarEncoder: ximage.NewAvatarEncoder()}
-	return deploykit.NewAvatars(sqlite.NewUserService(db), files, encoder, inmem.NewRateLimiter()), db, files, encoder
+	return deploykit.NewAvatars(sqlite.NewUserService(db), files, encoder, newStoppedRateLimiter()), db, files, encoder
 }
 
 func mustAvatarUser(tb testing.TB, db *sqlite.DB) *deploykit.User {

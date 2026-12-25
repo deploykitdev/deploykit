@@ -114,7 +114,8 @@ func codeBody(l dkhttp.StartedDeviceLogin) string { return fmt.Sprintf(`{"code":
 
 func mustStartDeviceLogin(tb testing.TB, url string) dkhttp.StartedDeviceLogin {
 	tb.Helper()
-	started, err := dkhttp.NewClient(url, "").StartDeviceLogin(tb.Context(), "laptop")
+	ctx := dkhttp.WithClientTimeout(tb.Context(), hung)
+	started, err := dkhttp.NewClient(url, "").StartDeviceLogin(ctx, "laptop")
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -123,7 +124,8 @@ func mustStartDeviceLogin(tb testing.TB, url string) dkhttp.StartedDeviceLogin {
 
 func mustCollect(tb testing.TB, url string, started dkhttp.StartedDeviceLogin) deploykit.DeviceLoginResult {
 	tb.Helper()
-	result, err := dkhttp.NewClient(url, "").CollectDeviceLogin(tb.Context(), started.Secret)
+	ctx := dkhttp.WithClientTimeout(tb.Context(), hung)
+	result, err := dkhttp.NewClient(url, "").CollectDeviceLogin(ctx, started.Secret)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -132,7 +134,8 @@ func mustCollect(tb testing.TB, url string, started dkhttp.StartedDeviceLogin) d
 
 func mustNotCollect(tb testing.TB, url string, started dkhttp.StartedDeviceLogin) {
 	tb.Helper()
-	if _, err := dkhttp.NewClient(url, "").CollectDeviceLogin(tb.Context(), started.Secret); dkhttp.APIErrorCode(err) != deploykit.ENOTFOUND {
+	ctx := dkhttp.WithClientTimeout(tb.Context(), hung)
+	if _, err := dkhttp.NewClient(url, "").CollectDeviceLogin(ctx, started.Secret); dkhttp.APIErrorCode(err) != deploykit.ENOTFOUND {
 		tb.Fatalf("err=%v, want %s", err, deploykit.ENOTFOUND)
 	}
 }

@@ -40,6 +40,8 @@ type Agent struct {
 
 	Logger *slog.Logger
 
+	listenHelloTimeout time.Duration
+
 	signer   ssh.Signer
 	upgraded chan struct{}
 	upgrade  sync.Once
@@ -68,10 +70,13 @@ func NewAgent(paths Paths, version string, machine deploykit.Machine, jobs deplo
 		HTTPClient:       &http.Client{},
 		HandshakeTimeout: 15 * time.Second,
 		Logger:           slog.New(slog.DiscardHandler),
-		upgraded:         make(chan struct{}),
-		sessions:         map[*agentSession]struct{}{},
-		changed:          make(chan struct{}),
-		carriersChanged:  make(chan struct{}, 1),
+
+		listenHelloTimeout: 5 * time.Second,
+
+		upgraded:        make(chan struct{}),
+		sessions:        map[*agentSession]struct{}{},
+		changed:         make(chan struct{}),
+		carriersChanged: make(chan struct{}, 1),
 	}
 }
 
@@ -254,9 +259,8 @@ func restrictBridge(socket string, uid, gid int) error {
 }
 
 const (
-	maxPending         = 64
-	maxClientPending   = 4
-	listenHelloTimeout = 5 * time.Second
+	maxPending       = 64
+	maxClientPending = 4
 )
 
 func (a *Agent) accept(ctx context.Context, l net.Listener, via deploykit.Carrier) {
@@ -325,7 +329,7 @@ func peerClient(c net.Conn) string {
 }
 
 func (a *Agent) listenHello(conn net.Conn) bool {
-	conn.SetReadDeadline(time.Now().Add(min(a.HandshakeTimeout, listenHelloTimeout)))
+	conn.SetReadDeadline(time.Now().Add(min(a.HandshakeTimeout, a.listenHelloTimeout)))
 	defer conn.SetReadDeadline(time.Time{})
 	return readListenHello(conn, a.config().ServerID)
 }

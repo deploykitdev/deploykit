@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/deploykitdev/deploykit"
@@ -208,36 +209,38 @@ func TestCloud_CreateServer_Refused(t *testing.T) {
 	t.Run("ErrTooManyRequests", func(t *testing.T) {
 		t.Parallel()
 		for _, tt := range []struct {
-			name   string
-			limit  string
-			reset  time.Duration
-			lo, hi time.Duration
+			name  string
+			limit string
+			reset time.Duration
+			want  time.Duration
 		}{
-			{"OneRefilled", "3600", 30 * time.Minute, time.Second, time.Second},
-			{"SlowRefill", "60", 30 * time.Minute, time.Minute, time.Minute},
-			{"ResetSooner", "60", 30 * time.Second, 29 * time.Second, 30 * time.Second},
-			{"NoHeaders", "", 0, time.Second, time.Second},
+			{"OneRefilled", "3600", 30 * time.Minute, time.Second},
+			{"SlowRefill", "60", 30 * time.Minute, time.Minute},
+			{"ResetSooner", "60", 30 * time.Second, 30 * time.Second},
+			{"NoHeaders", "", 0, time.Second},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
-				mux := http.NewServeMux()
-				handleFind(t, mux, noServersJSON)
-				mux.HandleFunc("POST /v1/servers", func(w http.ResponseWriter, r *http.Request) {
-					if tt.limit != "" {
-						w.Header().Set("RateLimit-Limit", tt.limit)
-						w.Header().Set("RateLimit-Remaining", "0")
-						w.Header().Set("RateLimit-Reset", strconv.FormatInt(time.Now().Add(tt.reset).Unix(), 10))
+				synctest.Test(t, func(t *testing.T) {
+					mux := http.NewServeMux()
+					handleFind(t, mux, noServersJSON)
+					mux.HandleFunc("POST /v1/servers", func(w http.ResponseWriter, r *http.Request) {
+						if tt.limit != "" {
+							w.Header().Set("RateLimit-Limit", tt.limit)
+							w.Header().Set("RateLimit-Remaining", "0")
+							w.Header().Set("RateLimit-Reset", strconv.FormatInt(time.Now().Add(tt.reset).Unix(), 10))
+						}
+						writeJSON(w, http.StatusTooManyRequests, `{"error": {"code": "rate_limit_exceeded", "message": "limit of 3600 requests per hour reached", "details": {}}}`)
+					})
+					_, err := mustConnect(t, mux).CreateServer(t.Context(), req)
+					e, ok := errors.AsType[*deploykit.Error](err)
+					if !ok || e.Code != deploykit.ETOOMANYREQUESTS {
+						t.Fatalf("err=%v, want %q", err, deploykit.ETOOMANYREQUESTS)
 					}
-					writeJSON(w, http.StatusTooManyRequests, `{"error": {"code": "rate_limit_exceeded", "message": "limit of 3600 requests per hour reached", "details": {}}}`)
+					if e.RetryAfter != tt.want {
+						t.Fatalf("RetryAfter=%v, want %v", e.RetryAfter, tt.want)
+					}
 				})
-				_, err := mustConnect(t, mux).CreateServer(t.Context(), req)
-				e, ok := errors.AsType[*deploykit.Error](err)
-				if !ok || e.Code != deploykit.ETOOMANYREQUESTS {
-					t.Fatalf("err=%v, want %q", err, deploykit.ETOOMANYREQUESTS)
-				}
-				if e.RetryAfter < tt.lo || e.RetryAfter > tt.hi {
-					t.Fatalf("RetryAfter=%v, want from %v to %v", e.RetryAfter, tt.lo, tt.hi)
-				}
 			})
 		}
 	})

@@ -14,7 +14,6 @@ import (
 	"os"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/ximage"
@@ -229,12 +228,12 @@ func file(name string) func(testing.TB) []byte {
 func TestAvatarEncoder_ManyScans(t *testing.T) {
 	t.Parallel()
 
-	start := time.Now()
-	_, _, err := ximage.NewAvatarEncoder().EncodeAvatar(progressiveScans(6400, 6400, 1000))
-	mustInvalid(t, err, notPicture)
-	if d := time.Since(start); d > time.Second {
-		t.Fatalf("refused after %v, want at once", d)
+	tooMany := progressiveScans(6400, 6400, 1000)
+	if n, ok := ximage.Memory(tooMany); ok {
+		t.Fatalf("Memory=%d, want it refused before it is decoded", n)
 	}
+	_, _, err := ximage.NewAvatarEncoder().EncodeAvatar(tooMany)
+	mustInvalid(t, err, notPicture)
 
 	_, _, err = ximage.NewAvatarEncoder().EncodeAvatar(progressiveScans(64, 64, 101))
 	mustInvalid(t, err, notPicture)

@@ -31,7 +31,23 @@ type Client struct {
 	AllowPublicHTTP bool
 }
 
-const clientTimeout = 30 * time.Second
+const (
+	clientTimeout  = 30 * time.Second
+	connectTimeout = 10 * time.Second
+)
+
+type clientTimeoutKey struct{}
+
+func WithClientTimeout(ctx context.Context, timeout time.Duration) context.Context {
+	return context.WithValue(ctx, clientTimeoutKey{}, timeout)
+}
+
+func timeoutOr(ctx context.Context, standard time.Duration) time.Duration {
+	if timeout, ok := ctx.Value(clientTimeoutKey{}).(time.Duration); ok {
+		return timeout
+	}
+	return standard
+}
 
 func NewClient(url, token string) *Client {
 	c := &Client{url: url, token: token}
@@ -48,9 +64,15 @@ func (c *Client) newTransport() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if !strings.HasPrefix(c.url, "https://") {
 		transport.Proxy = nil
-		transport.DialContext = (&net.Dialer{Timeout: 10 * time.Second, Control: c.checkPlainHTTP}).DialContext
+		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			return c.plainHTTPDialer(ctx).DialContext(ctx, network, address)
+		}
 	}
 	return transport
+}
+
+func (c *Client) plainHTTPDialer(ctx context.Context) *net.Dialer {
+	return &net.Dialer{Timeout: timeoutOr(ctx, connectTimeout), Control: c.checkPlainHTTP}
 }
 
 func (c *Client) checkPlainHTTP(_, address string, _ syscall.RawConn) error {
@@ -271,7 +293,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 }
 
 func (c *Client) doWithin(ctx context.Context, timeout time.Duration, method, path string, in, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeoutOr(ctx, timeout))
 	defer cancel()
 	var body io.Reader
 	if in != nil {

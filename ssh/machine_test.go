@@ -3,6 +3,7 @@ package ssh
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -133,21 +134,22 @@ func TestAgent_IdleListenConnectionsDontStarveDeploykit(t *testing.T) {
 	srv, join := d.newServer(t, nil)
 	port := freePort(t)
 	a := newAgent(t, join, func(c *config) { c.URL, c.Listen = "", "127.0.0.1:"+strconv.Itoa(port) })
-	if err := a.check(context.Background(), d.url); err != nil {
-		t.Fatal(err)
-	}
+	d.enroll(t, srv, a)
 	a.run(t)
 	waitFor(t, "the listen port", func() bool { return dialable(port) })
-	waitFor(t, "the direct session to end", func() bool { return !d.status(org, srv.ID).Connected })
 
+	var idle []net.Conn
 	for range maxClientPending * 2 {
 		c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer c.Close()
+		idle = append(idle, c)
 	}
-	time.Sleep(200 * time.Millisecond)
+	for _, evicted := range idle[:maxClientPending] {
+		io.Copy(io.Discard, evicted)
+	}
 	srv = d.st.server(srv.ID)
 	srv.IPv4, srv.ListenPort = loopback, port
 	go d.dial(srv, deploykit.CarrierListen)

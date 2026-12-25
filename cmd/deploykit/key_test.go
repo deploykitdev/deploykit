@@ -145,7 +145,7 @@ func TestServe_AppKey(t *testing.T) {
 
 func serveErr(t *testing.T, dataDir string, getenv func(string) string, flags ...string) (log string, err error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	var buf bytes.Buffer
 	args := append([]string{"deploykit", "serve", "--http", "127.0.0.1:0", "--data", dataDir}, flags...)

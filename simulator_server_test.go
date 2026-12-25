@@ -360,6 +360,7 @@ func (s *simServer) savedLocked() *deploykit.AppRecord {
 
 func (a *simAgent) SaveAppRecord(_ deploykit.AppID, record *deploykit.AppRecord) error {
 	s := a.server
+	time.Sleep(time.Millisecond)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if a.dead {

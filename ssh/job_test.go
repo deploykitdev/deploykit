@@ -339,13 +339,8 @@ func TestAgentService_Upgrade(t *testing.T) {
 	if err := d.Upgrade(ctx, org, srv.ID); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case err := <-done:
-		if !errors.Is(err, ErrUpgraded) {
-			t.Fatalf("the agent's Run returned %v, want ErrUpgraded", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the agent didn't stop after its upgrade")
+	if err := await(t, "the agent to stop after its upgrade", done); !errors.Is(err, ErrUpgraded) {
+		t.Fatalf("the agent's Run returned %v, want ErrUpgraded", err)
 	}
 	if !slices.Equal(a.updater.versions, []string{"1.0.0"}) || string(a.updater.builds[0]) != "build "+runtime.GOARCH {
 		t.Errorf("the agent was upgraded to %v with %q", a.updater.versions, a.updater.builds)

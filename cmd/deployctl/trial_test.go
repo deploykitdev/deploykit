@@ -2,17 +2,22 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/docker"
+	"github.com/deploykitdev/deploykit/internal/enginetest"
 )
 
 func TestTrial(t *testing.T) {
@@ -21,7 +26,9 @@ func TestTrial(t *testing.T) {
 
 	t.Run("OK", func(t *testing.T) {
 		t.Parallel()
-		app, logs := mustTrial(t, engine, newNotes("docker-test-ok"))
+		enginetest.HoldNetworkSlot(t)
+		notes := newNotes()
+		app, logs := mustTrial(t, engine, notes)
 		if err := app.Open(t.Context()); err != nil {
 			t.Fatalf("%v\n%s", err, logs)
 		}
@@ -31,7 +38,7 @@ func TestTrial(t *testing.T) {
 			t.Errorf("page=%q, want %q", got, want)
 		}
 
-		second, _ := mustTrial(t, engine, newNotes("docker-test-ok"))
+		second, _ := mustTrial(t, engine, notes)
 		if err := second.Open(t.Context()); err == nil || !strings.Contains(err.Error(), "already running") {
 			t.Errorf("second run: err=%v", err)
 		}
@@ -48,7 +55,8 @@ func TestTrial(t *testing.T) {
 
 	t.Run("ErrServiceFails", func(t *testing.T) {
 		t.Parallel()
-		notes := newNotes("docker-test-fails")
+		enginetest.HoldNetworkSlot(t)
+		notes := newNotes()
 		notes.Containers[0].Command = []string{"sh", "-c", "echo it broke; exit 3"}
 		app, logs := mustTrial(t, engine, notes)
 		if err := app.Open(t.Context()); err == nil {
@@ -65,7 +73,8 @@ func TestTrial(t *testing.T) {
 
 	t.Run("ErrDomainPortWrong", func(t *testing.T) {
 		t.Parallel()
-		notes := newNotes("docker-test-port")
+		enginetest.HoldNetworkSlot(t)
+		notes := newNotes()
 		notes.Domains[0].Port = 9999
 		notes.Needs = nil
 		notes.Containers = notes.Containers[1:]
@@ -84,36 +93,74 @@ func TestTrial(t *testing.T) {
 			t.Errorf("err=%v", err)
 		}
 	})
+}
 
-	t.Run("ErrMigrationStuck", func(t *testing.T) {
-		t.Parallel()
-		notes := newNotes("docker-test-stuck")
+func TestTrial_ErrMigrationStuck(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		notes := newNotes()
 		notes.Needs = nil
-		notes.Containers[0].Command = []string{"sh", "-c", "exec sleep 600"}
-		app, _ := mustTrial(t, engine, notes)
-		app.StartTimeout = 3 * time.Second
-		err := app.Open(t.Context())
-		var failed *startError
-		if !errors.As(err, &failed) || !failed.timedOut || !strings.Contains(err.Error(), "migrate didn't get ready within 3s") {
-			t.Errorf("err=%v", err)
-		}
-	})
-
-	t.Run("ErrStartTimeout", func(t *testing.T) {
-		t.Parallel()
-		app, _ := mustTrial(t, engine, newNotes("docker-test-timeout"))
-		app.StartTimeout = time.Nanosecond
-		err := app.Open(t.Context())
-		var failed *startError
-		if !errors.As(err, &failed) || !failed.timedOut || err.Error() != "Notes didn't start: deploykit-db didn't get ready within 1ns" {
-			t.Errorf("err=%v", err)
-		}
+		app, _ := mustTrial(t, &fakeEngine{}, notes)
+		mustTimeOut(t, app, "Notes didn't start: migrate didn't get ready within 3m", 3*time.Minute+stuckMigrationGrace)
 	})
 }
 
-func newNotes(slug string) *deploykit.Template {
+func TestTrial_ErrStartTimeout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		app, _ := mustTrial(t, &fakeEngine{}, newNotes())
+		mustTimeOut(t, app, "Notes didn't start: deploykit-db didn't get ready within 3m", 3*time.Minute)
+	})
+}
+
+func mustTimeOut(tb testing.TB, app *trial, want string, after time.Duration) {
+	tb.Helper()
+	app.StartTimeout = 3 * time.Minute
+	started := time.Now()
+	err := app.Open(tb.Context())
+	var failed *startError
+	if !errors.As(err, &failed) || !failed.timedOut || err.Error() != want {
+		tb.Errorf("err=%v, want %q", err, want)
+	}
+	if took := time.Since(started); took != after {
+		tb.Errorf("gave up after %s, want %s", took, after)
+	}
+}
+
+func TestTrial_ReservesItsPorts(t *testing.T) {
+	t.Parallel()
+	const firstEphemeralPortOnLinux = 32768
+	notes := newNotes()
+	notes.Ports = []deploykit.TemplatePort{
+		{Name: "game", Container: "web", Port: 8081, Protocol: deploykit.ProtocolTCP},
+		{Name: "voice", Container: "web", Port: 8082, Protocol: deploykit.ProtocolUDP},
+	}
+	app, _ := mustTrial(t, &fakeEngine{}, notes)
+	if _, err := app.newFacts(); err != nil {
+		t.Fatal(err)
+	}
+	for port, heldBy := range map[string]deploykit.Protocol{
+		app.Port("game"):  deploykit.ProtocolUDP,
+		app.Port("voice"): deploykit.ProtocolTCP,
+		strings.TrimPrefix(app.URL("web"), "http://localhost:"): deploykit.ProtocolUDP,
+	} {
+		n, err := strconv.Atoi(port)
+		if err != nil || n >= firstEphemeralPortOnLinux {
+			t.Errorf("port %q may be given to an outgoing connection", port)
+		}
+		if second, err := listen(heldBy, n); !errors.Is(err, syscall.EADDRINUSE) {
+			t.Errorf("port %d can be given to another trial: err=%v", n, err)
+			second.Close()
+		}
+	}
+	if err := app.Close(); err != nil || len(app.reservations) != 0 {
+		t.Errorf("%d ports are still reserved, err=%v", len(app.reservations), err)
+	}
+}
+
+func newNotes() *deploykit.Template {
 	return &deploykit.Template{
-		Slug:    slug,
+		Slug:    newSlug(),
 		Name:    "Notes",
 		Domains: []deploykit.TemplateDomain{{Name: "web", Container: "web", Port: 8080}},
 		Needs: []deploykit.TemplateNeed{{
@@ -162,12 +209,14 @@ func newNotes(slug string) *deploykit.Template {
 	}
 }
 
+func newSlug() string { return "notes-" + strings.ToLower(rand.Text()) }
+
 func mustOpenEngine(tb testing.TB) *docker.Engine {
 	tb.Helper()
 	if testing.Short() {
 		tb.Skip("starts containers")
 	}
-	engine, err := openEngine(tb.Context(), os.Getenv)
+	engine, err := openEngine(tb.Context(), withOwnCache(tb))
 	if err != nil {
 		tb.Skip("Docker isn't running")
 	}
@@ -175,7 +224,26 @@ func mustOpenEngine(tb testing.TB) *docker.Engine {
 	return engine
 }
 
-func mustTrial(tb testing.TB, engine *docker.Engine, t *deploykit.Template) (*trial, *strings.Builder) {
+func withOwnCache(tb testing.TB) (getenv func(string) string) {
+	tb.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		tb.Fatal(err)
+	}
+	cache, err := os.MkdirTemp(home, ".deploykit-test-")
+	if err != nil {
+		tb.Fatal(err)
+	}
+	tb.Cleanup(func() { os.RemoveAll(cache) })
+	return func(key string) string {
+		if key == "XDG_CACHE_HOME" {
+			return cache
+		}
+		return os.Getenv(key)
+	}
+}
+
+func mustTrial(tb testing.TB, engine trialEngine, t *deploykit.Template) (*trial, *strings.Builder) {
 	tb.Helper()
 	app := newTrial(engine, t, map[string]string{"TITLE": "Mine"})
 	var logs strings.Builder
@@ -202,7 +270,7 @@ func get(tb testing.TB, url string) string {
 	return string(b)
 }
 
-func mustLeaveNothing(tb testing.TB, engine *docker.Engine, app *trial) {
+func mustLeaveNothing(tb testing.TB, engine trialEngine, app *trial) {
 	tb.Helper()
 	if left, err := isLeft(tb.Context(), engine, app.id); err != nil || left {
 		tb.Errorf("left=%t err=%v", left, err)

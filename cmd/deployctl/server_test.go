@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	nethttp "net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/netip"
@@ -122,8 +123,9 @@ func (d *fakeDeploykit) mustJoin(tb testing.TB, id deploykit.ServerID, version s
 	if err != nil {
 		tb.Error(err)
 	}
-	now, via := time.Now(), deploykit.CarrierDirect
-	upd := deploykit.ServerUpdate{ConnectedAt: &now, AgentVersion: &version, Via: &via}
+	laterThanTheLast := time.Now().Add(time.Duration(d.joins.Add(1)) * time.Second)
+	via := deploykit.CarrierDirect
+	upd := deploykit.ServerUpdate{ConnectedAt: &laterThanTheLast, AgentVersion: &version, Via: &via}
 	for _, org := range orgs {
 		s, err := d.servers.UpdateServer(context.Background(), org.ID, id, upd)
 		if err != nil {
@@ -137,6 +139,13 @@ func (d *fakeDeploykit) mustJoin(tb testing.TB, id deploykit.ServerID, version s
 		return
 	}
 	tb.Errorf("no server %s", id)
+}
+
+func (c *computer) showServer(ctx context.Context, limitAnswer answerLimit, args ...string) (string, error) {
+	var out bytes.Buffer
+	ctx = http.WithClientTimeout(ctx, hung)
+	err := runServerShow(ctx, limitAnswer, args, c.getenv, newTerminal(&out, c.getenv))
+	return out.String(), err
 }
 
 func startWithServers(tb testing.TB) (*fakeDeploykit, *deploykit.Organization, *computer) {
@@ -153,7 +162,8 @@ func (c *computer) answer(tb testing.TB, answers string, args ...string) (stdout
 	prompts := newTerminal(&asked, c.getenv)
 	in := newInput(strings.NewReader(answers), prompts)
 	in.interactive = true
-	err = dispatch(tb.Context(), append([]string{"deployctl"}, args...), c.getenv, in, newTerminal(&out, c.getenv), prompts)
+	ctx := http.WithClientTimeout(tb.Context(), hung)
+	err = dispatch(ctx, append([]string{"deployctl"}, args...), c.getenv, in, newTerminal(&out, c.getenv), prompts)
 	return out.String(), asked.String(), err
 }
 
@@ -385,11 +395,11 @@ func TestServerShow(t *testing.T) {
 	}
 	want := "\nAgent   0.4.0 (0.5.0 available), connected directly\nSystem  Debian 13, amd64\nDocker  29.1.3\nCPU     12% of 4 cores\nMemory  2.0 of 8.0 GB, 25%\nDisk    10.0 of 100.0 GB, 10%\n"
 	for _, name := range []string{"nas", s.ID.String()} {
-		if out, err := c.run(t, "server", "show", name); err != nil || !strings.HasPrefix(out, "✓ nas  Ready\n") || !strings.HasSuffix(out, want) {
+		if out, err := c.showServer(t.Context(), context.WithCancel, name); err != nil || !strings.HasPrefix(out, "✓ nas  Ready\n") || !strings.HasSuffix(out, want) {
 			t.Fatalf("%s: err=%v\n%s", name, err, out)
 		}
 	}
-	out, err := c.run(t, "server", "show", "nas", "--json")
+	out, err := c.showServer(t.Context(), context.WithCancel, "nas", "--json")
 	var got serverDetails
 	if err != nil || json.Unmarshal([]byte(out), &got) != nil || got.Name != "nas" || got.Usage == nil || got.Agent == nil {
 		t.Fatalf("err=%v\n%s", err, out)
@@ -404,11 +414,17 @@ func TestServerShow(t *testing.T) {
 	c.mustFail(t, "There is no flag --y\n", "server", "delete", "nas", "--y=1")
 	c.mustFail(t, `There is no command "server shw"`, "server", "--org", "Jo", "shw")
 
+	var timeIsUp context.CancelFunc
+	limitedByHand := func(ctx context.Context) (context.Context, context.CancelFunc) {
+		ctx, timeIsUp = context.WithCancel(ctx)
+		return ctx, timeIsUp
+	}
 	d.agents.LiveMetricsFn = func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ time.Time) (*deploykit.LiveMetrics, error) {
+		timeIsUp()
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	if out, err := c.run(t, "server", "show", "nas"); err != nil || !strings.Contains(out, "System  Debian 13, amd64\n") || !strings.HasSuffix(out, "\n! Its agent didn't answer, so its usage is missing\n") {
+	if out, err := c.showServer(t.Context(), limitedByHand, "nas"); err != nil || !strings.Contains(out, "System  Debian 13, amd64\n") || !strings.HasSuffix(out, "\n! Its agent didn't answer, so its usage is missing\n") {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
 	ctx, stop := context.WithCancel(t.Context())
@@ -417,9 +433,8 @@ func TestServerShow(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	var half bytes.Buffer
-	if err := c.runWith(ctx, "", &half, "server", "show", "nas", "--json"); shown(err) != "Stopped\n" || half.Len() != 0 {
-		t.Fatalf("err=%v\n%s", err, half.String())
+	if half, err := c.showServer(ctx, context.WithCancel, "nas", "--json"); shown(err) != "Stopped\n" || half != "" {
+		t.Fatalf("err=%v\n%s", err, half)
 	}
 }
 
@@ -535,7 +550,7 @@ func TestInstallCommand_BehindAProxyThatHidesTheAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(hidden) }})
+	proxy := httptest.NewServer(&httputil.ReverseProxy{Transport: &nethttp.Transport{}, Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(hidden) }})
 	t.Cleanup(proxy.Close)
 	d.agents.InstallFn = func(_ *deploykit.Server, fallbackURL string) (*deploykit.AgentInstall, error) {
 		return &deploykit.AgentInstall{Join: "dkj_1", OneLiner: "from " + fallbackURL}, nil
