@@ -126,6 +126,12 @@ func (e *fakeEngine) DeleteAppSpec(id deploykit.AppID) error {
 	return nil
 }
 
+func (e *fakeEngine) goDown() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.down = true
+}
+
 func (e *fakeEngine) goDownAfter(actions int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

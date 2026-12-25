@@ -58,8 +58,8 @@ func TestAgentService_Apps_Apply(t *testing.T) {
 	t.Run("ErrInvalid", func(t *testing.T) {
 		spec := specOf()
 		spec.Apps[0].Want = ""
-		if err := apps.Apply(t.Context(), spec); err == nil {
-			t.Error("an app that wants nothing was sent")
+		if err := apps.Apply(t.Context(), spec); err == nil || errors.Is(err, errAgentTooOld) {
+			t.Errorf("err=%v, want it refused before it is sent", err)
 		}
 	})
 

@@ -48,27 +48,32 @@ func TestReconciler_SavesSpecs(t *testing.T) {
 		mustReach(t, r, next, deploykit.AppRunning)
 	})
 
-	testReconciler(t, "UnsavedRemovalGoesOnAndIsSavedLater", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
-		app := newShop()
-		mustApply(t, r, app)
-		mustReach(t, r, app, deploykit.AppRunning)
+	for want, phase := range map[deploykit.AppWant]deploykit.AppPhase{
+		deploykit.WantStopped: deploykit.AppStopped,
+		deploykit.WantRemoved: deploykit.AppRemoved,
+	} {
+		testReconciler(t, "UnsavedGoesOnAndIsSavedLater/"+string(want), func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+			app := newShop()
+			mustApply(t, r, app)
+			mustReach(t, r, app, deploykit.AppRunning)
 
-		e.refuseSpecs(true)
-		stopped := *app
-		stopped.Want = deploykit.WantStopped
-		if err := r.Apply(t.Context(), &deploykit.ServerSpec{Apps: []*deploykit.AppSpec{&stopped}}); err == nil {
-			t.Error("deploykit isn't told that a restart would forget the stop")
-		}
-		mustReach(t, r, app, deploykit.AppStopped)
-		e.refuseSpecs(false)
-		mustApply(t, r, &stopped)
-		r.Close()
+			e.refuseSpecs(true)
+			next := *app
+			next.Want = want
+			if err := r.Apply(t.Context(), &deploykit.ServerSpec{Apps: []*deploykit.AppSpec{&next}}); err == nil {
+				t.Error("deploykit isn't told that a restart would forget it")
+			}
+			mustReach(t, r, app, phase)
+			e.refuseSpecs(false)
+			mustApply(t, r, &next)
+			r.Close()
 
-		r2 := mustOpenReconciler(t, e)
-		defer r2.Close()
-		time.Sleep(time.Hour)
-		e.mustRun(t)
-	})
+			r2 := mustOpenReconciler(t, e)
+			defer r2.Close()
+			time.Sleep(time.Hour)
+			e.mustRun(t)
+		})
+	}
 
 	testReconciler(t, "RemovedAppIsForgotten", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
 		app := newShop()
@@ -88,6 +93,92 @@ func TestReconciler_SavesSpecs(t *testing.T) {
 		}
 	})
 
+	t.Run("AppInstalledAgainAsItsRemovalEndsIsKept", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			app := newShop()
+			again := *app
+			e := newFakeEngine()
+			store := &overlappingStore{fakeEngine: e, again: &again, saving: make(chan struct{}), removed: make(chan struct{})}
+			r := deploykit.NewReconciler(e, store, store)
+			if err := r.Open(); err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			mustApply(t, r, app)
+			mustReach(t, r, app, deploykit.AppRunning)
+
+			mustApply(t, r, &deploykit.AppSpec{AppID: app.AppID, Want: deploykit.WantRemoved})
+			applied := make(chan error, 1)
+			go func() {
+				applied <- r.Apply(t.Context(), &deploykit.ServerSpec{Apps: []*deploykit.AppSpec{&again}})
+			}()
+			mustReachPhase(t, r, app.AppID, deploykit.DeploymentID{}, deploykit.AppRemoved)
+			close(store.removed)
+			if err := <-applied; err != nil {
+				t.Fatal(err)
+			}
+
+			mustReach(t, r, &again, deploykit.AppRunning)
+			if ids, _ := e.FindSavedApps(); len(ids) != 1 {
+				t.Errorf("saved=%v, a restart would forget the app", ids)
+			}
+		})
+	})
+
+	for name, change := range map[string]func(*deploykit.AppSpec){
+		"DeleteVolumes": func(app *deploykit.AppSpec) { app.Want, app.DeleteVolumes = deploykit.WantRemoved, true },
+		"Run":           func(app *deploykit.AppSpec) { app.Want = deploykit.WantRunning },
+	} {
+		testReconciler(t, "RemovedAppChangedWhileEngineIsAway/"+name, func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+			app := newShop()
+			app.Want = deploykit.WantRemoved
+			mustApply(t, r, app)
+			mustReach(t, r, app, deploykit.AppRemoved)
+			time.Sleep(time.Second)
+			e.clearLog()
+
+			e.goDown()
+			next := *app
+			change(&next)
+			mustApply(t, r, &next)
+			time.Sleep(time.Hour)
+			if ids, _ := e.FindSavedApps(); len(ids) != 1 {
+				t.Errorf("saved=%v, a restart would forget the change", ids)
+			}
+			e.recover()
+			time.Sleep(time.Hour)
+			if next.Want == deploykit.WantRemoved {
+				e.mustHaveLogged(t, "delete network", "delete volumes")
+				return
+			}
+			e.mustRun(t, "db postgres:17", "web shop:1", "worker shop:1")
+		})
+	}
+
+	for want, phase := range map[deploykit.AppWant]deploykit.AppPhase{
+		deploykit.WantRunning: deploykit.AppStarting,
+		deploykit.WantStopped: deploykit.AppStopped,
+		deploykit.WantRemoved: deploykit.AppRemoving,
+	} {
+		testReconciler(t, "ResumedWhileEngineIsAway/"+string(want), func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+			r.Close()
+			app := newShop()
+			app.Want = want
+			if err := e.SaveAppSpec(app); err != nil {
+				t.Fatal(err)
+			}
+			e.goDown()
+
+			r2 := mustOpenReconciler(t, e)
+			defer r2.Close()
+			state := mustReach(t, r2, app, phase)
+			if state.Problem == nil || state.Problem.Code != deploykit.ProblemNoEngine {
+				t.Errorf("problem=%v", state.Problem)
+			}
+		})
+	}
+
 	testReconciler(t, "UnreadableSpecLeavesItsAppAlone", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
 		broken, fine := newShop(), newShop()
 		mustApply(t, r, broken, fine)
@@ -104,12 +195,31 @@ func TestReconciler_SavesSpecs(t *testing.T) {
 	})
 }
 
+type overlappingStore struct {
+	*fakeEngine
+	again           *deploykit.AppSpec
+	saving, removed chan struct{}
+}
+
+func (s *overlappingStore) SaveAppSpec(spec *deploykit.AppSpec) error {
+	if spec == s.again {
+		close(s.saving)
+		<-s.removed
+	}
+	return s.fakeEngine.SaveAppSpec(spec)
+}
+
+func (s *overlappingStore) DeleteAppRecord(id deploykit.AppID) error {
+	<-s.saving
+	return s.fakeEngine.DeleteAppRecord(id)
+}
+
 func TestReconciler_LogsAnOutageOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var logged bytes.Buffer
 		e := newFakeEngine()
-		e.down = true
+		e.goDown()
 		r := deploykit.NewReconciler(e, e, e)
 		r.Logger = slog.New(slog.NewTextHandler(&logged, nil))
 		if err := r.Open(); err != nil {

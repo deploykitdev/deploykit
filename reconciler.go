@@ -71,11 +71,9 @@ func (r *Reconciler) Open() error {
 }
 
 func (r *Reconciler) resumeApps() {
-	r.applying.Lock()
-	defer r.applying.Unlock()
 	ids, err := r.specs.FindSavedApps()
 	if err != nil {
-		r.Logger.Error("saved apps not found", "err", err)
+		r.Logger.Error("saved apps not listed", "err", err)
 	}
 	for _, id := range ids {
 		app, err := r.specs.LoadAppSpec(id)
@@ -83,7 +81,7 @@ func (r *Reconciler) resumeApps() {
 			err = app.Validate()
 		}
 		if err == nil {
-			err = r.keep(app, true)
+			err = r.keep(app)
 		}
 		if err != nil {
 			r.Logger.Error("saved app not resumed", "app", id, "err", err)
@@ -146,9 +144,6 @@ var errReconcilerNotOpen = errors.New("reconciler: not open")
 func (r *Reconciler) isOpen() bool { return r.ctx != nil && r.ctx.Err() == nil }
 
 func (r *Reconciler) saveAndKeep(app *AppSpec) error {
-	if r.isKeptAndSaved(app) {
-		return nil
-	}
 	saveErr := r.specs.SaveAppSpec(app)
 	if saveErr != nil {
 		saveErr = fmt.Errorf("save the spec of %s: %w", app.AppID, saveErr)
@@ -157,17 +152,10 @@ func (r *Reconciler) saveAndKeep(app *AppSpec) error {
 			return saveErr
 		}
 	}
-	return errors.Join(saveErr, r.keep(app, saveErr == nil))
+	return errors.Join(saveErr, r.keep(app))
 }
 
-func (r *Reconciler) isKeptAndSaved(app *AppSpec) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	w := r.workers[app.AppID]
-	return w != nil && w.specSaved && reflect.DeepEqual(w.spec, app)
-}
-
-func (r *Reconciler) keep(app *AppSpec, saved bool) error {
+func (r *Reconciler) keep(app *AppSpec) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.isOpen() {
@@ -175,12 +163,11 @@ func (r *Reconciler) keep(app *AppSpec, saved bool) error {
 	}
 	w := r.workers[app.AppID]
 	if w == nil {
-		w = &appWorker{r: r, id: app.AppID, spec: app, specSaved: saved, wakeups: make(chan struct{}, 1)}
+		w = &appWorker{r: r, id: app.AppID, spec: app, wakeups: make(chan struct{}, 1)}
 		r.workers[app.AppID] = w
 		r.tasks.Go(w.run)
 		return nil
 	}
-	w.specSaved = saved
 	if reflect.DeepEqual(w.spec, app) {
 		return nil
 	}

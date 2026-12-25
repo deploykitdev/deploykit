@@ -15,7 +15,6 @@ type appWorker struct {
 	wakeups chan struct{}
 
 	spec      *AppSpec
-	specSaved bool
 	interrupt context.CancelFunc
 
 	loggedErr string
@@ -51,7 +50,7 @@ func (w *appWorker) run() {
 		}
 		w.logOnce(err)
 		w.r.report(state)
-		if state.Phase == AppRemoved && w.retire(spec) {
+		if err == nil && state.Phase == AppRemoved && w.retire(spec) {
 			return
 		}
 		select {
@@ -99,6 +98,12 @@ func (w *appWorker) retire(removed *AppSpec) bool {
 
 func (w *appWorker) stateAfterError(spec *AppSpec, err error) *AppState {
 	state := &AppState{AppID: spec.AppID, DeploymentID: spec.DeploymentID, Phase: AppStarting}
+	switch spec.Want {
+	case WantStopped:
+		state.Phase = AppStopped
+	case WantRemoved:
+		state.Phase = AppRemoving
+	}
 	if last := w.r.lastReport(spec.AppID); last != nil && last.DeploymentID == spec.DeploymentID {
 		copied := *last
 		state = &copied

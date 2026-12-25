@@ -108,8 +108,6 @@ func run(
 		}
 		agent := ssh.NewAgent(paths, version, machine, jobs, updater, metrics, apps)
 		agent.Logger = logger
-		stopApps := context.AfterFunc(ctx, func() { apps.Close() })
-		defer stopApps()
 		defer closeWithin(reconcilerCloseTimeout, apps.Close)
 		return agent.Run(ctx)
 	}

@@ -77,18 +77,12 @@ func (r *serverApps) call(ctx context.Context, op string, args any, in io.Reader
 }
 
 func (a *Agent) applySpec(ctx context.Context, body io.Reader) error {
-	b, err := io.ReadAll(body)
-	if err != nil {
-		return err
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
 	var spec deploykit.ServerSpec
-	if err := json.Unmarshal(b, &spec); err != nil {
-		return &opError{Code: codeSpecNotUnderstood, Message: err.Error()}
+	err := json.NewDecoder(body).Decode(&spec)
+	if err == nil {
+		err = spec.Validate()
 	}
-	if err := spec.Validate(); err != nil {
+	if err != nil {
 		return &opError{Code: codeSpecNotUnderstood, Message: err.Error()}
 	}
 	return a.apps.Apply(ctx, &spec)

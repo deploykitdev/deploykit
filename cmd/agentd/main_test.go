@@ -194,6 +194,9 @@ func newDeploykit(t *testing.T) *testDeploykit {
 
 func mustOpenEngine(t *testing.T, host string) *docker.Engine {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("starts containers")
+	}
 	engine := docker.NewEngine(host, t.TempDir())
 	if err := engine.Open(); err != nil {
 		t.Fatal(err)
