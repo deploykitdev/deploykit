@@ -32,6 +32,8 @@ type App struct {
 	Want          AppWant `json:"want"`
 	DeleteVolumes bool    `json:"deleteVolumes,omitempty"`
 
+	DeploymentID DeploymentID `json:"deploymentId"`
+
 	State *AppState `json:"-"`
 
 	CreatedAt time.Time `json:"createdAt"`
@@ -430,6 +432,49 @@ func (p *AppProblem) Error() string {
 		b.WriteString(": " + p.Detail)
 	}
 	return b.String()
+}
+
+func (p *AppProblem) Message() (Text, Params) {
+	named := Params{"container": Verbatim(p.Container)}
+	switch p.Code {
+	case ProblemImageNotFound:
+		return "One of the app's images wasn't found, or doesn't exist for this server's processor.", nil
+	case ProblemImageDenied:
+		return "The registry refused to hand out one of the app's images.", nil
+	case ProblemPullFailed:
+		return "One of the app's images couldn't be downloaded.", nil
+	case ProblemPortTaken:
+		return "Another program on the server uses one of the app's ports.", nil
+	case ProblemDiskFull:
+		return "The server's disk is full.", nil
+	case ProblemOutOfMemory:
+		return "{container} ran out of memory.", named
+	case ProblemExited:
+		if p.ExitCode != nil {
+			named["code"] = *p.ExitCode
+			return "{container} ended with code {code}.", named
+		}
+		return "{container} ended.", named
+	case ProblemUnhealthy:
+		return "{container} is running, but its health check fails.", named
+	case ProblemTimedOut:
+		if p.Container != "" {
+			return "{container} didn't get ready in time.", named
+		}
+		return "The app didn't get ready in time.", nil
+	case ProblemRefused:
+		return "Docker refused to run the app.", nil
+	case ProblemContainerGone:
+		if p.Container != "" {
+			return "{container}'s container was deleted on the server.", named
+		}
+		return "One of the app's containers was deleted on the server.", nil
+	case ProblemNoEngine:
+		return "Docker isn't answering on the server.", nil
+	case ProblemNoRecord:
+		return "The server can't read or save its records of the app.", nil
+	}
+	return "Something went wrong on the server.", nil
 }
 
 type AppProblemCode string

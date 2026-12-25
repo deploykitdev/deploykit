@@ -203,7 +203,7 @@ func findApps(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, filte
 
 	rows, err := tx.QueryContext(ctx, `
 		SELECT
-			a.id, a.organization_id, a.server_id, a.name, a.template, newest.domains, newest.ports,
+			a.id, a.organization_id, a.server_id, a.name, a.template, newest.id, newest.domains, newest.ports,
 			a.want, a.delete_volumes, a.state, a.created_at, a.updated_at, COUNT(*) OVER()
 		FROM apps a
 		JOIN deployments newest ON newest.app_id = a.id
@@ -230,6 +230,7 @@ func findApps(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, filte
 			nullID(&app.ServerID),
 			&app.Name,
 			&app.Template,
+			nullID(&app.DeploymentID),
 			&domains,
 			&ports,
 			&app.Want,

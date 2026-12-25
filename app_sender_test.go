@@ -184,6 +184,55 @@ func TestAppSender_Records(t *testing.T) {
 	})
 }
 
+func TestAppSender_Problem(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name     string
+		err      error
+		wantText string
+	}{
+		{"Refusal", fmt.Errorf("%w: spec_not_understood", deploykit.Errorf(deploykit.ECONFLICT, "Upgrade it first.")), "Upgrade it first."},
+		{"Failure", errors.New("agent: internal: save the spec: no space left on device"), "The server couldn't be told what to run. deploykit keeps trying."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newSenderFixture(t)
+				f.want("shop:1")
+				f.set(func() { f.applyErr = tt.err })
+				if p := f.sender.Problem(f.server); p != nil {
+					t.Fatalf("problem=%v before anything was sent", p)
+				}
+				disconnect := f.connect()
+				f.mustSend("shop:1")
+				p := f.sender.Problem(f.server)
+				if deploykit.ErrorMessage(p) != tt.wantText {
+					t.Fatalf("problem=%v, want %q", p, tt.wantText)
+				}
+				if other := f.sender.Problem(deploykit.ServerID{9}); other != nil {
+					t.Errorf("another server has the problem too: %v", other)
+				}
+
+				f.set(func() { f.applyErr = nil })
+				time.Sleep(f.sender.RetryDelay)
+				f.mustSend("shop:1")
+				if p := f.sender.Problem(f.server); p != nil {
+					t.Errorf("problem=%v after it was sent", p)
+				}
+
+				f.set(func() { f.applyErr = tt.err })
+				f.sender.Wake(f.server)
+				f.mustSend("shop:1")
+				disconnect()
+				synctest.Wait()
+				if p := f.sender.Problem(f.server); p != nil {
+					t.Errorf("problem=%v after the server left", p)
+				}
+			})
+		})
+	}
+}
+
 func TestDeployer_WakesTheAppsServer(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

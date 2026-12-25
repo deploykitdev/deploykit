@@ -2,6 +2,7 @@ package deploykit
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -16,8 +17,9 @@ type AppSender struct {
 
 	Logger *slog.Logger
 
-	mu    sync.Mutex
-	lines map[ServerID]*serverLine
+	mu       sync.Mutex
+	lines    map[ServerID]*serverLine
+	problems map[ServerID]*Error
 }
 
 type serverLine struct {
@@ -40,6 +42,7 @@ func NewAppSender(agents AgentService, apps ServerAppService) *AppSender {
 		ResendInterval: 5 * time.Minute,
 		Logger:         slog.New(slog.DiscardHandler),
 		lines:          map[ServerID]*serverLine{},
+		problems:       map[ServerID]*Error{},
 	}
 }
 
@@ -59,6 +62,26 @@ func (s *AppSender) Wake(id ServerID) {
 	}
 }
 
+func (s *AppSender) Problem(id ServerID) *Error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.problems[id]
+}
+
+func (s *AppSender) setProblem(id ServerID, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil {
+		delete(s.problems, id)
+		return
+	}
+	var refused *Error
+	if !errors.As(err, &refused) {
+		refused = Errorf(ECONFLICT, "The server couldn't be told what to run. deploykit keeps trying.")
+	}
+	s.problems[id] = refused
+}
+
 func (s *AppSender) ServeSession(ctx context.Context, orgID OrganizationID, id ServerID) {
 	line := s.line(id)
 	select {
@@ -67,6 +90,7 @@ func (s *AppSender) ServeSession(ctx context.Context, orgID OrganizationID, id S
 		return
 	}
 	defer func() { <-line.serving }()
+	defer s.setProblem(id, nil)
 	line.forgetChanges()
 	var watch sync.WaitGroup
 	defer watch.Wait()
@@ -83,6 +107,9 @@ func (s *AppSender) ServeSession(ctx context.Context, orgID OrganizationID, id S
 			err = s.agents.Apps(orgID, id).Apply(ctx, spec)
 		}
 		wait := s.ResendInterval
+		if ctx.Err() == nil {
+			s.setProblem(id, err)
+		}
 		if err == nil {
 			retry = s.newBackoff()
 		} else if ctx.Err() == nil {

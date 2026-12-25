@@ -142,7 +142,7 @@ func createDeployment(ctx context.Context, tx *Tx, sealer *deploykit.Sealer, app
 	}
 	app.Domains, app.Ports = d.Domains, d.Ports
 	d.ID = newID[deploykit.Deployment](tx)
-	d.AppID = app.ID
+	d.AppID, app.DeploymentID = app.ID, d.ID
 	d.Status, d.Problem = deploykit.DeploymentInProgress, nil
 	d.CreatedAt, d.EndedAt = tx.now, time.Time{}
 	d.HasPlan = true

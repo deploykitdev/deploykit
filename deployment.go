@@ -56,6 +56,56 @@ type DeploymentPlan struct {
 	Spec *AppSpec `json:"spec"`
 }
 
+type AppQuestion struct {
+	Name string `json:"name"`
+	TemplateQuestion
+	Answer   string `json:"answer,omitempty"`
+	Answered bool   `json:"answered"`
+}
+
+func (p *DeploymentPlan) Questions() []AppQuestion {
+	questions := []AppQuestion{}
+	for _, x := range p.Template.Variables {
+		if x.Ask == nil {
+			continue
+		}
+		q := AppQuestion{Name: x.Name, TemplateQuestion: *x.Ask}
+		if q.Answer, q.Answered = p.Answers[x.Name]; q.Type == QuestionPassword {
+			q.Answer = ""
+		}
+		questions = append(questions, q)
+	}
+	return questions
+}
+
+type AppStep struct {
+	Title string      `json:"title"`
+	Text  string      `json:"text,omitempty"`
+	Open  string      `json:"open,omitempty"`
+	Show  []AppSecret `json:"show,omitempty"`
+}
+
+type AppSecret struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+func (p *DeploymentPlan) FirstSteps(domains []AppDomain) []AppStep {
+	urls := map[string]string{}
+	for _, d := range domains {
+		urls[d.Name] = d.URL()
+	}
+	steps := []AppStep{}
+	for _, s := range p.Template.Next {
+		step := AppStep{Title: s.Title, Text: s.Text, Open: urls[s.Open]}
+		for _, name := range s.Show {
+			step.Show = append(step.Show, AppSecret{Name: name, Value: p.Secrets[name]})
+		}
+		steps = append(steps, step)
+	}
+	return steps
+}
+
 type DeploymentService interface {
 	FindDeploymentByID(ctx context.Context, orgID OrganizationID, id DeploymentID) (*Deployment, error)
 

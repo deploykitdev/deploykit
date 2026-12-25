@@ -216,9 +216,13 @@ A server is told what should run and keeps it running. `AppRunner` is what deplo
 
 ## Apps
 
-An `App` is something an organization runs on one of its servers. Its newest `Deployment` is the current one. The records and their storage are built (`AppService`, `DeploymentService`, and `ServerAppService` for what a server is sent and reports). `Deployer` makes both from a catalog entry. The API isn't built yet.
+An `App` is something an organization runs on one of its servers. Its newest `Deployment` is the current one. `AppService` and `DeploymentService` keep the records, `ServerAppService` is what a server is sent and reports, and `Deployer` makes both records from a catalog entry.
 
 - **`Deployer` is the one way to change what runs,** since it wakes the app's server afterwards; a write straight to `AppService` would wait for the next resend. It turns a catalog entry and what a person filled in (`AppInstall`) into an app, its first deployment and the plan, and storage saves all three at once. Every problem comes back at once, under the form's own keys (`domains.web.hostPort`, `answers.TITLE`). A domain without a port is refused until there is a proxy to serve it.
+- **One route deploys an installed app,** `POST …/apps/{app}/deployments`: with `rollbackTo` it goes back, otherwise it changes the settings it names. `DELETE` removes an app and answers 202, since its server does the work, and keeps the data unless `?deleteVolumes=true`.
+- **The API never returns a plan,** only what a form or a person needs of it. `settings` has the questions and answers, but says only that a password is set. `first-steps` has the generated secrets its entry's `next` shows, and no others.
+- **What went wrong is worded here** (`AppProblem.Message`), from the code the server sends. Docker's own words come beside it as `output`, for the dashboard to show as program output, as it does logs, never as deploykit's sentence.
+- **A server that can't be told what to run says so on its apps** (`sendProblem`), such as one whose agent is too old. `AppSender` keeps that in memory for as long as the session lasts.
 - **Changing settings starts from the last deployment's plan,** not from the catalog, so it works on an entry that has changed or gone. What isn't named stays as it was, so a form can leave a password blank without knowing it. The app's secrets and its database's password are always kept, or it would be locked out of its own data. A change that names nothing is a redeploy.
 - **Its server never changes,** since its data is in volumes there. A server with apps can't be deleted, and is refused before it is marked as deleting, or the provider would delete the machine first.
 - **Its name is free text, unique in its organization,** so `deployctl` can find it by name.

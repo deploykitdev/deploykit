@@ -30,6 +30,8 @@ type DeployService interface {
 	RollBack(ctx context.Context, orgID OrganizationID, by UserID, id AppID, after, to DeploymentID) (*Deployment, error)
 
 	UpdateApp(ctx context.Context, orgID OrganizationID, id AppID, upd AppUpdate) (*App, error)
+
+	SendProblem(id ServerID) *Error
 }
 
 var _ DeployService = (*Deployer)(nil)
@@ -92,6 +94,8 @@ func (d *Deployer) UpdateApp(ctx context.Context, orgID OrganizationID, id AppID
 	d.sender.Wake(app.ServerID)
 	return app, nil
 }
+
+func (d *Deployer) SendProblem(id ServerID) *Error { return d.sender.Problem(id) }
 
 func (d *Deployer) ChangeSettings(ctx context.Context, orgID OrganizationID, by UserID, id AppID, after DeploymentID, changed *AppSettings) (*Deployment, error) {
 	app, err := d.apps.FindAppByID(ctx, orgID, id)
