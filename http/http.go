@@ -78,6 +78,8 @@ type Server struct {
 	// 30 seconds.
 	ReadTimeout time.Duration
 
+	ReadHeaderTimeout time.Duration
+
 	// WriteTimeout bounds a request from the end of its headers to the
 	// end of its response, so a client can't hold a connection open by
 	// reading slowly. Defaults to 60 seconds. A handler that streams or
@@ -119,34 +121,35 @@ type Server struct {
 
 func NewServer(logger *slog.Logger, sessions deploykit.SessionService, tokens deploykit.AccessTokenService, deviceLogins deploykit.DeviceLoginService, logins deploykit.LoginService, signups deploykit.SignupService, users deploykit.UserService, credentials deploykit.CredentialService, avatars deploykit.AvatarService, organizations deploykit.OrganizationService, members deploykit.MemberService, connections deploykit.ConnectionService, servers deploykit.ServerService, clouds deploykit.CloudService, agents deploykit.AgentService, metrics deploykit.MetricService, catalog deploykit.CatalogService, apps deploykit.AppService, deployments deploykit.DeploymentService, deployer deploykit.DeployService, limiter deploykit.RateLimiter) *Server {
 	return &Server{
-		server:          &http.Server{ReadHeaderTimeout: 10 * time.Second},
-		logger:          logger,
-		sessions:        sessions,
-		tokens:          tokens,
-		deviceLogins:    deviceLogins,
-		logins:          logins,
-		signups:         signups,
-		users:           users,
-		credentials:     credentials,
-		avatars:         avatars,
-		organizations:   organizations,
-		members:         members,
-		connections:     connections,
-		servers:         servers,
-		clouds:          clouds,
-		agents:          agents,
-		metrics:         metrics,
-		catalog:         catalog,
-		apps:            apps,
-		deployments:     deployments,
-		deployer:        deployer,
-		limiter:         limiter,
-		Addr:            ":8080",
-		LoginLimit:      deploykit.Limit{Burst: 10, Every: 6 * time.Second},
-		ReadTimeout:     30 * time.Second,
-		WriteTimeout:    60 * time.Second,
-		IdleTimeout:     2 * time.Minute,
-		ShutdownTimeout: 10 * time.Second,
+		server:            &http.Server{},
+		logger:            logger,
+		sessions:          sessions,
+		tokens:            tokens,
+		deviceLogins:      deviceLogins,
+		logins:            logins,
+		signups:           signups,
+		users:             users,
+		credentials:       credentials,
+		avatars:           avatars,
+		organizations:     organizations,
+		members:           members,
+		connections:       connections,
+		servers:           servers,
+		clouds:            clouds,
+		agents:            agents,
+		metrics:           metrics,
+		catalog:           catalog,
+		apps:              apps,
+		deployments:       deployments,
+		deployer:          deployer,
+		limiter:           limiter,
+		Addr:              ":8080",
+		LoginLimit:        deploykit.Limit{Burst: 10, Every: 6 * time.Second},
+		ReadTimeout:       30 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		ShutdownTimeout:   10 * time.Second,
 	}
 }
 
@@ -158,6 +161,7 @@ func (s *Server) Open() error {
 	// Built here, not in NewServer, so it sees the fields set in between.
 	s.server.Handler = newHandler(s.logger, sessionCookie{secure: !s.InsecureHTTP}, s.TrustedProxies, s.ProxyHops, s.LoginLimit, s.UI, s.sessions, s.tokens, s.deviceLogins, s.logins, s.signups, s.users, s.credentials, s.avatars, s.organizations, s.members, s.connections, s.servers, s.clouds, s.agents, s.metrics, s.catalog, s.apps, s.deployments, s.deployer, s.limiter, s.PublicFiles, s.PrivateFiles, s.FileURLSigner, s.AgentHandler, AgentRelease{URL: s.AgentURL, Version: s.AgentVersion})
 	s.server.ReadTimeout = s.ReadTimeout
+	s.server.ReadHeaderTimeout = s.ReadHeaderTimeout
 	s.server.WriteTimeout = s.WriteTimeout
 	s.server.IdleTimeout = s.IdleTimeout
 

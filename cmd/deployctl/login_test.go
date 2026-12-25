@@ -60,7 +60,7 @@ func startDeploykit(tb testing.TB, email string) *fakeDeploykit {
 	srv := http.NewServer(slog.New(slog.DiscardHandler), sqlite.NewSessionService(db), d.tokens, d.deviceLogins, nil, nil, nil, nil, nil, d.organizations, sqlite.NewMemberService(db), d.connections, d.servers, d.clouds, d.agents, nil, nil, nil, nil, nil, inmem.NewRateLimiter())
 	srv.Addr = "127.0.0.1:0"
 	srv.AgentVersion = agentRelease
-	srv.ReadTimeout, srv.WriteTimeout = hung, hung
+	srv.ReadHeaderTimeout, srv.ReadTimeout, srv.WriteTimeout = hung, hung, hung
 	if err := srv.Open(); err != nil {
 		tb.Fatal(err)
 	}
@@ -117,6 +117,8 @@ func (c *computer) configFile() string {
 }
 
 func (c *computer) runWith(ctx context.Context, stdin string, stdout io.Writer, args ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, hung)
+	defer cancel()
 	return run(ctx, append([]string{"deployctl"}, args...), c.getenv, strings.NewReader(stdin), stdout, io.Discard)
 }
 

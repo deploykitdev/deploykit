@@ -1,12 +1,16 @@
 package http
 
 import (
+	"context"
 	"errors"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"syscall"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestUnreachableError(t *testing.T) {
@@ -51,5 +55,48 @@ func TestClient_checkPlainHTTP(t *testing.T) {
 		if err := (&Client{AllowPublicHTTP: true}).checkPlainHTTP("tcp", address, nil); err != nil {
 			t.Errorf("%s: refused though public HTTP is allowed: %v", address, err)
 		}
+	}
+}
+
+type neverAnswers struct{}
+
+func (neverAnswers) RoundTrip(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+func TestClient_GivesUp(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name        string
+		callersTime time.Duration
+		want        time.Duration
+	}{
+		{"AfterClientTimeout", 0, clientTimeout},
+		{"AtCallersEarlierDeadline", time.Second, time.Second},
+		{"AtCallersLaterDeadline", time.Hour, time.Hour},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				if tt.callersTime > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, tt.callersTime)
+					defer cancel()
+				}
+				c := NewClient("http://home.lan", "")
+				c.client.Transport = neverAnswers{}
+				started := time.Now()
+				err := c.DeleteCurrentAccessToken(ctx)
+				if !errors.As(err, new(*UnreachableError)) {
+					t.Errorf("err=%v", err)
+				}
+				if took := time.Since(started); took != tt.want {
+					t.Errorf("gave up after %s, want %s", took, tt.want)
+				}
+			})
+		})
 	}
 }

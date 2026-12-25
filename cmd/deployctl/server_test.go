@@ -142,6 +142,8 @@ func (d *fakeDeploykit) mustJoin(tb testing.TB, id deploykit.ServerID, version s
 
 func (c *computer) showServer(ctx context.Context, limitAnswer answerLimit, args ...string) (string, error) {
 	var out bytes.Buffer
+	ctx, cancel := context.WithTimeout(ctx, hung)
+	defer cancel()
 	err := runServerShow(ctx, limitAnswer, args, c.getenv, newTerminal(&out, c.getenv))
 	return out.String(), err
 }
@@ -160,7 +162,9 @@ func (c *computer) answer(tb testing.TB, answers string, args ...string) (stdout
 	prompts := newTerminal(&asked, c.getenv)
 	in := newInput(strings.NewReader(answers), prompts)
 	in.interactive = true
-	err = dispatch(tb.Context(), append([]string{"deployctl"}, args...), c.getenv, in, newTerminal(&out, c.getenv), prompts)
+	ctx, cancel := context.WithTimeout(tb.Context(), hung)
+	defer cancel()
+	err = dispatch(ctx, append([]string{"deployctl"}, args...), c.getenv, in, newTerminal(&out, c.getenv), prompts)
 	return out.String(), asked.String(), err
 }
 
