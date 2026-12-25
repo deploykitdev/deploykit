@@ -28,7 +28,7 @@ func runServer(ctx context.Context, args []string, getenv func(string) string, s
 		printHelp(stdout, "deployctl server", serverCommands, serverAgentCommands)
 		return nil
 	case "show":
-		return runServerShow(ctx, args[1:], getenv, stdout)
+		return runServerShow(ctx, limitAgentAnswer, args[1:], getenv, stdout)
 	case "options":
 		return runServerOptions(ctx, args[1:], getenv, stdin, stdout)
 	case "create":
@@ -82,7 +82,7 @@ func runServerList(ctx context.Context, args []string, getenv func(string) strin
 	})
 }
 
-func runServerShow(ctx context.Context, args []string, getenv func(string) string, stdout *terminal) error {
+func runServerShow(ctx context.Context, limitAnswer answerLimit, args []string, getenv func(string) string, stdout *terminal) error {
 	fs := newOrgFlags("server show", "<name>", "Show a server, its agent and its usage. An ID works in place of a name.")
 	asJSON := fs.Bool("json", false, jsonUsage)
 	names, err := fs.parse(args, stdout)
@@ -99,7 +99,9 @@ func runServerShow(ctx context.Context, args []string, getenv func(string) strin
 		}
 		shown := serverDetails{ServerResponse: s}
 		if s.Connected {
-			if err := shown.askAgent(ctx, o); err != nil {
+			inTime, cancel := limitAnswer(ctx)
+			defer cancel()
+			if err := shown.askAgent(inTime, o); err != nil && ctx.Err() != nil {
 				return err
 			}
 		}
@@ -131,21 +133,22 @@ type serverDetails struct {
 	silent bool
 }
 
+type answerLimit func(context.Context) (context.Context, context.CancelFunc)
+
 const agentAnswerTime = 5 * time.Second
 
+func limitAgentAnswer(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, agentAnswerTime)
+}
+
 func (d *serverDetails) askAgent(ctx context.Context, o *organization) error {
-	inTime, cancel := context.WithTimeout(ctx, agentAnswerTime)
-	defer cancel()
-	d.Agent, _ = o.client.FindAgentInfo(inTime, o.ID, d.ID)
-	readings, err := o.client.FindLiveMetrics(inTime, o.ID, d.ID)
-	if ctx.Err() != nil {
-		return err
-	}
+	d.Agent, _ = o.client.FindAgentInfo(ctx, o.ID, d.ID)
+	readings, err := o.client.FindLiveMetrics(ctx, o.ID, d.ID)
 	d.silent = err != nil
 	if len(readings) > 0 {
 		d.Usage = readings[len(readings)-1]
 	}
-	return nil
+	return err
 }
 
 func (d *serverDetails) print(t *terminal, o *organization, account, release string) {

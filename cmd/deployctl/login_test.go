@@ -16,7 +16,9 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/http"
@@ -25,6 +27,8 @@ import (
 	"github.com/deploykitdev/deploykit/mock"
 	"github.com/deploykitdev/deploykit/sqlite"
 )
+
+const hung = 10 * time.Minute
 
 type fakeDeploykit struct {
 	url          string
@@ -38,6 +42,7 @@ type fakeDeploykit struct {
 	clouds        *deploykit.Clouds
 	cloud         *mock.ServerCloud
 	agents        *mock.AgentService
+	joins         atomic.Int64
 }
 
 func startDeploykit(tb testing.TB, email string) *fakeDeploykit {
@@ -55,6 +60,7 @@ func startDeploykit(tb testing.TB, email string) *fakeDeploykit {
 	srv := http.NewServer(slog.New(slog.DiscardHandler), sqlite.NewSessionService(db), d.tokens, d.deviceLogins, nil, nil, nil, nil, nil, d.organizations, sqlite.NewMemberService(db), d.connections, d.servers, d.clouds, d.agents, nil, nil, nil, nil, nil, inmem.NewRateLimiter())
 	srv.Addr = "127.0.0.1:0"
 	srv.AgentVersion = agentRelease
+	srv.ReadTimeout, srv.WriteTimeout = hung, hung
 	if err := srv.Open(); err != nil {
 		tb.Fatal(err)
 	}
