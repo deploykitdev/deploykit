@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,6 +82,43 @@ func TestAgentService_RefusesMinutesOutOfTurn(t *testing.T) {
 	waitFor(t, "several collections", func() bool { return a.metrics.readCount() > 5 })
 	if got := d.st.minuteTimes(srv.ID); len(got) != 0 {
 		t.Fatalf("stored %v from an agent that repeats a minute, want none", got)
+	}
+}
+
+type slowMetrics struct {
+	*store
+
+	storing, most atomic.Int32
+}
+
+func (m *slowMetrics) CreateMetricMinutes(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, minutes []*deploykit.ServerMetrics) error {
+	if now := m.storing.Add(1); now > m.most.Load() {
+		m.most.Store(now)
+	}
+	defer m.storing.Add(-1)
+	time.Sleep(5 * time.Millisecond)
+	return m.store.CreateMetricMinutes(ctx, orgID, id, minutes)
+}
+
+func TestAgentService_StoresOneServersMetricsAtATime(t *testing.T) {
+	t.Parallel()
+	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+	metrics := &slowMetrics{store: d.st}
+	d.metrics = metrics
+	outage := minutesFrom(time.Now().UTC().Truncate(time.Minute).Add(-24*time.Hour), 5*metricBatch)
+	servers := make([]*deploykit.Server, 5)
+	for i := range servers {
+		srv, join := d.newServer(t, nil)
+		servers[i] = srv
+		a := newAgent(t, join, nil)
+		a.metrics.record(outage...)
+		a.run(t)
+	}
+	for _, srv := range servers {
+		waitFor(t, "every server's minutes", func() bool { return len(d.st.minuteTimes(srv.ID)) == len(outage) })
+	}
+	if n := metrics.most.Load(); n != 1 {
+		t.Errorf("%d servers' minutes were stored at once, keeping other writes waiting", n)
 	}
 }
 

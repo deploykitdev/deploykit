@@ -66,6 +66,8 @@ type AgentService struct {
 	carrierWriteInterval time.Duration
 	addressChangePoll    time.Duration
 
+	storingMetrics chan struct{}
+
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
@@ -147,6 +149,8 @@ func NewAgentService(keys deploykit.Keyring, servers deploykit.ServerService, ag
 		jobServerCheck:       30 * time.Second,
 		carrierWriteInterval: 10 * time.Second,
 		addressChangePoll:    5 * time.Second,
+
+		storingMetrics: make(chan struct{}, 1),
 
 		sessions:    map[deploykit.ServerID]*session{},
 		downSince:   map[deploykit.ServerID]time.Time{},

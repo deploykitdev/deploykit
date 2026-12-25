@@ -156,13 +156,19 @@ func (s *AgentService) collectMetricMinutes(ctx context.Context, sess *session) 
 	}
 }
 
-const metricBatch = 60
+const metricBatch = 120
 
 func (s *AgentService) collectMetricPage(ctx context.Context, sess *session, last *time.Time, until time.Time) (received int, err error) {
 	batch := make([]*deploykit.ServerMetrics, 0, metricBatch)
 	store := func() error {
 		if len(batch) == 0 {
 			return nil
+		}
+		select {
+		case s.storingMetrics <- struct{}{}:
+			defer func() { <-s.storingMetrics }()
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 		defer func() { batch = batch[:0] }()
 		return s.metrics.CreateMetricMinutes(ctx, sess.orgID, sess.serverID, batch)
