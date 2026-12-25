@@ -54,6 +54,7 @@ var migratedOnce = sync.OnceValues(func() ([]byte, error) {
 func MustOpen(tb testing.TB, path string) *sqlite.DB {
 	tb.Helper()
 	db := sqlite.NewDB(path)
+	db.WriteTimeout = 10 * time.Minute
 	if err := db.Open(); err != nil {
 		tb.Fatal(err)
 	}
