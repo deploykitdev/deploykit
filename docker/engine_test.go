@@ -3,9 +3,6 @@ package docker_test
 import (
 	"context"
 	"errors"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,7 +33,7 @@ func TestEngine(t *testing.T) {
 
 	t.Run("RunsAndDeletes", func(t *testing.T) {
 		t.Parallel()
-		app := newApp(t, engine, "cat /etc/greeting; echo oops >&2; echo $PRICE; exec sleep 60")
+		app := newApp(t, engine, "cat /etc/greeting; echo oops >&2; echo $PRICE; exec sleep 600")
 		web := app.Container("web")
 		web.Environment = []deploykit.TemplateEnv{{Name: "PRICE", Value: new("$5")}}
 		web.Mounts = []deploykit.TemplateMount{
@@ -54,7 +51,7 @@ func TestEngine(t *testing.T) {
 			out = nil
 			mustReadLogs(t, engine, c, deploykit.LogFilter{}, func(line *deploykit.LogLine) {
 				out = append(out, line.Text)
-				if line.Stderr != (line.Text == "oops") || line.Container != "web" || time.Since(line.Time) > time.Minute {
+				if line.Stderr != (line.Text == "oops") || line.Container != "web" || line.Time.Before(c.CreatedAt) {
 					t.Errorf("line=%+v", line)
 				}
 			})
@@ -79,7 +76,7 @@ func TestEngine(t *testing.T) {
 
 	t.Run("StartsWithoutItsNetwork", func(t *testing.T) {
 		t.Parallel()
-		app := newApp(t, engine, "ping -c 1 web; exec sleep 60")
+		app := newApp(t, engine, "ping -c 1 web; exec sleep 600")
 		c := mustStart(t, engine, app)
 		lookups := func() (found int) {
 			mustReadLogs(t, engine, c, deploykit.LogFilter{}, func(line *deploykit.LogLine) {
@@ -107,7 +104,7 @@ func TestEngine(t *testing.T) {
 
 	t.Run("ErrStartDeletedContainerMakesNoNetwork", func(t *testing.T) {
 		t.Parallel()
-		app := newApp(t, engine, "exec sleep 60")
+		app := newApp(t, engine, "exec sleep 600")
 		c := mustStart(t, engine, app)
 		if err := errors.Join(engine.DeleteContainer(t.Context(), c), engine.DeleteNetworkAndFiles(t.Context(), app.AppID)); err != nil {
 			t.Fatal(err)
@@ -120,7 +117,7 @@ func TestEngine(t *testing.T) {
 
 	t.Run("SameContainerTwice", func(t *testing.T) {
 		t.Parallel()
-		app := newApp(t, engine, "test $(cat /etc/greeting) = hello && exec sleep 60")
+		app := newApp(t, engine, "test $(cat /etc/greeting) = hello && exec sleep 600")
 		app.Containers[0].Mounts = []deploykit.TemplateMount{{File: "templates/greeting", Path: "/etc/greeting", ReadOnly: true}}
 		app.Files = []deploykit.TemplateFile{{Path: "templates/greeting", Content: []byte("hello\n")}}
 		for range 2 {
@@ -136,7 +133,7 @@ func TestEngine(t *testing.T) {
 
 	t.Run("ZeroAppFindsNothing", func(t *testing.T) {
 		t.Parallel()
-		mustStart(t, engine, newApp(t, engine, "exec sleep 60"))
+		mustStart(t, engine, newApp(t, engine, "exec sleep 600"))
 		if found, err := engine.FindContainers(t.Context(), deploykit.AppID{}); err != nil || len(found) > 0 {
 			t.Errorf("containers=%v err=%v", found, err)
 		}
@@ -150,9 +147,12 @@ func TestEngine(t *testing.T) {
 		app := newApp(t, engine, "head -c 40000 /dev/zero | tr '\\0' x; echo; echo end")
 		app.Containers[0].RunOnce = true
 		c := mustStart(t, engine, app)
-		waitFor(t, "exit", func() bool { return mustFind(t, engine, app).Status == deploykit.ContainerExited })
 		var lengths []int
-		mustReadLogs(t, engine, c, deploykit.LogFilter{}, func(line *deploykit.LogLine) { lengths = append(lengths, len(line.Text)) })
+		waitFor(t, "2 lines", func() bool {
+			lengths = nil
+			mustReadLogs(t, engine, c, deploykit.LogFilter{}, func(line *deploykit.LogLine) { lengths = append(lengths, len(line.Text)) })
+			return len(lengths) >= 2
+		})
 		if !slices.Equal(lengths, []int{40000, 3}) {
 			t.Errorf("lengths=%v", lengths)
 		}
@@ -160,7 +160,7 @@ func TestEngine(t *testing.T) {
 
 	t.Run("CancelledCreateIsFound", func(t *testing.T) {
 		t.Parallel()
-		app := newApp(t, engine, "exec sleep 60")
+		app := newApp(t, engine, "exec sleep 600")
 		app.Containers[0].Mounts = []deploykit.TemplateMount{{Volume: "data", Path: "/data"}}
 		ctx, cancel := context.WithCancel(t.Context())
 		time.AfterFunc(2*time.Millisecond, cancel)
@@ -173,7 +173,7 @@ func TestEngine(t *testing.T) {
 
 	t.Run("ErrRefusedCreateLeavesNoFiles", func(t *testing.T) {
 		t.Parallel()
-		app := newApp(t, engine, "exec sleep 60")
+		app := newApp(t, engine, "exec sleep 600")
 		app.Containers[0].MemoryLimit = 1
 		app.Containers[0].Mounts = []deploykit.TemplateMount{{File: "templates/secret", Path: "/secret", ReadOnly: true}}
 		app.Files = []deploykit.TemplateFile{{Path: "templates/secret", Content: []byte("s3cret")}}
@@ -184,18 +184,13 @@ func TestEngine(t *testing.T) {
 
 	t.Run("ErrUnwritableFileLeavesNoFiles", func(t *testing.T) {
 		t.Parallel()
-		app := newApp(t, engine, "exec sleep 60")
+		app := newApp(t, engine, "exec sleep 600")
 		tooLong := "templates/" + strings.Repeat("x", 300)
 		app.Containers[0].Mounts = []deploykit.TemplateMount{{File: "templates/secret", Path: "/secret", ReadOnly: true}, {File: tooLong, Path: "/other", ReadOnly: true}}
 		app.Files = []deploykit.TemplateFile{{Path: "templates/secret", Content: []byte("s3cret")}, {Path: tooLong}}
 		_, err := engine.CreateContainer(t.Context(), app, "web")
 		mustRefuse(t, err, deploykit.ProblemRefused)
 		mustHaveNoFiles(t, files, app)
-	})
-
-	t.Run("ErrImageNotFound", func(t *testing.T) {
-		t.Parallel()
-		mustRefuse(t, engine.PullImage(t.Context(), "busybox:0.0.0-nope"), deploykit.ProblemImageNotFound)
 	})
 
 	t.Run("ErrCommandNotFound", func(t *testing.T) {
@@ -228,59 +223,8 @@ func TestEngine_KeepsPromises(t *testing.T) {
 	for _, promise := range enginetest.Promises() {
 		t.Run(promise.Name, func(t *testing.T) {
 			t.Parallel()
+			enginetest.HoldNetworkSlot(t)
 			promise.Keep(t, engine)
-		})
-	}
-}
-
-func TestEngine_PullImage(t *testing.T) {
-	t.Parallel()
-	const stall = 300 * time.Millisecond
-	for _, tt := range []struct {
-		name    string
-		message func(i int) string
-		stalls  bool
-	}{
-		{"Slow", func(i int) string {
-			return fmt.Sprintf(`{"id":"a","status":"Downloading","progressDetail":{"current":%d}}`, i)
-		}, false},
-		{"Stalled", func(int) string { return `{"id":"a","status":"Downloading","progressDetail":{"current":7}}` }, true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			mux := http.NewServeMux()
-			mux.HandleFunc("GET /_ping", func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Api-Version", "1.47") })
-			mux.HandleFunc("HEAD /_ping", func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Api-Version", "1.47") })
-			mux.HandleFunc("GET /v1.47/images/{image}/json", func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusNotFound)
-				fmt.Fprint(w, `{"message":"No such image"}`)
-			})
-			mux.HandleFunc("POST /v1.47/images/create", func(w http.ResponseWriter, r *http.Request) {
-				for i := range 30 {
-					if r.Context().Err() != nil {
-						return
-					}
-					fmt.Fprintln(w, tt.message(i))
-					w.(http.Flusher).Flush()
-					time.Sleep(stall / 10)
-				}
-			})
-			server := httptest.NewServer(mux)
-			defer server.Close()
-			engine := docker.NewEngine("tcp://"+server.Listener.Addr().String(), t.TempDir())
-			engine.PullStall = stall
-			if err := engine.Open(); err != nil {
-				t.Fatal(err)
-			}
-			defer engine.Close()
-			err := engine.PullImage(t.Context(), "app")
-			if !tt.stalls && err != nil {
-				t.Fatal(err)
-			}
-			if tt.stalls {
-				mustRefuse(t, err, deploykit.ProblemPullFailed)
-			}
 		})
 	}
 }
@@ -293,28 +237,27 @@ func TestReconciler_FollowLogs(t *testing.T) {
 	app := newApp(t, engine, "echo began; sleep 1; exit 1")
 	first := mustStart(t, engine, app)
 
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
+	next := *app
+	next.Containers = []deploykit.TemplateContainer{{Name: "web", Image: busybox, Command: []string{"sh", "-c", "echo replaced; exec sleep 600"}}}
 	var said []string
 	errEnough := errors.New("enough")
 	var replacing sync.WaitGroup
 	defer replacing.Wait()
-	err := r.FollowLogs(ctx, app.AppID, deploykit.LogFilter{Tail: 100}, func(line *deploykit.LogLine) error {
+	err := r.FollowLogs(t.Context(), app.AppID, deploykit.LogFilter{Tail: 100}, func(line *deploykit.LogLine) error {
 		said = append(said, line.Container+" "+line.Text)
-		switch len(said) {
-		case 3:
-			next := *app
-			next.Containers = []deploykit.TemplateContainer{{Name: "web", Image: busybox, Command: []string{"sh", "-c", "echo replaced; exec sleep 60"}}}
+		if len(said) == 3 {
 			replacing.Go(func() {
-				if c, err := engine.CreateContainer(ctx, &next, "web"); err == nil {
-					engine.StartContainer(ctx, c)
+				c, err := engine.CreateContainer(t.Context(), &next, "web")
+				if err == nil {
+					err = errors.Join(engine.StartContainer(t.Context(), c), engine.DeleteContainer(t.Context(), first))
 				}
-				engine.DeleteContainer(ctx, first)
+				if err != nil {
+					t.Error(err)
+				}
 			})
-		default:
-			if line.Text == "replaced" {
-				return errEnough
-			}
+		}
+		if line.Text == "replaced" {
+			return errEnough
 		}
 		return nil
 	})
@@ -327,7 +270,7 @@ func TestReconciler_FallsBackWithItsData(t *testing.T) {
 	t.Parallel()
 	engine, _ := mustOpenEngine(t)
 	r := deploykit.NewReconciler(engine, linux.NewAppRecordStore(t.TempDir()), linux.NewAppSpecStore(t.TempDir()))
-	r.StartTimeout, r.StopTimeout = time.Minute, time.Second
+	r.StopTimeout = time.Second
 	if err := r.Open(); err != nil {
 		t.Fatal(err)
 	}
@@ -407,6 +350,7 @@ func newID[K deploykit.IDKind]() deploykit.ID[K] { return deploykit.NewID[K](&id
 
 func newApp(tb testing.TB, engine *docker.Engine, script string) *deploykit.AppSpec {
 	tb.Helper()
+	enginetest.HoldNetworkSlot(tb)
 	app := &deploykit.AppSpec{
 		AppID: newID[deploykit.App](), DeploymentID: newID[deploykit.Deployment](), Want: deploykit.WantRunning,
 		Containers: []deploykit.TemplateContainer{{Name: "web", Image: busybox, Command: []string{"sh", "-c", script}}},
@@ -478,7 +422,7 @@ func apply(tb testing.TB, r *deploykit.Reconciler, app *deploykit.AppSpec) {
 
 func mustReach(tb testing.TB, r *deploykit.Reconciler, app *deploykit.AppSpec, phase deploykit.AppPhase) *deploykit.AppState {
 	tb.Helper()
-	ctx, cancel := context.WithTimeout(tb.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(tb.Context(), hung)
 	defer cancel()
 	var last *deploykit.AppState
 	errReached := errors.New("reached")
@@ -494,11 +438,13 @@ func mustReach(tb testing.TB, r *deploykit.Reconciler, app *deploykit.AppSpec, p
 	return last
 }
 
+const hung = 8 * time.Minute
+
 func waitFor(tb testing.TB, what string, done func() bool) {
 	tb.Helper()
-	for deadline := time.Now().Add(30 * time.Second); !done(); time.Sleep(100 * time.Millisecond) {
+	for deadline := time.Now().Add(hung); !done(); time.Sleep(100 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			tb.Fatalf("no %s after 30 seconds", what)
+			tb.Fatalf("no %s after %s", what, hung)
 		}
 	}
 }

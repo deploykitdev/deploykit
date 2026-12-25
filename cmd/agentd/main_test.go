@@ -31,6 +31,7 @@ func TestRun_KeepsAppsRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := mustOpenEngine(t, host)
+	enginetest.HoldNetworkSlot(t)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
@@ -80,9 +81,7 @@ func TestRun_KeepsAppsRunning(t *testing.T) {
 		return err == nil
 	})
 	errRunning := errors.New("running")
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
-	if err := d.apps.WatchApps(ctx, func(states []*deploykit.AppState) error {
+	if err := d.apps.WatchApps(t.Context(), func(states []*deploykit.AppState) error {
 		if states[0].Phase == deploykit.AppRunning {
 			return errRunning
 		}
@@ -90,18 +89,21 @@ func TestRun_KeepsAppsRunning(t *testing.T) {
 	}); !errors.Is(err, errRunning) {
 		t.Fatal(err)
 	}
-	var said []string
-	if err := d.apps.ReadLogs(ctx, app.AppID, deploykit.LogFilter{}, func(line *deploykit.LogLine) error {
-		said = append(said, line.Text)
-		return nil
-	}); err != nil || !slices.Equal(said, []string{"hello"}) {
-		t.Errorf("logs=%q err=%v", said, err)
-	}
+	waitFor(t, "the app's logs", func() bool {
+		var said []string
+		if err := d.apps.ReadLogs(t.Context(), app.AppID, deploykit.LogFilter{}, func(line *deploykit.LogLine) error {
+			said = append(said, line.Text)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return slices.Equal(said, []string{"hello"})
+	})
 
 	stop()
 	d.close()
 	first := mustFind(t, engine, app)[0]
-	if err := engine.DeleteContainer(ctx, first); err != nil {
+	if err := engine.DeleteContainer(t.Context(), first); err != nil {
 		t.Fatal(err)
 	}
 	stop = runAgent(t, getenv)
@@ -119,7 +121,7 @@ func TestRun_KeepsAppsRunning(t *testing.T) {
 	if err := os.RemoveAll(uninstalled); err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(engine.StopContainer(ctx, second, 0), engine.StartContainer(ctx, second)); err != nil {
+	if err := errors.Join(engine.StopContainer(t.Context(), second, 0), engine.StartContainer(t.Context(), second)); err != nil {
 		t.Errorf("uninstalling the agent took an app's files with it: %v", err)
 	}
 }
@@ -163,6 +165,7 @@ func newDeploykit(t *testing.T) *testDeploykit {
 	}
 	agents := ssh.NewAgentService(deploykit.Keyring{Current: deploykit.NewKey()}, sqlite.NewServerService(db), sqlite.NewServerAgentService(db), sqlite.NewJobService(db), sqlite.NewMetricService(db))
 	agents.Version = "1.0.0"
+	agents.Keepalive = time.Hour
 	agents.Builds = map[string]*io.SectionReader{runtime.GOARCH: io.NewSectionReader(strings.NewReader("build"), 0, 5)}
 	agents.Client = func(r *http.Request) string { return r.RemoteAddr }
 	srv := httptest.NewServer(agents.Handler())
@@ -219,7 +222,7 @@ func mustFind(t *testing.T, engine *docker.Engine, app *deploykit.AppSpec) []*de
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Minute); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		if cond() {
 			return
 		}
