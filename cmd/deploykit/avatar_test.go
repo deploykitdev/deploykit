@@ -40,7 +40,6 @@ func TestUserAvatarUpdate(t *testing.T) {
 		name, body, want string
 	}{
 		{"ErrTooLarge", strings.Repeat("a", deploykit.MaxAvatarUploadLen+1), tooLarge},
-		{"ErrFarTooLarge", strings.Repeat("a", 3*deploykit.MaxAvatarUploadLen), tooLarge},
 		{
 			"ErrNotPicture",
 			`<svg xmlns="http://www.w3.org/2000/svg"/>`,
@@ -61,6 +60,23 @@ func TestUserAvatarUpdate(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("ErrTooLargeBeforeItIsReadInFull", func(t *testing.T) {
+		body, upload := io.Pipe()
+		go io.WriteString(upload, strings.Repeat("a", deploykit.MaxAvatarUploadLen+1))
+		req, err := http.NewRequest(http.MethodPut, url+"/api/user/avatar", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.ContentLength = 3 * deploykit.MaxAvatarUploadLen
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := mustBody(t, resp); resp.StatusCode != http.StatusBadRequest || got != tooLarge {
+			t.Fatalf("status=%d body=%s, want %d %s", resp.StatusCode, got, http.StatusBadRequest, tooLarge)
+		}
+	})
 
 	t.Run("OK", func(t *testing.T) {
 		first := mustSetAvatar(t, client, url, mustAvatarPicture(t, "image/jpeg"), "")
