@@ -239,7 +239,11 @@ export function CalendarHeatmap({
             style={{ width: gridWidth, height: 7 * PITCH - GAP }}
             onPointerMove={(e) => pick(dayAt(e))}
             onPointerDown={(e) => pick(dayAt(e))}
-            onPointerLeave={() => setOwn(null)}
+            onPointerLeave={(e) => {
+              const tapped = e.pointerType === "touch";
+              if (!tapped) setOwn(null);
+            }}
+            onPointerCancel={() => setOwn(null)}
             onClick={(e) => {
               const i = dayAt(e);
               if (href && i !== undefined && !days[i].before) navigate(href(days[i].key));

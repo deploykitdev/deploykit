@@ -254,15 +254,31 @@ export function DataCard({ title = "Data", services }: { title?: string; service
   );
 }
 
+const DAY_MS = 86_400_000;
+
+function lastDay(trend: number[], latest: number, format: (value: number) => string) {
+  const end = trend.length - 1;
+  return {
+    data: trend.map((v) => (v / trend[end]) * latest),
+    titles: trend.map((_, i) => formatWhen(new Date(now.getTime() - ((end - i) / end) * DAY_MS), now)),
+    format,
+  };
+}
+
+const ofOneCore = (cpu: number) => `${Number(cpu.toFixed(1))}%`;
+
 export function ResourcesCard({ app, trends }: { app: App; trends: { memory: number[]; cpu: number[]; disk: number[] } }) {
-  const [used, unit] = split(memory(total(app, (s) => s.memoryMB)));
-  const [size, sizeUnit] = split(disk(total(app, diskGB)));
+  const memoryMB = total(app, (s) => s.memoryMB);
+  const cpu = total(app, (s) => s.cpu);
+  const data = total(app, diskGB);
+  const [used, unit] = split(memory(memoryMB));
+  const [size, sizeUnit] = split(disk(data));
   return (
     <Card>
       <CardHeader title="Resources">Last 24 hours</CardHeader>
-      <StatRow label="Memory" value={used} unit={unit} chart={<Sparkline label="Memory over the last 24 hours" data={trends.memory} />} />
-      <StatRow label="CPU, of one core" value={`${Number(total(app, (s) => s.cpu).toFixed(1))}%`} chart={<Sparkline label="CPU over the last 24 hours" data={trends.cpu} />} />
-      <StatRow label="Data on disk" value={size} unit={sizeUnit} chart={<Sparkline label="Data on disk over the last 24 hours" data={trends.disk} />} />
+      <StatRow label="Memory" value={used} unit={unit} chart={<Sparkline label="Memory over the last 24 hours" {...lastDay(trends.memory, memoryMB, memory)} />} />
+      <StatRow label="CPU, of one core" value={ofOneCore(cpu)} chart={<Sparkline label="CPU over the last 24 hours" {...lastDay(trends.cpu, cpu, ofOneCore)} />} />
+      <StatRow label="Data on disk" value={size} unit={sizeUnit} chart={<Sparkline label="Data on disk over the last 24 hours" {...lastDay(trends.disk, data, disk)} />} />
     </Card>
   );
 }

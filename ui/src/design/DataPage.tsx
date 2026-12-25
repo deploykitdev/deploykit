@@ -16,13 +16,14 @@ import { Stat, StatRow } from "../components/Stat";
 import { StatusLabel, type StatusKind } from "../components/StatusLabel";
 import { Tooltip } from "../components/Tooltip";
 import { portrait } from "./portrait";
+import { hourTitles } from "./hours";
 import { Section, Specimen } from "./Specimen";
 
-const requests = [820, 860, 790, 910, 1040, 1180, 1320, 1290, 1210, 1260, 1380, 1420, 1350, 1240, 1190, 1230, 1300, 1270, 1180, 1100, 990, 940, 900, 880];
-const p95 = [142, 150, 138, 161, 170, 168, 176, 190, 214, 236, 228, 205, 188, 182, 179, 186, 192, 198, 207, 219, 201, 189, 184, 182];
-const errors = [0.3, 0.2, 0.4, 0.3, 0.5, 0.4, 0.3, 0.6, 0.5, 0.4, 0.4, 0.3, 0.5, 0.4, 0.3, 0.4, 0.5, 0.4, 0.3, 0.4, 0.4, 0.5, 0.4, 0.4];
-const cpu = [12, 14, 13, 18, 22, 31, 44, 52, 61, 58, 49, 42, 38, 36, 41, 47, 55, 64, 59, 48, 37, 29, 22, 18];
-const flat = Array.from({ length: 24 }, () => 41);
+const requests = { titles: hourTitles, format: (v: number) => `${v.toLocaleString("en-GB")} a minute`, data: [820, 860, 790, 910, 1040, 1180, 1320, 1290, 1210, 1260, 1380, 1420, 1350, 1240, 1190, 1230, 1300, 1270, 1180, 1100, 990, 940, 900, 880] };
+const p95 = { titles: hourTitles, format: (v: number) => `${v} ms`, data: [142, 150, 138, 161, 170, 168, 176, 190, 214, 236, 228, 205, 188, 182, 179, 186, 192, 198, 207, 219, 201, 189, 184, 182] };
+const errors = { titles: hourTitles, format: (v: number) => `${v}%`, data: [0.3, 0.2, 0.4, 0.3, 0.5, 0.4, 0.3, 0.6, 0.5, 0.4, 0.4, 0.3, 0.5, 0.4, 0.3, 0.4, 0.5, 0.4, 0.3, 0.4, 0.4, 0.5, 0.4, 0.4] };
+const cpu = { titles: hourTitles, format: (v: number) => `${v}%`, data: [12, 14, 13, 18, 22, 31, 44, 52, 61, 58, 49, 42, 38, 36, 41, 47, 55, 64, 59, 48, 37, 29, 22, 18] };
+const flat = { titles: hourTitles, format: (v: number) => `${v}%`, data: Array.from({ length: 24 }, () => 41) };
 
 type Server = {
   name: string;
@@ -168,16 +169,19 @@ export default function DataPage() {
 
       <Section title="Sparkline" description="A 1.5px --data line on a fitted domain, over a --line baseline.">
         <Specimen name="Plain" caption="requests per minute, last 24 hours">
-          <Sparkline data={requests} label="Requests per minute over the last 24 hours, from 790 to 1,420" />
+          <Sparkline {...requests} label="Requests per minute over the last 24 hours, from 790 to 1,420" />
         </Specimen>
         <Specimen name="With a threshold" caption="dashed, labelled; the line turns amber above it">
-          <Sparkline data={p95} threshold={{ value: 200, label: "200 ms" }} label="p95 response time over the last 24 hours, above 200 ms twice" />
+          <Sparkline {...p95} threshold={{ value: 200, label: "200 ms" }} label="p95 response time over the last 24 hours, above 200 ms twice" />
         </Specimen>
         <Specimen name="Threshold out of range" caption="the domain stretches to keep the rule in view">
-          <Sparkline data={cpu} threshold={{ value: 80, label: "80%" }} label="CPU over the last 24 hours, peaking at 64%" />
+          <Sparkline {...cpu} threshold={{ value: 80, label: "80%" }} label="CPU over the last 24 hours, peaking at 64%" />
+        </Specimen>
+        <Specimen name="Hovered" caption="a dashed rule and a dot at the point; the tooltip opens under the line">
+          <Sparkline {...p95} threshold={{ value: 200, label: "200 ms" }} active={9} className="mb-12" label="p95 response time over the last 24 hours, 236 ms at 09:00" />
         </Specimen>
         <Specimen name="Flat" caption="a constant series sits mid-height">
-          <Sparkline data={flat} label="Memory over the last 24 hours, steady at 41%" />
+          <Sparkline {...flat} label="Memory over the last 24 hours, steady at 41%" />
         </Specimen>
       </Section>
 
@@ -227,7 +231,7 @@ export default function DataPage() {
                   <span className="font-mono">fra-web-1</span>, last 24 hours
                 </>
               }>
-              <Sparkline data={cpu} width={198} label="CPU over the last 24 hours, peaking at 64%" />
+              <Sparkline {...cpu} width={198} label="CPU over the last 24 hours, peaking at 64%" />
             </Stat>
           </Card>
         </Specimen>
@@ -241,9 +245,9 @@ export default function DataPage() {
                 Analytics
               </Link>
             </CardHeader>
-            <StatRow label="Requests" value="28.4" unit="K" chart={<Sparkline data={requests} label="Requests over the last 24 hours, from 790 to 1,420 a minute" />} />
-            <StatRow label="p95 response" value="182" unit="ms" chart={<Sparkline data={p95} threshold={{ value: 200, label: "200 ms" }} label="p95 response time, above 200 ms twice" />} />
-            <StatRow label="Error rate" value="0.4%" chart={<Sparkline data={errors} label="Error rate over the last 24 hours, 0.2% to 0.6%" />} />
+            <StatRow label="Requests" value="28.4" unit="K" chart={<Sparkline {...requests} label="Requests over the last 24 hours, from 790 to 1,420 a minute" />} />
+            <StatRow label="p95 response" value="182" unit="ms" chart={<Sparkline {...p95} threshold={{ value: 200, label: "200 ms" }} label="p95 response time, above 200 ms twice" />} />
+            <StatRow label="Error rate" value="0.4%" chart={<Sparkline {...errors} label="Error rate over the last 24 hours, 0.2% to 0.6%" />} />
           </Card>
         </Specimen>
       </Section>

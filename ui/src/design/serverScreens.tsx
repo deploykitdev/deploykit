@@ -119,7 +119,7 @@ const reading = (minutes: number, i: number, diskGB: number): ServerMetrics => {
   };
 };
 const week = Array.from({ length: 168 }, (_, i) => reading((168 - i) * 60, i, 18 + i * 0.03));
-const liveReadings = Array.from({ length: 60 }, (_, i) => reading((59 - i) / 30, i, 23));
+const liveReadings = Array.from({ length: 60 }, (_, i) => reading((59 - i) / 30, i, 23)).map((r) => ({ ...r, cpuPeak: r.cpu }));
 const usage: Usage = { readings: liveReadings, period: "live", updating: true, week, clockOffsetSeconds: 0 };
 const dayReadings = Array.from({ length: 1440 }, (_, i) => reading(1440 - i + 200, i, 31.2));
 const stoppedUsage: Usage = { readings: dayReadings, period: "day", updating: false };

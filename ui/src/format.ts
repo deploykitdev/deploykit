@@ -43,6 +43,13 @@ export function formatDay(d: Date, now = new Date()) {
   return `${weekday.format(d)} ${formatDate(d, now)}`;
 }
 
+export function formatSpan(from: Date, to: Date, now = new Date()) {
+  const days = Math.round((startOfDay(now).getTime() - startOfDay(from).getTime()) / 86_400_000);
+  const span = `${formatClock(from)}–${formatClock(to)}`;
+  if (days === 0) return span;
+  return days === 1 ? `Yesterday ${span}` : `${formatDay(from, now)}, ${span}`;
+}
+
 /** formatFull: the tooltip behind every short time: Tue 15 Dec 2026, 12:58:04 CET. */
 export function formatFull(d: Date) {
   const tz = zone.formatToParts(d).find((p) => p.type === "timeZoneName")?.value ?? "";
