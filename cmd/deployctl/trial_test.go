@@ -167,7 +167,7 @@ func mustOpenEngine(tb testing.TB) *docker.Engine {
 	if testing.Short() {
 		tb.Skip("starts containers")
 	}
-	engine, err := openEngine(os.Getenv)
+	engine, err := openEngine(tb.Context(), os.Getenv)
 	if err != nil {
 		tb.Skip("Docker isn't running")
 	}

@@ -80,12 +80,12 @@ func (c *Container) sharesVolumeWith(other *Container) bool {
 }
 
 type ContainerState struct {
-	Name      string
-	Status    ContainerStatus
-	Ready     bool
-	ExitCode  *int
-	Restarts  int
-	StartedAt time.Time
+	Name      string          `json:"name"`
+	Status    ContainerStatus `json:"status"`
+	Ready     bool            `json:"ready"`
+	ExitCode  *int            `json:"exitCode,omitempty"`
+	Restarts  int             `json:"restarts,omitempty"`
+	StartedAt time.Time       `json:"startedAt,omitzero"`
 }
 
 type ContainerStatus string

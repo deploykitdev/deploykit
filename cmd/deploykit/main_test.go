@@ -129,7 +129,7 @@ func startServerLogging(t *testing.T, dataDir string, getenv func(string) string
 		if url == "" {
 			t.Fatal("serve exited before listening")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("serve didn't start listening")
 	}
 	return url

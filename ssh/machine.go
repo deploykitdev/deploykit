@@ -32,6 +32,7 @@ type Agent struct {
 	jobs    deploykit.JobRunner
 	updater deploykit.AgentUpdater
 	metrics deploykit.MetricRecorder
+	apps    deploykit.AppRunner
 
 	HTTPClient *http.Client
 
@@ -55,7 +56,7 @@ type Agent struct {
 	carriersChanged chan struct{}
 }
 
-func NewAgent(paths Paths, version string, machine deploykit.Machine, jobs deploykit.JobRunner, updater deploykit.AgentUpdater, metrics deploykit.MetricRecorder) *Agent {
+func NewAgent(paths Paths, version string, machine deploykit.Machine, jobs deploykit.JobRunner, updater deploykit.AgentUpdater, metrics deploykit.MetricRecorder, apps deploykit.AppRunner) *Agent {
 	return &Agent{
 		paths:            paths,
 		version:          version,
@@ -63,6 +64,7 @@ func NewAgent(paths Paths, version string, machine deploykit.Machine, jobs deplo
 		jobs:             jobs,
 		updater:          updater,
 		metrics:          metrics,
+		apps:             apps,
 		HTTPClient:       &http.Client{},
 		HandshakeTimeout: 15 * time.Second,
 		Logger:           slog.New(slog.DiscardHandler),

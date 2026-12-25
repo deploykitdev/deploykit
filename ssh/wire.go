@@ -49,6 +49,10 @@ const (
 
 	opMetrics       = "metrics"
 	opMetricMinutes = "metrics.minutes"
+
+	opAppsApply = "apps.apply"
+	opAppsWatch = "apps.watch"
+	opAppsLogs  = "apps.logs"
 )
 
 const codeUnknownOp = "unknown_op"

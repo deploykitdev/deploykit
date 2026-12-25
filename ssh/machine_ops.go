@@ -219,6 +219,16 @@ func (a *Agent) do(ctx context.Context, ch ssh.Channel, req request) (any, error
 			return nil, err
 		}
 		return liveMetricsResult{Now: time.Now().UTC(), Samples: wireMetricsOf(a.metrics.LiveMetrics(args.After))}, nil
+	case opAppsApply:
+		return nil, a.applySpec(ctx, ch)
+	case opAppsWatch:
+		return nil, a.sendAppStates(ctx, ch)
+	case opAppsLogs:
+		var args logsArgs
+		if err := decode(req.Args, &args); err != nil {
+			return nil, err
+		}
+		return nil, a.sendLogs(ctx, args, ch)
 	case opMetricMinutes:
 		var args metricMinutesArgs
 		if err := decode(req.Args, &args); err != nil {

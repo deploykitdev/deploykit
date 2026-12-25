@@ -41,7 +41,7 @@ if [ "$UNINSTALL" = 1 ]; then
   fi
   systemctl daemon-reload
   if sshd -t; then reload_sshd; fi
-  say "agent removed; Docker is left as it is"
+  say "agent removed; apps keep running, and Docker is left as it is"
   exit 0
 fi
 

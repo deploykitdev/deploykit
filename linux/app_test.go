@@ -46,3 +46,49 @@ func TestAppRecordStore(t *testing.T) {
 		t.Errorf("left=%v err=%v", left, err)
 	}
 }
+
+func TestAppSpecStore(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "apps")
+	store := linux.NewAppSpecStore(dir)
+	if ids, err := store.FindSavedApps(); len(ids) > 0 || err != nil {
+		t.Errorf("ids=%v err=%v before any was saved", ids, err)
+	}
+
+	var ids deploykit.IDGenerator
+	want := &deploykit.AppSpec{
+		AppID:        deploykit.NewID[deploykit.App](&ids, time.Now()),
+		DeploymentID: deploykit.NewID[deploykit.Deployment](&ids, time.Now()),
+		Want:         deploykit.WantRunning,
+		Containers:   []deploykit.TemplateContainer{{Name: "web", Image: "shop:1", Environment: []deploykit.TemplateEnv{{Name: "SECRET", Value: new("s3cret")}}}},
+	}
+	for range 2 {
+		if err := store.SaveAppSpec(want); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, mode := range map[string]os.FileMode{dir: 0o700, filepath.Join(dir, want.AppID.String()+".json"): 0o600} {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != mode {
+			t.Errorf("%s: info=%v err=%v, want mode %o", path, info, err, mode)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".app-1234"), []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	store = linux.NewAppSpecStore(dir)
+	if ids, err := store.FindSavedApps(); err != nil || len(ids) != 1 || ids[0] != want.AppID {
+		t.Errorf("ids=%v err=%v, want %s", ids, err, want.AppID)
+	}
+	if got, err := store.LoadAppSpec(want.AppID); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("spec=%+v err=%v, want %+v", got, err, want)
+	}
+	for range 2 {
+		if err := store.DeleteAppSpec(want.AppID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ids, err := store.FindSavedApps(); err != nil || len(ids) > 0 {
+		t.Errorf("ids=%v err=%v after it was deleted", ids, err)
+	}
+}

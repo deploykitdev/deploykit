@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -19,15 +20,17 @@ type simServer struct {
 	program  func(*deploykit.TemplateContainer) simProgram
 	began    time.Time
 
-	mu         sync.Mutex
-	containers []*simContainer
-	made       map[string]int
-	calls      map[string]int
-	images     map[string]bool
-	dockerAway bool
-	diskFull   bool
-	record     []byte
-	changed    func(deploykit.AppID)
+	mu            sync.Mutex
+	containers    []*simContainer
+	made          map[string]int
+	calls         map[string]int
+	images        map[string]bool
+	dockerAway    bool
+	diskFull      bool
+	faultsAreOver bool
+	record        []byte
+	specs         map[deploykit.AppID][]byte
+	changed       func(deploykit.AppID)
 
 	rules   *simRules
 	trace   []string
@@ -49,7 +52,8 @@ type simProgram struct {
 func newSimServer(s scenario, program func(*deploykit.TemplateContainer) simProgram) *simServer {
 	return &simServer{
 		scenario: s, program: program, began: time.Now(),
-		made: map[string]int{}, calls: map[string]int{}, images: map[string]bool{},
+		specs: map[deploykit.AppID][]byte{},
+		made:  map[string]int{}, calls: map[string]int{}, images: map[string]bool{},
 		rules: newSimRules(),
 	}
 }
@@ -62,6 +66,13 @@ func (s *simServer) notifyLocked(id deploykit.AppID) {
 	if s.changed != nil && !s.dockerAway {
 		s.changed(id)
 	}
+}
+
+func (s *simServer) faultLocked(call string) simFault {
+	if s.faultsAreOver {
+		return ""
+	}
+	return s.scenario.faults[call]
 }
 
 func (s *simServer) findLocked(id string) *simContainer {
@@ -131,6 +142,7 @@ type simAgent struct {
 var (
 	_ deploykit.ContainerEngine = (*simAgent)(nil)
 	_ deploykit.AppRecordStore  = (*simAgent)(nil)
+	_ deploykit.AppSpecStore    = (*simAgent)(nil)
 )
 
 func (a *simAgent) call(ctx context.Context, action string, atMost time.Duration, effect func() error) error {
@@ -147,7 +159,7 @@ func (a *simAgent) call(ctx context.Context, action string, atMost time.Duration
 	time.Sleep(s.scenario.between(time.Millisecond, atMost, call))
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	fault := s.scenario.faults[call]
+	fault := s.faultLocked(call)
 	if neverArrived || s.dockerAway || fault == simCallFails {
 		return errDown
 	}
@@ -355,7 +367,7 @@ func (a *simAgent) SaveAppRecord(_ deploykit.AppID, record *deploykit.AppRecord)
 	}
 	s.calls["save record"]++
 	call := simCall("save record", s.calls["save record"])
-	if s.diskFull || s.scenario.faults[call] != "" {
+	if s.diskFull || s.faultLocked(call) != "" {
 		s.rules.onSave(s, false)
 		return syscall.ENOSPC
 	}
@@ -376,6 +388,34 @@ func (a *simAgent) DeleteAppRecord(deploykit.AppID) error {
 		return errDown
 	}
 	a.server.record = nil
+	return nil
+}
+
+func (a *simAgent) FindSavedApps() ([]deploykit.AppID, error) {
+	a.server.mu.Lock()
+	defer a.server.mu.Unlock()
+	return slices.Collect(maps.Keys(a.server.specs)), nil
+}
+
+func (a *simAgent) LoadAppSpec(id deploykit.AppID) (*deploykit.AppSpec, error) {
+	a.server.mu.Lock()
+	defer a.server.mu.Unlock()
+	var spec deploykit.AppSpec
+	return &spec, json.Unmarshal(a.server.specs[id], &spec)
+}
+
+func (a *simAgent) SaveAppSpec(spec *deploykit.AppSpec) error {
+	a.server.mu.Lock()
+	defer a.server.mu.Unlock()
+	b, err := json.Marshal(spec)
+	a.server.specs[spec.AppID] = b
+	return err
+}
+
+func (a *simAgent) DeleteAppSpec(id deploykit.AppID) error {
+	a.server.mu.Lock()
+	defer a.server.mu.Unlock()
+	delete(a.server.specs, id)
 	return nil
 }
 

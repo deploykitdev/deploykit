@@ -149,7 +149,7 @@ func runCatalogRun(ctx context.Context, args []string, getenv func(string) strin
 		return err
 	}
 	defer release()
-	engine, err := openEngine(getenv)
+	engine, err := openEngine(ctx, getenv)
 	if err != nil {
 		return err
 	}
@@ -177,7 +177,7 @@ func runCatalogLogs(ctx context.Context, args []string, getenv func(string) stri
 	if err != nil {
 		return err
 	}
-	engine, err := openEngine(getenv)
+	engine, err := openEngine(ctx, getenv)
 	if err != nil {
 		return err
 	}
@@ -214,7 +214,7 @@ func runCatalogStop(ctx context.Context, args []string, getenv func(string) stri
 	if err != nil {
 		return err
 	}
-	engine, err := openEngine(getenv)
+	engine, err := openEngine(ctx, getenv)
 	if err != nil {
 		return err
 	}

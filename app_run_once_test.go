@@ -115,11 +115,11 @@ func TestReconciler_RunOnce(t *testing.T) {
 		app := newShop()
 		mustApply(t, r, app)
 		time.Sleep(time.Minute)
-		e.fillDisk(true)
+		e.refuseRecords(true)
 		e.finishRunOnce("migrate")
 		time.Sleep(time.Minute)
 		e.prune()
-		e.fillDisk(false)
+		e.refuseRecords(false)
 		e.clearLog()
 		mustReach(t, r, app, deploykit.AppRunning)
 		if logged := e.logged(); slices.Contains(logged, "start migrate") {
@@ -128,7 +128,7 @@ func TestReconciler_RunOnce(t *testing.T) {
 	})
 
 	testReconciler(t, "MigrationWaitsUntilItsStartIsSaved", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
-		e.fillDisk(true)
+		e.refuseRecords(true)
 		app := newShop()
 		mustApply(t, r, app)
 		time.Sleep(time.Hour)
@@ -138,7 +138,7 @@ func TestReconciler_RunOnce(t *testing.T) {
 		if p := lastState(t, r, app.AppID).Problem; p == nil || p.Code != deploykit.ProblemNoRecord {
 			t.Errorf("problem=%v", p)
 		}
-		e.fillDisk(false)
+		e.refuseRecords(false)
 		mustReach(t, r, app, deploykit.AppRunning)
 	})
 

@@ -3,6 +3,7 @@ package deploykit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"slices"
@@ -21,11 +22,13 @@ type Reconciler struct {
 
 	engine  ContainerEngine
 	records AppRecordStore
+	specs   AppSpecStore
 
 	ctx    context.Context
 	cancel context.CancelFunc
 	tasks  sync.WaitGroup
 
+	applying sync.Mutex
 	mu       sync.Mutex
 	workers  map[AppID]*appWorker
 	reports  map[AppID]appReport
@@ -40,7 +43,7 @@ type appReport struct {
 	state  *AppState
 }
 
-func NewReconciler(engine ContainerEngine, records AppRecordStore) *Reconciler {
+func NewReconciler(engine ContainerEngine, records AppRecordStore, specs AppSpecStore) *Reconciler {
 	return &Reconciler{
 		StartTimeout:   5 * time.Minute,
 		StopTimeout:    10 * time.Second,
@@ -50,6 +53,7 @@ func NewReconciler(engine ContainerEngine, records AppRecordStore) *Reconciler {
 		Logger:         slog.New(slog.DiscardHandler),
 		engine:         engine,
 		records:        records,
+		specs:          specs,
 		workers:        map[AppID]*appWorker{},
 		reports:        map[AppID]appReport{},
 		news:           make(chan struct{}),
@@ -62,7 +66,27 @@ func (r *Reconciler) Open() error {
 	}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	r.tasks.Go(r.watchEngine)
+	r.resumeApps()
 	return nil
+}
+
+func (r *Reconciler) resumeApps() {
+	ids, err := r.specs.FindSavedApps()
+	if err != nil {
+		r.Logger.Error("saved apps not listed", "err", err)
+	}
+	for _, id := range ids {
+		app, err := r.specs.LoadAppSpec(id)
+		if err == nil {
+			err = app.Validate()
+		}
+		if err == nil {
+			err = r.keep(app)
+		}
+		if err != nil {
+			r.Logger.Error("saved app not resumed", "app", id, "err", err)
+		}
+	}
 }
 
 func (r *Reconciler) Close() error {
@@ -77,12 +101,16 @@ func (r *Reconciler) Close() error {
 }
 
 func (r *Reconciler) watchEngine() {
+	logged := ""
 	for r.ctx.Err() == nil {
 		err := r.engine.WatchContainers(r.ctx, r.wake)
 		if r.ctx.Err() != nil {
 			return
 		}
-		r.Logger.Warn("container events lost", "err", err)
+		if said := fmt.Sprint(err); said != logged {
+			r.Logger.Warn("container events lost", "err", err)
+			logged = said
+		}
 		pause(r.ctx, r.PollInterval)
 	}
 }
@@ -96,34 +124,58 @@ func (r *Reconciler) wake(id AppID) {
 }
 
 func (r *Reconciler) Apply(_ context.Context, spec *ServerSpec) error {
-	for _, app := range spec.Apps {
-		if err := app.Validate(); err != nil {
-			return err
+	if err := spec.Validate(); err != nil {
+		return err
+	}
+	if !r.isOpen() {
+		return errReconcilerNotOpen
+	}
+	r.applying.Lock()
+	defer r.applying.Unlock()
+	errs := make([]error, len(spec.Apps))
+	for i, app := range spec.Apps {
+		errs[i] = r.saveAndKeep(app)
+	}
+	return errors.Join(errs...)
+}
+
+var errReconcilerNotOpen = errors.New("reconciler: not open")
+
+func (r *Reconciler) isOpen() bool { return r.ctx != nil && r.ctx.Err() == nil }
+
+func (r *Reconciler) saveAndKeep(app *AppSpec) error {
+	saveErr := r.specs.SaveAppSpec(app)
+	if saveErr != nil {
+		saveErr = fmt.Errorf("save the spec of %s: %w", app.AppID, saveErr)
+		mayFreeTheDisk := app.Want != WantRunning
+		if !mayFreeTheDisk {
+			return saveErr
 		}
 	}
+	return errors.Join(saveErr, r.keep(app))
+}
+
+func (r *Reconciler) keep(app *AppSpec) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.ctx == nil || r.ctx.Err() != nil {
-		return errors.New("reconciler: not open")
+	if !r.isOpen() {
+		return errReconcilerNotOpen
 	}
-	for _, app := range spec.Apps {
-		w := r.workers[app.AppID]
-		if w == nil {
-			w = &appWorker{r: r, id: app.AppID, wakeups: make(chan struct{}, 1)}
-			r.workers[app.AppID] = w
-			w.spec = app
-			r.tasks.Go(w.run)
-			continue
-		}
-		if reflect.DeepEqual(w.spec, app) {
-			continue
-		}
-		w.spec = app
-		if w.interrupt != nil {
-			w.interrupt()
-		}
-		w.wakeUp()
+	w := r.workers[app.AppID]
+	if w == nil {
+		w = &appWorker{r: r, id: app.AppID, spec: app, wakeups: make(chan struct{}, 1)}
+		r.workers[app.AppID] = w
+		r.tasks.Go(w.run)
+		return nil
 	}
+	if reflect.DeepEqual(w.spec, app) {
+		return nil
+	}
+	w.spec = app
+	if w.interrupt != nil {
+		w.interrupt()
+	}
+	w.wakeUp()
 	return nil
 }
 
@@ -202,6 +254,9 @@ func (r *Reconciler) FollowLogs(ctx context.Context, id AppID, filter LogFilter,
 
 	for first := true; ctx.Err() == nil; first = false {
 		found, err := r.engine.FindContainers(ctx, id)
+		if ctx.Err() != nil {
+			break
+		}
 		if err != nil {
 			return err
 		}

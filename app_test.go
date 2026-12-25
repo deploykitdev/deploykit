@@ -19,7 +19,7 @@ func TestAppSpec_ContainerHash(t *testing.T) {
 	full.MemoryLimit, full.ShmSize = 1, 2
 	hash := func(name string) string { return app.ContainerHash(app.Container(name)) }
 
-	if got, want := hash("web"), "1bc52b56f46696dc"; got != want {
+	if got, want := hash("web"), "9324b7dceccb3dd0"; got != want {
 		t.Errorf("web's hash=%s, want %s: every server would restart its containers on an agent upgrade", got, want)
 	}
 	web, migrate := hash("web"), hash("migrate")

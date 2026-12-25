@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,7 +13,10 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
+	"github.com/deploykitdev/deploykit"
+	"github.com/deploykitdev/deploykit/docker"
 	"github.com/deploykitdev/deploykit/linux"
 	"github.com/deploykitdev/deploykit/ssh"
 	"github.com/deploykitdev/deploykit/systemd"
@@ -20,7 +24,13 @@ import (
 
 var version = "dev"
 
-const stateDir = "/var/lib/deploykit-agent"
+const (
+	stateDir = "/var/lib/deploykit-agent"
+
+	keptOnUninstallDir = "/var/lib/deploykit-apps"
+
+	reconcilerCloseTimeout = 5 * time.Second
+)
 
 func main() {
 	err := run(context.Background(), os.Args, os.Getenv, os.Stdin, os.Stdout, os.Stderr)
@@ -44,9 +54,9 @@ func run(
 	if len(args) < 2 {
 		return errors.New(usage)
 	}
-	paths, state := ssh.DefaultPaths(), stateDir
+	paths, state, kept := ssh.DefaultPaths(), stateDir, keptOnUninstallDir
 	if root := getenv("DEPLOYKIT_AGENT_ROOT"); root != "" {
-		for _, p := range []*string{&paths.Config, &paths.Key, &paths.AuthorizedKeys, &paths.RootAuthorizedKeys, &paths.SSHCarrier, &paths.Bridge, &paths.Bin, &paths.Metrics, &state} {
+		for _, p := range []*string{&paths.Config, &paths.Key, &paths.AuthorizedKeys, &paths.RootAuthorizedKeys, &paths.SSHCarrier, &paths.Bridge, &paths.Bin, &paths.Metrics, &paths.AppSpecs, &state, &kept} {
 			*p = filepath.Join(root, *p)
 		}
 	}
@@ -59,7 +69,7 @@ func run(
 		if len(args) != 3 {
 			return errors.New("usage: deploykit-agent setup <join>")
 		}
-		return ssh.NewAgent(paths, version, machine, nil, nil, nil).Setup(ctx, args[2])
+		return ssh.NewAgent(paths, version, machine, nil, nil, nil, nil).Setup(ctx, args[2])
 	case "connect":
 		// sshd runs this for the deploykit user whatever it asked for; it
 		// only ever bridges stdio to the agent.
@@ -86,9 +96,32 @@ func run(
 			return fmt.Errorf("open metrics: %w", err)
 		}
 		defer metrics.Close()
-		agent := ssh.NewAgent(paths, version, machine, jobs, updater, metrics)
+		engine := docker.NewEngine(cmp.Or(getenv("DOCKER_HOST"), docker.DefaultHost), filepath.Join(kept, "files"))
+		if err := engine.Open(); err != nil {
+			return err
+		}
+		defer engine.Close()
+		apps := deploykit.NewReconciler(engine, linux.NewAppRecordStore(filepath.Join(kept, "records")), linux.NewAppSpecStore(paths.AppSpecs))
+		apps.Logger = logger
+		if err := apps.Open(); err != nil {
+			return err
+		}
+		agent := ssh.NewAgent(paths, version, machine, jobs, updater, metrics, apps)
 		agent.Logger = logger
+		defer closeWithin(reconcilerCloseTimeout, apps.Close)
 		return agent.Run(ctx)
 	}
 	return fmt.Errorf("unknown command %q; %s", args[1], usage)
+}
+
+func closeWithin(timeout time.Duration, closeIt func() error) {
+	closed := make(chan struct{})
+	go func() {
+		closeIt()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(timeout):
+	}
 }

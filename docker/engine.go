@@ -32,7 +32,7 @@ const (
 	maxLogSize  = "10m"
 	maxLogFiles = "3"
 
-	openTimeout   = 10 * time.Second
+	pingTimeout   = 10 * time.Second
 	readTimeout   = time.Minute
 	changeTimeout = 2 * time.Minute
 )
@@ -57,13 +57,16 @@ func (e *Engine) Open() error {
 	if err != nil {
 		return fmt.Errorf("docker: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
+	e.docker = docker
+	return nil
+}
+
+func (e *Engine) Ping(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, pingTimeout)
 	defer cancel()
-	if _, err := docker.Ping(ctx, client.PingOptions{NegotiateAPIVersion: true}); err != nil {
-		docker.Close()
+	if _, err := e.docker.Ping(ctx, client.PingOptions{NegotiateAPIVersion: true}); err != nil {
 		return fmt.Errorf("docker: %w", err)
 	}
-	e.docker = docker
 	return nil
 }
 

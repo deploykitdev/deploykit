@@ -1,7 +1,9 @@
 package deploykit
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -33,19 +35,47 @@ type AppRunner interface {
 }
 
 type ServerSpec struct {
-	Apps []*AppSpec
+	Apps []*AppSpec `json:"apps"`
+}
+
+func (s *ServerSpec) UnmarshalJSON(b []byte) error {
+	type plain ServerSpec
+	return unmarshalKnownFields(b, (*plain)(s))
+}
+
+func (s *ServerSpec) Validate() error {
+	for _, app := range s.Apps {
+		if app == nil {
+			return errors.New("server spec: an app is null")
+		}
+		if err := app.Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type AppSpec struct {
-	AppID        AppID
-	DeploymentID DeploymentID
+	AppID        AppID        `json:"appId"`
+	DeploymentID DeploymentID `json:"deploymentId,omitzero"`
 
-	Want          AppWant
-	DeleteVolumes bool
+	Want          AppWant `json:"want"`
+	DeleteVolumes bool    `json:"deleteVolumes,omitempty"`
 
-	Containers []TemplateContainer
-	Files      []TemplateFile
-	Ports      []PortSpec
+	Containers []TemplateContainer `json:"containers,omitempty"`
+	Files      []TemplateFile      `json:"files,omitempty"`
+	Ports      []PortSpec          `json:"ports,omitempty"`
+}
+
+func (a *AppSpec) UnmarshalJSON(b []byte) error {
+	type plain AppSpec
+	return unmarshalKnownFields(b, (*plain)(a))
+}
+
+func unmarshalKnownFields(b []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
 }
 
 type AppWant string
@@ -57,11 +87,11 @@ const (
 )
 
 type PortSpec struct {
-	Container string
-	Port      int
-	Protocol  Protocol
-	HostIP    netip.Addr
-	HostPort  int
+	Container string     `json:"container"`
+	Port      int        `json:"port"`
+	Protocol  Protocol   `json:"protocol"`
+	HostIP    netip.Addr `json:"hostIp"`
+	HostPort  int        `json:"hostPort"`
 }
 
 func NewAppSpec(id AppID, deploymentID DeploymentID, rendered *Template, facts map[string]string) *AppSpec {
@@ -101,6 +131,18 @@ func (a *AppSpec) Validate() error {
 	}
 	if len(a.Containers) == 0 {
 		return errors.New("app spec: no containers")
+	}
+	for _, c := range a.Containers {
+		for _, d := range c.DependsOn {
+			if !d.Condition.Valid() {
+				return fmt.Errorf("app spec: %s: unknown condition %q", c.Name, d.Condition)
+			}
+		}
+	}
+	for _, p := range a.Ports {
+		if !p.Protocol.Valid() {
+			return fmt.Errorf("app spec: %s: unknown protocol %q", p.Container, p.Protocol)
+		}
 	}
 	return nil
 }
@@ -169,12 +211,12 @@ func (c *TemplateContainer) writes(volume string) bool {
 }
 
 type AppState struct {
-	AppID        AppID
-	DeploymentID DeploymentID
-	Phase        AppPhase
-	Problem      *AppProblem
-	Containers   []ContainerState
-	WentBackTo   []ContainerState
+	AppID        AppID            `json:"appId"`
+	DeploymentID DeploymentID     `json:"deploymentId,omitzero"`
+	Phase        AppPhase         `json:"phase"`
+	Problem      *AppProblem      `json:"problem,omitempty"`
+	Containers   []ContainerState `json:"containers,omitempty"`
+	WentBackTo   []ContainerState `json:"wentBackTo,omitempty"`
 }
 
 type AppPhase string
@@ -191,10 +233,10 @@ const (
 )
 
 type AppProblem struct {
-	Code      AppProblemCode
-	Container string
-	ExitCode  *int
-	Detail    string
+	Code      AppProblemCode `json:"code"`
+	Container string         `json:"container,omitempty"`
+	ExitCode  *int           `json:"exitCode,omitempty"`
+	Detail    string         `json:"detail,omitempty"`
 }
 
 func (p *AppProblem) Error() string {
@@ -235,8 +277,8 @@ type LogFilter struct {
 }
 
 type LogLine struct {
-	Time      time.Time
-	Container string
-	Stderr    bool
-	Text      string
+	Time      time.Time `json:"time"`
+	Container string    `json:"container"`
+	Stderr    bool      `json:"stderr,omitempty"`
+	Text      string    `json:"text"`
 }

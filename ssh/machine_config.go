@@ -33,7 +33,8 @@ type Paths struct {
 
 	SSHHostKeys string
 
-	Metrics string
+	Metrics  string
+	AppSpecs string
 }
 
 func DefaultPaths() Paths {
@@ -47,6 +48,7 @@ func DefaultPaths() Paths {
 		Bin:                agentBin,
 		SSHHostKeys:        "/etc/ssh/ssh_host_*_key.pub",
 		Metrics:            metricsPath,
+		AppSpecs:           appSpecsDir,
 	}
 }
 
@@ -111,12 +113,10 @@ func (a *Agent) Setup(ctx context.Context, joinArg string) error {
 		}
 	}
 	pins := j.Pins
-	if old, err := loadConfig(a.paths.Config); err == nil {
-		if old.ServerID == j.ServerID {
-			pins = withCurrentPin(j.Pins, old.Pins)
-		} else if err := errors.Join(removeIfExists(a.paths.Key), removeIfExists(a.paths.Metrics)); err != nil {
-			return err
-		}
+	if old, err := loadConfig(a.paths.Config); err == nil && old.ServerID == j.ServerID {
+		pins = withCurrentPin(j.Pins, old.Pins)
+	} else if err := errors.Join(removeIfExists(a.paths.Key), removeIfExists(a.paths.Metrics), os.RemoveAll(a.paths.AppSpecs)); err != nil {
+		return err
 	}
 	cfg := &config{
 		ServerID:              j.ServerID,
