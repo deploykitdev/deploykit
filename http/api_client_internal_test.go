@@ -3,10 +3,12 @@ package http
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -131,4 +133,20 @@ func TestClient_ConnectsWithin(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClient_ErrOnlyPlainHTTP(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := NewClient("https://home.lan", "")
+		c.client.Transport.(*http.Transport).DialContext = func(context.Context, string, string) (net.Conn, error) {
+			ours, plain := net.Pipe()
+			go io.Copy(io.Discard, plain)
+			go io.WriteString(plain, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+			return ours, nil
+		}
+		if err := c.DeleteCurrentAccessToken(t.Context()); err == nil || !strings.Contains(err.Error(), "write the address with http://") {
+			t.Fatalf("err=%v", err)
+		}
+	})
 }

@@ -420,13 +420,6 @@ func TestClient(t *testing.T) {
 		ci.mustFail(t, "✗ Plain HTTP to the public address 192.0.2.1 would expose your token\n  Use an https:// address\n", "whoami")
 	})
 
-	t.Run("ErrOnlyPlainHTTP", func(t *testing.T) {
-		t.Parallel()
-		srv := httptest.NewServer(nethttp.NotFoundHandler())
-		t.Cleanup(srv.Close)
-		newComputer(t).mustFail(t, "write the address with http://", "login", strings.TrimPrefix(srv.URL, "http://"))
-	})
-
 	t.Run("ErrNotDeploykit", func(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) { io.WriteString(w, "<html>") }))
