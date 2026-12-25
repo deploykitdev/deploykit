@@ -82,7 +82,7 @@ func TestWatcher_SettlesBursts(t *testing.T) {
 				t.Error(err)
 			}
 		}
-		write(1) // before settled starts, so it sees the burst begin
+		write(1)
 		start := time.Now()
 		var last time.Time
 		go func() {
