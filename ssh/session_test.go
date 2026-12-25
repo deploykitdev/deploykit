@@ -972,3 +972,32 @@ func TestAgent_DirectDialThatLandsDuringADialledSessionIsDropped(t *testing.T) {
 		t.Error("the dialled session ended")
 	}
 }
+
+type slowToDescribe struct {
+	*fakeMachine
+	asked, answer chan struct{}
+}
+
+func (m slowToDescribe) Info(ctx context.Context) (*deploykit.AgentInfo, error) {
+	close(m.asked)
+	<-m.answer
+	return m.fakeMachine.Info(ctx)
+}
+
+func TestAgentService_KnownAgentHoldsNoHandshakeSlot(t *testing.T) {
+	t.Parallel()
+	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+	_, join := d.newServer(t, nil)
+	a := newAgent(t, join, nil)
+	m := slowToDescribe{a.machine, make(chan struct{}), make(chan struct{})}
+	a.Agent.machine = m
+	a.run(t)
+	<-m.asked
+	d.mu.Lock()
+	held := d.inbound
+	d.mu.Unlock()
+	close(m.answer)
+	if held != 0 {
+		t.Errorf("%d handshake slots are held by an agent that has proved who it is", held)
+	}
+}

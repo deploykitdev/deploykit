@@ -261,6 +261,38 @@ func TestAgentService_DropsASilentSessionOverSSH(t *testing.T) {
 	}
 }
 
+func TestAgentService_GivesUpOnAnSSHDThatGoesQuietAfterTheLogin(t *testing.T) {
+	t.Parallel()
+	d := newDialingDeploykit(t)
+	d.HandshakeTimeout = 500 * time.Millisecond
+	dir := t.TempDir()
+	p := Paths{
+		Config: filepath.Join(dir, "agent.json"), Key: filepath.Join(dir, "agent.key"),
+		AuthorizedKeys: filepath.Join(dir, "authorized_keys"), Bridge: filepath.Join(dir, "b.sock"), Bin: agentBin,
+	}
+	sshd := newFakeSSHD(t, p.AuthorizedKeys, p.Bridge)
+	_, join := d.newServer(t, &deploykit.Server{IPv4: loopback, SSHPort: sshd.port})
+	newAgentAt(t, p, join, func(c *config) { c.URL = "" })
+	conn, err := sshd.listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, _, _, err := ssh.NewServerConn(conn, sshd.config); err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		d.AgentService.Close()
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Error("Close waits for an sshd that never opens the session")
+	}
+}
+
 func TestAgentService_SSHRefusalIsReported(t *testing.T) {
 	t.Parallel()
 	d := newDialingDeploykit(t)
