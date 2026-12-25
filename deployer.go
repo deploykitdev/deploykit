@@ -199,7 +199,7 @@ func (a App) validateWithoutProxy(v *Invalid) {
 	for _, d := range a.Domains {
 		if d.ThroughProxy() {
 			v.Add("domains."+d.Name+".hostPort", FieldRequired, chooseHostPort)
-			v.Required("domains."+d.Name+".host", d.Host, enterHost)
+			d.validateHost(v, "domains."+d.Name+".host", false)
 		}
 	}
 	a.Domains = slices.DeleteFunc(slices.Clone(a.Domains), AppDomain.ThroughProxy)

@@ -276,7 +276,7 @@ Enter how much memory the whole app runs well with, such as 512MB or 2GB.
   → Enter how much memory the whole app runs well with, such as 512MB or 2GB.
 
 Enter the address people open.
-  in: app.go, deployer.go
+  in: app.go
   → Enter the address people open.
 
 Enter the app's version.

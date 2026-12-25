@@ -134,6 +134,9 @@ func TestDeployer_InstallApp(t *testing.T) {
 			in.Domains = []deploykit.AppDomain{{Name: "web", Host: "wiki.example.com"}}
 		}, []string{"domains.web.hostPort required"}},
 		{"IPAddressWithoutAPort", func(in *deploykit.AppInstall) { in.Domains[0].HostPort = 0 }, []string{"domains.web.hostPort required"}},
+		{"URLWithoutAPort", func(in *deploykit.AppInstall) {
+			in.Domains = []deploykit.AppDomain{{Name: "web", Host: "http://10.0.0.5"}}
+		}, []string{"domains.web.host invalid", "domains.web.hostPort required"}},
 		{"UnknownDomain", func(in *deploykit.AppInstall) {
 			in.Domains = append(in.Domains, deploykit.AppDomain{Name: "admin", Host: "10.0.0.1", HostPort: 4000})
 		}, []string{"domains.admin invalid"}},

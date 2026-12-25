@@ -16,10 +16,7 @@ import (
 
 const MaxAppNameLen = 100
 
-const (
-	chooseHostPort Text = "Choose a port on the server."
-	enterHost      Text = "Enter the address people open."
-)
+const chooseHostPort Text = "Choose a port on the server."
 
 type App struct {
 	ID             AppID          `json:"id"`
@@ -79,7 +76,7 @@ func (a *App) validateAddresses(v *Invalid) {
 	}
 	for _, d := range a.Domains {
 		field := "domains." + d.Name
-		d.validateHost(v, field+".host")
+		d.validateHost(v, field+".host", d.ThroughProxy())
 		if !d.ThroughProxy() {
 			validatePort(v, field+".hostPort", d.HostPort)
 			claimPort(field+".hostPort", ProtocolTCP, d.HostPort)
@@ -126,12 +123,12 @@ func (d AppDomain) scheme() string {
 	return "http"
 }
 
-func (d AppDomain) validateHost(v *Invalid, field string) {
+func (d AppDomain) validateHost(v *Invalid, field string, throughProxy bool) {
 	switch {
 	case d.Host == "":
-		v.Add(field, FieldRequired, enterHost)
+		v.Add(field, FieldRequired, "Enter the address people open.")
 	case isHostname(d.Host):
-	case d.ThroughProxy():
+	case throughProxy:
 		v.Add(field, FieldInvalid, "Use a domain in lower case, such as app.example.com, without https:// or a path.")
 	case !isIPAddress(d.Host):
 		v.Add(field, FieldInvalid, "Use an IP address, or a hostname in lower case, without http:// or a port.")
