@@ -16,6 +16,8 @@ import (
 // x/crypto refuses a packet over 256 KiB, and an op's result is one packet.
 const maxMetricMinutes = 360
 
+const metricPage = 120
+
 const metricsPath = "/var/lib/deploykit-agent/metrics.v1"
 
 type liveMetricsArgs struct {
@@ -26,7 +28,7 @@ type metricMinutesArgs struct {
 	After time.Time `json:"after"`
 	Until time.Time `json:"until"`
 
-	Stream bool `json:"stream,omitempty"`
+	StreamAtMost int `json:"streamAtMost,omitempty"`
 }
 
 type metricMinutesResult struct {
@@ -149,52 +151,49 @@ func (s *AgentService) collectMetricMinutes(ctx context.Context, sess *session) 
 		last = oldest.Add(-time.Minute)
 	}
 	for {
-		received, err := s.collectMetricPage(ctx, sess, &last, now)
-		if err != nil || received < maxMetricMinutes {
+		page, err := s.readMetricPage(ctx, sess, last, now)
+		if err != nil || len(page) == 0 {
 			return err
 		}
+		if err := s.storeMetrics(ctx, sess, page); err != nil || len(page) < metricPage {
+			return err
+		}
+		last = page[len(page)-1].Time
 	}
 }
 
-const metricBatch = 120
-
-func (s *AgentService) collectMetricPage(ctx context.Context, sess *session, last *time.Time, until time.Time) (received int, err error) {
-	batch := make([]*deploykit.ServerMetrics, 0, metricBatch)
-	store := func() error {
-		if len(batch) == 0 {
-			return nil
-		}
-		select {
-		case s.storingMetrics <- struct{}{}:
-			defer func() { <-s.storingMetrics }()
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		defer func() { batch = batch[:0] }()
-		return s.metrics.CreateMetricMinutes(ctx, sess.orgID, sess.serverID, batch)
-	}
+func (s *AgentService) readMetricPage(ctx context.Context, sess *session, last, until time.Time) ([]*deploykit.ServerMetrics, error) {
+	var page []*deploykit.ServerMetrics
 	add := func(m *wireMetrics) error {
-		if !m.Time.After(*last) {
-			return fmt.Errorf("the agent sent the minute %s, which is not after %s", m.Time, *last)
+		if !m.Time.After(last) {
+			return fmt.Errorf("the agent sent the minute %s, which is not after %s", m.Time, last)
 		}
-		if received++; received > maxMetricMinutes {
-			return fmt.Errorf("the agent sent more than the %d minutes asked for", maxMetricMinutes)
+		if len(page) == maxMetricMinutes {
+			return fmt.Errorf("the agent sent more than %d minutes", maxMetricMinutes)
 		}
-		*last = m.Time
-		if batch = append(batch, m.metrics()); len(batch) < metricBatch {
-			return nil
-		}
-		return store()
+		last = m.Time
+		page = append(page, m.metrics())
+		return nil
 	}
-	args := metricMinutesArgs{After: *last, Until: until, Stream: true}
+	args := metricMinutesArgs{After: last, Until: until, StreamAtMost: metricPage}
 	var unstreamed metricMinutesResult
 	if err := sess.call(ctx, opMetricMinutes, args, nil, jsonLines(usualLine, add), nil, &unstreamed); err != nil {
-		return received, refusal(err, nil)
+		return nil, refusal(err, nil)
 	}
 	for i := range unstreamed.Minutes {
 		if err := add(&unstreamed.Minutes[i]); err != nil {
-			return received, err
+			return nil, err
 		}
 	}
-	return received, store()
+	return page, nil
+}
+
+func (s *AgentService) storeMetrics(ctx context.Context, sess *session, minutes []*deploykit.ServerMetrics) error {
+	select {
+	case s.storingMetrics <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-s.storingMetrics }()
+	return s.metrics.CreateMetricMinutes(ctx, sess.orgID, sess.serverID, minutes)
 }

@@ -217,11 +217,11 @@ func (a *Agent) do(ctx context.Context, ch ssh.Channel, req request) (any, error
 		if err := decode(req.Args, &args); err != nil {
 			return nil, err
 		}
-		minutes := wireMetricsOf(a.metrics.FinishedMetricMinutes(args.After, args.Until, maxMetricMinutes))
-		if args.Stream {
-			return nil, streamMetrics(ch, minutes)
+		if args.StreamAtMost > 0 {
+			limit := min(args.StreamAtMost, maxMetricMinutes)
+			return nil, streamMetrics(ch, wireMetricsOf(a.metrics.FinishedMetricMinutes(args.After, args.Until, limit)))
 		}
-		return metricMinutesResult{Minutes: minutes}, nil
+		return metricMinutesResult{Minutes: wireMetricsOf(a.metrics.FinishedMetricMinutes(args.After, args.Until, maxMetricMinutes))}, nil
 	}
 	return nil, &opError{Code: codeUnknownOp, Message: fmt.Sprintf("unknown op %q", req.Op)}
 }

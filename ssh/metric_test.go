@@ -35,7 +35,7 @@ func TestAgentService_CollectsMetrics(t *testing.T) {
 		return func() bool { return slices.EqualFunc(d.st.minuteTimes(srv.ID), want, time.Time.Equal) }
 	}
 
-	outage := minutesFrom(now.Add(-24*time.Hour), 2*maxMetricMinutes+7)
+	outage := minutesFrom(now.Add(-24*time.Hour), 6*metricPage+7)
 	a.metrics.record(outage...)
 	stop := a.run(t)
 	waitFor(t, "a long outage's minutes, over several pages", stored(outage...))
@@ -105,7 +105,7 @@ func TestAgentService_StoresOneServersMetricsAtATime(t *testing.T) {
 	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
 	metrics := &slowMetrics{store: d.st}
 	d.metrics = metrics
-	outage := minutesFrom(time.Now().UTC().Truncate(time.Minute).Add(-24*time.Hour), 5*metricBatch)
+	outage := minutesFrom(time.Now().UTC().Truncate(time.Minute).Add(-24*time.Hour), 5*metricPage)
 	servers := make([]*deploykit.Server, 5)
 	for i := range servers {
 		srv, join := d.newServer(t, nil)
