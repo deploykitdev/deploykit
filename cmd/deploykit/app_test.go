@@ -93,7 +93,7 @@ func TestAppLifecycle(t *testing.T) {
 	if second.Status != deploykit.DeploymentInProgress || second.Domains[0].HostPort != 3100 || second.CreatedBy != a.member.UserID {
 		t.Fatalf("deployment=%+v", second)
 	}
-	plan := a.mustPlan(t, second.ID)
+	plan := a.mustPlan(t, app.ID, second.ID)
 	if plan.Answers["OIDC_CLIENT_SECRET"] != "hunter2" {
 		t.Error("a password that wasn't sent again was lost")
 	}
@@ -115,7 +115,7 @@ func TestAppLifecycle(t *testing.T) {
 		t.Fatalf("deployment=%+v, want it failed", second)
 	}
 
-	mustError(t, mustDo(t, member, http.MethodPost, deployments, `{"after":"`+second.ID.String()+`","rollbackTo":"`+second.ID.String()+`"}`), http.StatusConflict, "This deployment never ran, so there is nothing to go back to.")
+	mustError(t, mustDo(t, member, http.MethodPost, deployments, `{"after":"`+second.ID.String()+`","rollbackTo":"`+second.ID.String()+`"}`), http.StatusConflict, "This deployment hasn't succeeded, so there is nothing to go back to.")
 	resp = mustDo(t, member, http.MethodPost, deployments, `{"after":"`+second.ID.String()+`","rollbackTo":"`+first.String()+`"}`)
 	mustStatus(t, resp, http.StatusCreated)
 	var back deploymentBody
@@ -192,7 +192,7 @@ func TestAppFirstSteps(t *testing.T) {
 	}
 	var body struct{ Steps []deploykit.AppStep }
 	mustDecode(t, resp, &body)
-	password := a.mustPlan(t, app.DeploymentID).Secrets["ADMIN_PASSWORD"]
+	password := a.mustPlan(t, app.ID, app.DeploymentID).Secrets["ADMIN_PASSWORD"]
 	if len(body.Steps) != 1 || body.Steps[0].Open != "http://10.0.0.5:3000" || len(body.Steps[0].Show) != 1 || password == "" || body.Steps[0].Show[0].Value != password {
 		t.Fatalf("steps=%+v, want where to log in and the password", body.Steps)
 	}
@@ -266,7 +266,8 @@ func TestApps_OfAnotherOrganization(t *testing.T) {
 
 	othersURL := a.apps + "/" + other.ID.String() + "/deployments"
 	mustError(t, mustDo(t, owner, http.MethodGet, othersURL+"/"+app.DeploymentID.String(), ""), http.StatusNotFound, "Deployment not found.")
-	mustError(t, mustDo(t, owner, http.MethodPost, othersURL, after), http.StatusNotFound, "Deployment not found.")
+	mustError(t, mustDo(t, owner, http.MethodPost, othersURL, after), http.StatusConflict, "This app was deployed again meanwhile. Check it and try again.")
+	mustError(t, mustDo(t, owner, http.MethodPost, othersURL, `{"after":"`+other.DeploymentID.String()+`","rollbackTo":"`+app.DeploymentID.String()+`"}`), http.StatusNotFound, "Deployment not found.")
 
 	var got appBody
 	mustDecode(t, mustDo(t, owner, http.MethodGet, a.apps+"/"+app.ID.String(), ""), &got)
@@ -312,13 +313,13 @@ func (a *appServer) mustRecord(tb testing.TB, state *deploykit.AppState) {
 	}
 }
 
-func (a *appServer) mustPlan(tb testing.TB, id deploykit.DeploymentID) *deploykit.DeploymentPlan {
+func (a *appServer) mustPlan(tb testing.TB, appID deploykit.AppID, id deploykit.DeploymentID) *deploykit.DeploymentPlan {
 	tb.Helper()
 	sealer, err := deploykit.NewSealer(deploykit.Keyring{Current: mustReadKeyFile(tb, filepath.Join(a.dataDir, "key"))}, "deployment plan")
 	if err != nil {
 		tb.Fatal(err)
 	}
-	plan, err := sqlite.NewDeploymentService(a.db, sealer).FindDeploymentPlan(context.Background(), a.org.ID, id)
+	plan, err := sqlite.NewDeploymentService(a.db, sealer).FindDeploymentPlan(context.Background(), a.org.ID, appID, id)
 	if err != nil {
 		tb.Fatal(err)
 	}

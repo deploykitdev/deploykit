@@ -1,13 +1,11 @@
 package http
 
 import (
-	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
-	"time"
 
 	"github.com/deploykitdev/deploykit"
 )
@@ -22,7 +20,7 @@ const (
 
 var errRemoveApps = deploykit.Errorf(deploykit.EFORBIDDEN, "Only owners and admins can remove apps.")
 
-type AppResponse struct {
+type appResponse struct {
 	*deploykit.App
 	State       *appStateResponse `json:"state,omitempty"`
 	SendProblem *errorBody        `json:"sendProblem,omitempty"`
@@ -44,8 +42,8 @@ type appProblemBody struct {
 	Output    string                   `json:"output,omitempty"`
 }
 
-func newAppResponse(app *deploykit.App, sendProblem *deploykit.Error) AppResponse {
-	resp := AppResponse{App: app, SendProblem: problemBody(sendProblem)}
+func newAppResponse(app *deploykit.App, sendProblem *deploykit.Error) appResponse {
+	resp := appResponse{App: app, SendProblem: problemBody(sendProblem)}
 	if s := app.State; s != nil {
 		resp.State = &appStateResponse{
 			DeploymentID: s.DeploymentID,
@@ -83,7 +81,7 @@ func newDeploymentResponse(d *deploykit.Deployment) deploymentResponse {
 
 func handleAppIndex(logger *slog.Logger, apps deploykit.AppService, deployer deploykit.DeployService) http.Handler {
 	type response struct {
-		Apps []AppResponse `json:"apps"`
+		Apps []appResponse `json:"apps"`
 		N    int           `json:"n"`
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +90,7 @@ func handleAppIndex(logger *slog.Logger, apps deploykit.AppService, deployer dep
 			writeError(w, r, logger, err)
 			return
 		}
-		resp := response{Apps: make([]AppResponse, len(list)), N: n}
+		resp := response{Apps: make([]appResponse, len(list)), N: n}
 		for i, app := range list {
 			resp.Apps[i] = newAppResponse(app, deployer.SendProblem(app.ServerID))
 		}
@@ -238,7 +236,7 @@ func handleAppSettingsView(logger *slog.Logger, apps deploykit.AppService, deplo
 		Template     template                `json:"template"`
 	}
 	return withApp(logger, apps, func(w http.ResponseWriter, r *http.Request, app *deploykit.App) {
-		plan, err := deployments.FindDeploymentPlan(r.Context(), app.OrganizationID, app.DeploymentID)
+		plan, err := deployments.FindDeploymentPlan(r.Context(), app.OrganizationID, app.ID, app.DeploymentID)
 		if err != nil {
 			writeError(w, r, logger, err)
 			return
@@ -263,7 +261,7 @@ func handleAppFirstStepsView(logger *slog.Logger, apps deploykit.AppService, dep
 		Steps []deploykit.AppStep `json:"steps"`
 	}
 	return withApp(logger, apps, func(w http.ResponseWriter, r *http.Request, app *deploykit.App) {
-		plan, err := deployments.FindDeploymentPlan(r.Context(), app.OrganizationID, app.DeploymentID)
+		plan, err := deployments.FindDeploymentPlan(r.Context(), app.OrganizationID, app.ID, app.DeploymentID)
 		if err != nil {
 			writeError(w, r, logger, err)
 			return
@@ -280,42 +278,56 @@ func handleAppLogsView(logger *slog.Logger, apps deploykit.AppService, agents de
 		Lines     []*deploykit.LogLine `json:"lines"`
 		Truncated bool                 `json:"truncated,omitempty"`
 	}
-	errEnough := errors.New("enough lines")
 	return withApp(logger, apps, func(w http.ResponseWriter, r *http.Request, app *deploykit.App) {
 		filter, err := parseLogFilter(r.URL.Query())
 		if err != nil {
 			writeError(w, r, logger, err)
 			return
 		}
-		resp, size := response{Lines: []*deploykit.LogLine{}}, 0
-		err = agents.Apps(app.OrganizationID, app.ServerID).ReadLogs(r.Context(), app.ID, filter, func(line *deploykit.LogLine) error {
-			if size += len(line.Text); size > maxLogBytes {
-				resp.Truncated = true
-				return errEnough
-			}
-			resp.Lines = append(resp.Lines, line)
+		var newest newestLines
+		if err := agents.Apps(app.OrganizationID, app.ServerID).ReadLogs(r.Context(), app.ID, filter, func(line *deploykit.LogLine) error {
+			newest.add(line)
 			return nil
-		})
-		if err != nil && !resp.Truncated {
+		}); err != nil {
 			writeError(w, r, logger, err)
 			return
 		}
-		slices.SortStableFunc(resp.Lines, func(a, b *deploykit.LogLine) int { return a.Time.Compare(b.Time) })
+		newest.trim()
+		resp := response{Lines: append([]*deploykit.LogLine{}, newest.lines...), Truncated: newest.dropped}
 		if err := encodeGzipped(w, r, http.StatusOK, resp); err != nil {
 			logger.ErrorContext(r.Context(), "encode response", "err", err)
 		}
 	})
 }
 
+type newestLines struct {
+	lines   []*deploykit.LogLine
+	size    int
+	dropped bool
+}
+
+func (n *newestLines) add(line *deploykit.LogLine) {
+	n.lines = append(n.lines, line)
+	if n.size += len(line.Text); n.size > 2*maxLogBytes {
+		n.trim()
+	}
+}
+
+func (n *newestLines) trim() {
+	slices.SortStableFunc(n.lines, func(a, b *deploykit.LogLine) int { return a.Time.Compare(b.Time) })
+	oldest := 0
+	for ; n.size > maxLogBytes; oldest++ {
+		n.size -= len(n.lines[oldest].Text)
+		n.dropped = true
+	}
+	n.lines = slices.Delete(n.lines, 0, oldest)
+}
+
 func parseLogFilter(q url.Values) (deploykit.LogFilter, error) {
 	var v deploykit.Invalid
 	filter := deploykit.LogFilter{Container: q.Get("container"), Tail: parseCount(&v, q, "tail", defaultLogTail, maxLogTail)}
 	if q.Has("after") {
-		after, err := time.Parse(time.RFC3339, q.Get("after"))
-		if err != nil {
-			v.Add("after", deploykit.FieldInvalid, "Use a time such as 2026-12-22T09:30:00Z.")
-		}
-		filter.After = after
+		filter.After = parseTime(&v, q, "after")
 	}
 	return filter, v.Err()
 }
@@ -417,10 +429,7 @@ func handleDeploymentView(logger *slog.Logger, apps deploykit.AppService, deploy
 			writeError(w, r, logger, err)
 			return
 		}
-		d, err := deployments.FindDeploymentByID(r.Context(), app.OrganizationID, id)
-		if err == nil && d.AppID != app.ID {
-			err = deploykit.Errorf(deploykit.ENOTFOUND, "Deployment not found.")
-		}
+		d, err := deployments.FindDeploymentByID(r.Context(), app.OrganizationID, app.ID, id)
 		if err != nil {
 			writeError(w, r, logger, err)
 			return

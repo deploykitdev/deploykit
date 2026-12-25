@@ -133,6 +133,7 @@ func TestDeployer_InstallApp(t *testing.T) {
 		{"ThroughTheProxyWhichIsNotBuiltYet", func(in *deploykit.AppInstall) {
 			in.Domains = []deploykit.AppDomain{{Name: "web", Host: "wiki.example.com"}}
 		}, []string{"domains.web.hostPort required"}},
+		{"IPAddressWithoutAPort", func(in *deploykit.AppInstall) { in.Domains[0].HostPort = 0 }, []string{"domains.web.hostPort required"}},
 		{"UnknownDomain", func(in *deploykit.AppInstall) {
 			in.Domains = append(in.Domains, deploykit.AppDomain{Name: "admin", Host: "10.0.0.1", HostPort: 4000})
 		}, []string{"domains.admin invalid"}},
@@ -365,33 +366,21 @@ func TestDeployer_ChangeSettings(t *testing.T) {
 		t.Parallel()
 		f := newInstalledWiki(t)
 		second := f.mustChange(t, f.first.ID, nil)
-		_, err := f.deployer.ChangeSettings(t.Context(), f.org.ID, f.user.ID, f.app.ID, f.first.ID, &deploykit.AppSettings{})
-		mustErrorCode(t, err, deploykit.ECONFLICT)
+		for _, after := range []deploykit.DeploymentID{f.first.ID, {}} {
+			_, err := f.deployer.ChangeSettings(t.Context(), f.org.ID, f.user.ID, f.app.ID, after, &deploykit.AppSettings{Answers: map[string]string{"NOPE": "x"}})
+			mustErrorCode(t, err, deploykit.ECONFLICT)
+			if got, want := deploykit.ErrorMessage(err), "This app was deployed again meanwhile. Check it and try again."; got != want {
+				t.Errorf("message=%q, want %q", got, want)
+			}
+		}
 		f.mustNewest(t, second.ID)
 	})
 
-	t.Run("ErrNotFound", func(t *testing.T) {
+	t.Run("ErrAnotherOrganization", func(t *testing.T) {
 		t.Parallel()
 		f := newInstalledWiki(t)
-		other := f.mustInstall(t, "Other", 4001, 4002, 1)
-		for name, change := range map[string]func() error{
-			"AnotherOrganization": func() error {
-				_, err := f.deployer.ChangeSettings(t.Context(), newOrgID(), f.user.ID, f.app.ID, f.first.ID, &deploykit.AppSettings{})
-				return err
-			},
-			"AnotherAppsDeployment": func() error {
-				_, err := f.deployer.ChangeSettings(t.Context(), f.org.ID, f.user.ID, other.ID, f.first.ID, &deploykit.AppSettings{})
-				return err
-			},
-			"NoDeployment": func() error {
-				_, err := f.deployer.ChangeSettings(t.Context(), f.org.ID, f.user.ID, f.app.ID, deploykit.DeploymentID{}, &deploykit.AppSettings{})
-				return err
-			},
-		} {
-			if err := change(); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
-				t.Errorf("%s: err=%v, want ENOTFOUND", name, err)
-			}
-		}
+		_, err := f.deployer.ChangeSettings(t.Context(), newOrgID(), f.user.ID, f.app.ID, f.first.ID, &deploykit.AppSettings{})
+		mustErrorCode(t, err, deploykit.ENOTFOUND)
 		f.mustNewest(t, f.first.ID)
 	})
 }
@@ -426,7 +415,7 @@ func TestDeployer_RollBack(t *testing.T) {
 		}
 	})
 
-	t.Run("ErrNeverRan", func(t *testing.T) {
+	t.Run("ErrNotSucceeded", func(t *testing.T) {
 		t.Parallel()
 		f := newInstalledWiki(t)
 		f.mustRecord(t, f.first.ID, deploykit.AppFailed)
@@ -551,7 +540,7 @@ func (f *installedWiki) mustChange(tb testing.TB, after deploykit.DeploymentID, 
 
 func (f *installedWiki) mustPlan(tb testing.TB, id deploykit.DeploymentID) *deploykit.DeploymentPlan {
 	tb.Helper()
-	plan, err := f.deployments.FindDeploymentPlan(tb.Context(), f.org.ID, id)
+	plan, err := f.deployments.FindDeploymentPlan(tb.Context(), f.org.ID, f.app.ID, id)
 	if err != nil {
 		tb.Fatal(err)
 	}

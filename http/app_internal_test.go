@@ -57,17 +57,19 @@ func TestAppLogs(t *testing.T) {
 		}
 	})
 
-	t.Run("StopsAtItsSizeLimit", func(t *testing.T) {
+	t.Run("KeepsTheNewestWhenThereIsTooMuch", func(t *testing.T) {
 		t.Parallel()
 		var lines []*deploykit.LogLine
-		for range 5 {
-			lines = append(lines, &deploykit.LogLine{Time: at, Text: strings.Repeat("x", 1<<20)})
+		for i := range 30 {
+			lines = append(lines, &deploykit.LogLine{Time: at.Add(time.Duration(i) * time.Second), Container: "db", Text: strings.Repeat("x", 1<<20)})
 		}
-		f := newLogsFixture(lines...)
+		crash := &deploykit.LogLine{Time: at.Add(time.Minute), Container: "web", Text: "panic"}
+		old := &deploykit.LogLine{Time: at, Container: "web", Text: "starting"}
+		f := newLogsFixture(append(lines, old, crash)...)
 		var got logs
 		f.mustGet(t, "", &got)
-		if len(got.Lines) != 4 || !got.Truncated {
-			t.Errorf("%d lines, truncated=%t; want 4 of the 5, truncated", len(got.Lines), got.Truncated)
+		if len(got.Lines) != 4 || !got.Truncated || got.Lines[3].Text != "panic" || !got.Lines[0].Time.Equal(at.Add(27*time.Second)) {
+			t.Errorf("%d lines, truncated=%t; want the newest 3 of db's and the crash", len(got.Lines), got.Truncated)
 		}
 	})
 

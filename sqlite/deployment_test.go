@@ -27,7 +27,7 @@ func TestDeploymentService_CreateDeployment(t *testing.T) {
 		if err := f.deployments.CreateDeployment(t.Context(), f.org.ID, first.ID, next, newPlan("2.0")); err != nil {
 			t.Fatal(err)
 		}
-		if got := f.mustDeployment(t, first.ID); got.Status != deploykit.DeploymentSuperseded || got.EndedAt.IsZero() {
+		if got := f.mustDeployment(t, first); got.Status != deploykit.DeploymentSuperseded || got.EndedAt.IsZero() {
 			t.Errorf("first=%+v, want superseded", got)
 		}
 		got, err := f.apps.FindAppByID(t.Context(), f.org.ID, app.ID)
@@ -120,7 +120,7 @@ func TestDeploymentService_CreateDeployment(t *testing.T) {
 		err := f.deployments.CreateDeployment(t.Context(), f.org.ID, second.ID, &deploykit.Deployment{AppID: a.ID, RollbackTo: ofB.ID}, newPlan("1.0"))
 		mustCode(t, err, deploykit.ENOTFOUND)
 
-		plan, err := f.deployments.FindDeploymentPlan(t.Context(), f.org.ID, first.ID)
+		plan, err := f.deployments.FindDeploymentPlan(t.Context(), f.org.ID, first.AppID, first.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,13 +171,14 @@ func TestDeploymentPlans_AreKeptForTheNewestTheLiveAndItsRollbacks(t *testing.T)
 	}
 	f.mustRecord(t, app, f.mustDeploy(t, app, "bad"), deploykit.AppFailed, nil)
 	f.mustDeploy(t, app, "superseded")
-	f.mustDeploy(t, app, "newest")
+	f.mustRecord(t, app, f.mustDeploy(t, app, "live"), deploykit.AppRunning, nil)
+	f.mustRecord(t, app, f.mustDeploy(t, app, "newest"), deploykit.AppFailed, nil)
 
 	ds, n, err := f.deployments.FindDeployments(t.Context(), f.org.ID, app.ID, deploykit.DeploymentFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := 1 + deploykit.MaxRollbacks + 2 + 3; n != want || len(ds) != want {
+	if want := 1 + deploykit.MaxRollbacks + 2 + 4; n != want || len(ds) != want {
 		t.Fatalf("deployments=%d n=%d, want the whole history of %d", len(ds), n, want)
 	}
 	succeeded := 0
@@ -192,8 +193,20 @@ func TestDeploymentPlans_AreKeptForTheNewestTheLiveAndItsRollbacks(t *testing.T)
 		}
 	}
 	oldest := ds[len(ds)-1]
-	_, err = f.deployments.FindDeploymentPlan(t.Context(), f.org.ID, oldest.ID)
+	_, err = f.deployments.FindDeploymentPlan(t.Context(), f.org.ID, oldest.AppID, oldest.ID)
 	mustCode(t, err, deploykit.ECONFLICT)
+}
+
+func TestDeploymentService_FindsOnlyTheAppsOwn(t *testing.T) {
+	t.Parallel()
+	f := newAppFixture(t)
+	a, b := f.mustApp(t, "A"), f.mustApp(t, "B")
+	for _, appID := range []deploykit.AppID{b.ID, {}} {
+		_, err := f.deployments.FindDeploymentByID(t.Context(), f.org.ID, appID, a.DeploymentID)
+		mustCode(t, err, deploykit.ENOTFOUND)
+		_, err = f.deployments.FindDeploymentPlan(t.Context(), f.org.ID, appID, a.DeploymentID)
+		mustCode(t, err, deploykit.ENOTFOUND)
+	}
 }
 
 func TestDeploymentPlans_AreSealed(t *testing.T) {
@@ -210,7 +223,7 @@ func TestDeploymentPlans_AreSealed(t *testing.T) {
 	mustExec(t, f.db, `
 		UPDATE deployments SET plan = (SELECT plan FROM deployments WHERE id = ?) WHERE id = ?
 	`, first.ID.String(), second.ID.String())
-	if _, err := f.deployments.FindDeploymentPlan(t.Context(), f.org.ID, second.ID); err == nil {
+	if _, err := f.deployments.FindDeploymentPlan(t.Context(), f.org.ID, second.AppID, second.ID); err == nil {
 		t.Error("a plan copied to another deployment opens there")
 	}
 }
@@ -239,7 +252,7 @@ func TestDeploymentService_Reseal(t *testing.T) {
 		t.Fatalf("second reseal: %d, %v; want 0", n, err)
 	}
 	MustUseKeys(t, t.Context(), keys, next.ID())
-	plan, err := sqlite.NewDeploymentService(f.db, mustSealer(t, next)).FindDeploymentPlan(t.Context(), f.org.ID, d.ID)
+	plan, err := sqlite.NewDeploymentService(f.db, mustSealer(t, next)).FindDeploymentPlan(t.Context(), f.org.ID, d.AppID, d.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,11 +268,11 @@ func TestDeployments_OutliveWhoMadeThem(t *testing.T) {
 	bo := mustUser(t, f.db, "bo@example.com")
 	d := &deploykit.Deployment{AppID: app.ID, Version: "2.0", CreatedBy: bo.ID}
 	f.mustCreateDeployment(t, app, d)
-	if got := f.mustDeployment(t, d.ID); got.CreatedBy != bo.ID {
+	if got := f.mustDeployment(t, d); got.CreatedBy != bo.ID {
 		t.Fatalf("CreatedBy=%s, want %s", got.CreatedBy, bo.ID)
 	}
 	mustExec(t, f.db, `DELETE FROM users WHERE id = ?`, bo.ID.String())
-	if got := f.mustDeployment(t, d.ID); !got.CreatedBy.IsZero() {
+	if got := f.mustDeployment(t, d); !got.CreatedBy.IsZero() {
 		t.Fatalf("CreatedBy=%s, want none", got.CreatedBy)
 	}
 }

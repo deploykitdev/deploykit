@@ -39,14 +39,6 @@ const (
 	DeploymentSuperseded DeploymentStatus = "superseded"
 )
 
-func (s DeploymentStatus) Valid() bool {
-	switch s {
-	case DeploymentInProgress, DeploymentSucceeded, DeploymentFailed, DeploymentSuperseded:
-		return true
-	}
-	return false
-}
-
 type DeploymentPlan struct {
 	Template *Template         `json:"template"`
 	Answers  map[string]string `json:"answers"`
@@ -107,16 +99,18 @@ func (p *DeploymentPlan) FirstSteps(domains []AppDomain) []AppStep {
 }
 
 type DeploymentService interface {
-	FindDeploymentByID(ctx context.Context, orgID OrganizationID, id DeploymentID) (*Deployment, error)
+	FindDeploymentByID(ctx context.Context, orgID OrganizationID, appID AppID, id DeploymentID) (*Deployment, error)
 
 	FindDeployments(ctx context.Context, orgID OrganizationID, appID AppID, filter DeploymentFilter) ([]*Deployment, int, error)
 
-	FindDeploymentPlan(ctx context.Context, orgID OrganizationID, id DeploymentID) (*DeploymentPlan, error)
+	FindDeploymentPlan(ctx context.Context, orgID OrganizationID, appID AppID, id DeploymentID) (*DeploymentPlan, error)
 
 	CreateDeployment(ctx context.Context, orgID OrganizationID, after DeploymentID, next *Deployment, plan *DeploymentPlan) error
 }
 
 type DeploymentFilter struct {
+	ID *DeploymentID `json:"id"`
+
 	Offset int `json:"offset"`
 	Limit  int `json:"limit"`
 }

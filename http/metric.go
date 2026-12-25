@@ -19,7 +19,7 @@ func handleServerMetricsView(logger *slog.Logger, agents deploykit.AgentService,
 		var after time.Time
 		if q := r.URL.Query(); q.Has("after") {
 			var v deploykit.Invalid
-			after = parseMetricTime(&v, q, "after")
+			after = parseTime(&v, q, "after")
 			if err := v.Err(); err != nil {
 				return nil, err
 			}
@@ -68,9 +68,9 @@ func handleServerMetricsView(logger *slog.Logger, agents deploykit.AgentService,
 
 func parseMetricRange(q url.Values, now time.Time) (deploykit.MetricFilter, error) {
 	var v deploykit.Invalid
-	from, to := parseMetricTime(&v, q, "from"), now
+	from, to := parseTime(&v, q, "from"), now
 	if q.Has("to") {
-		to = parseMetricTime(&v, q, "to")
+		to = parseTime(&v, q, "to")
 	}
 	if err := v.Err(); err != nil {
 		return deploykit.MetricFilter{}, err
@@ -82,7 +82,7 @@ func parseMetricRange(q url.Values, now time.Time) (deploykit.MetricFilter, erro
 	return deploykit.MetricFilter{From: from, To: to, Step: deploykit.MetricStep(from, to, now)}, nil
 }
 
-func parseMetricTime(v *deploykit.Invalid, q url.Values, field string) time.Time {
+func parseTime(v *deploykit.Invalid, q url.Values, field string) time.Time {
 	t, err := time.Parse(time.RFC3339, q.Get(field))
 	if err != nil {
 		v.Add(field, deploykit.FieldInvalid, "Use a time such as 2026-12-22T09:30:00Z.")

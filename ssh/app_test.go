@@ -211,6 +211,16 @@ func TestAgentService_Apps_Logs(t *testing.T) {
 	}
 }
 
+func TestAgentService_Apps_ErrLogsUnreadable(t *testing.T) {
+	t.Parallel()
+	d, srv, a := connectedApps(t)
+	a.apps.err = errors.New("find containers: connection refused")
+	err := d.Apps(org, srv.ID).ReadLogs(t.Context(), newID[deploykit.App](), deploykit.LogFilter{}, nil)
+	if !errors.Is(err, errLogsUnreadable) || !strings.Contains(err.Error(), "connection refused") {
+		t.Errorf("err=%v, want a refusal that keeps the agent's own words", err)
+	}
+}
+
 func TestAgentService_Apps_ErrOutOfReach(t *testing.T) {
 	t.Parallel()
 	d, srv, a := connectedApps(t)

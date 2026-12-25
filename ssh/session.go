@@ -162,8 +162,9 @@ func (s *AgentService) serve(conn net.Conn, via deploykit.Carrier, bound deployk
 	sess.wg.Go(func() { s.keepalive(sess) })
 	sess.wg.Go(func() { s.checkSSHHostKey(ctx, sess, in.SSHHostKeys) })
 	sess.wg.Go(func() { s.deleteEndedJobs(ctx, sess) })
-	sess.wg.Go(func() { s.collectMetrics(sess.whileOpen(ctx), sess) })
-	sess.wg.Go(func() { s.OnSession(sess.whileOpen(ctx), sess.orgID, sess.serverID) })
+	whileOpen := sess.whileOpen(ctx)
+	sess.wg.Go(func() { s.collectMetrics(whileOpen, sess) })
+	sess.wg.Go(func() { s.OnSession(whileOpen, sess.orgID, sess.serverID) })
 	sc.Wait()
 	s.detach(sess)
 	return nil
@@ -570,6 +571,8 @@ func refusal(err error, invalid *deploykit.Error) error {
 	switch {
 	case e.Code == codeUnknownOp, e.Code == codeSpecNotUnderstood:
 		return fmt.Errorf("%w %w", errAgentTooOld, e)
+	case e.Code == codeLogsUnreadable:
+		return fmt.Errorf("%w %w", errLogsUnreadable, e)
 	case e.Code == deploykit.EINVALID && invalid != nil:
 		return fmt.Errorf("%w %w", invalid, e)
 	case e.Code == deploykit.ENOTFOUND:
@@ -581,7 +584,8 @@ func refusal(err error, invalid *deploykit.Error) error {
 }
 
 var (
-	errAgentTooOld = deploykit.Errorf(deploykit.ECONFLICT, "The server's agent is too old to do this. Upgrade it first.")
-	errAgentBusy   = deploykit.Errorf(deploykit.ECONFLICT, "The server's agent is busy with another upgrade. Try again once it has finished.")
-	errNoJob       = deploykit.Errorf(deploykit.ENOTFOUND, "The server's agent has no record of the job.")
+	errAgentTooOld    = deploykit.Errorf(deploykit.ECONFLICT, "The server's agent is too old to do this. Upgrade it first.")
+	errLogsUnreadable = deploykit.Errorf(deploykit.ECONFLICT, "The server can't read the app's logs now. Check that Docker is running on it.")
+	errAgentBusy      = deploykit.Errorf(deploykit.ECONFLICT, "The server's agent is busy with another upgrade. Try again once it has finished.")
+	errNoJob          = deploykit.Errorf(deploykit.ENOTFOUND, "The server's agent has no record of the job.")
 )

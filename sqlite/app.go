@@ -332,12 +332,12 @@ func checkNoApps(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, se
 }
 
 func findAppSpec(ctx context.Context, tx *Tx, sealer *deploykit.Sealer, app *deploykit.App) (*deploykit.AppSpec, error) {
-	newest, err := findNewestDeployment(ctx, tx, app)
+	if app.Want == deploykit.WantRemoved {
+		return &deploykit.AppSpec{AppID: app.ID, DeploymentID: app.DeploymentID, Want: app.Want, DeleteVolumes: app.DeleteVolumes}, nil
+	}
+	newest, err := findDeploymentByID(ctx, tx, app.OrganizationID, app.ID, app.DeploymentID)
 	if err != nil {
 		return nil, err
-	}
-	if app.Want == deploykit.WantRemoved {
-		return &deploykit.AppSpec{AppID: app.ID, DeploymentID: newest.ID, Want: app.Want, DeleteVolumes: app.DeleteVolumes}, nil
 	}
 	plan, err := findDeploymentPlan(ctx, tx, sealer, newest)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -66,7 +67,7 @@ func (d *Deployer) InstallApp(ctx context.Context, orgID OrganizationID, by User
 		Ports:    template.placePorts(&v, nil, install.Ports),
 		Want:     WantRunning,
 	}
-	v.Merge(app.Validate())
+	app.validateWithoutProxy(&v)
 	answers, err := template.CompleteAnswers(install.Answers)
 	v.MergeUnder("answers", err)
 	if err := v.Err(); err != nil {
@@ -102,27 +103,31 @@ func (d *Deployer) ChangeSettings(ctx context.Context, orgID OrganizationID, by 
 	if err != nil {
 		return nil, err
 	}
-	last, plan, err := d.findDeployment(ctx, orgID, id, after)
+	if app.DeploymentID != after {
+		return nil, Errorf(ECONFLICT, "This app was deployed again meanwhile. Check it and try again.")
+	}
+	plan, err := d.deployments.FindDeploymentPlan(ctx, orgID, id, after)
 	if err != nil {
 		return nil, err
 	}
 
 	var v Invalid
 	template := plan.Template
-	next := &Deployment{
-		AppID:     id,
-		Version:   last.Version,
-		Domains:   template.placeDomains(&v, last.Domains, changed.Domains),
-		Ports:     template.placePorts(&v, last.Ports, changed.Ports),
-		CreatedBy: by,
-	}
 	moved := *app
-	moved.Domains, moved.Ports = next.Domains, next.Ports
-	v.Merge(moved.Validate())
+	moved.Domains = template.placeDomains(&v, app.Domains, changed.Domains)
+	moved.Ports = template.placePorts(&v, app.Ports, changed.Ports)
+	moved.validateWithoutProxy(&v)
 	answers, err := template.changeAnswers(plan.Answers, changed.Answers)
 	v.MergeUnder("answers", err)
 	if err := v.Err(); err != nil {
 		return nil, err
+	}
+	next := &Deployment{
+		AppID:     id,
+		Version:   template.Version,
+		Domains:   moved.Domains,
+		Ports:     moved.Ports,
+		CreatedBy: by,
 	}
 	return d.deploy(ctx, orgID, app, after, next, newDeploymentPlan(template, next.Domains, next.Ports, answers, plan.Secrets, plan.Needs))
 }
@@ -132,12 +137,16 @@ func (d *Deployer) RollBack(ctx context.Context, orgID OrganizationID, by UserID
 	if err != nil {
 		return nil, err
 	}
-	target, plan, err := d.findDeployment(ctx, orgID, id, to)
+	target, err := d.deployments.FindDeploymentByID(ctx, orgID, id, to)
 	if err != nil {
 		return nil, err
 	}
 	if target.Status != DeploymentSucceeded {
-		return nil, Errorf(ECONFLICT, "This deployment never ran, so there is nothing to go back to.")
+		return nil, Errorf(ECONFLICT, "This deployment hasn't succeeded, so there is nothing to go back to.")
+	}
+	plan, err := d.deployments.FindDeploymentPlan(ctx, orgID, id, to)
+	if err != nil {
+		return nil, err
 	}
 	next := &Deployment{
 		AppID:      id,
@@ -148,18 +157,6 @@ func (d *Deployer) RollBack(ctx context.Context, orgID OrganizationID, by UserID
 		CreatedBy:  by,
 	}
 	return d.deploy(ctx, orgID, app, after, next, plan)
-}
-
-func (d *Deployer) findDeployment(ctx context.Context, orgID OrganizationID, appID AppID, id DeploymentID) (*Deployment, *DeploymentPlan, error) {
-	found, err := d.deployments.FindDeploymentByID(ctx, orgID, id)
-	if err != nil {
-		return nil, nil, err
-	}
-	if found.AppID != appID {
-		return nil, nil, Errorf(ENOTFOUND, "Deployment not found.")
-	}
-	plan, err := d.deployments.FindDeploymentPlan(ctx, orgID, id)
-	return found, plan, err
 }
 
 func (d *Deployer) deploy(ctx context.Context, orgID OrganizationID, app *App, after DeploymentID, next *Deployment, plan *DeploymentPlan) (*Deployment, error) {
@@ -182,10 +179,8 @@ func newDeploymentPlan(template *Template, domains []AppDomain, ports []AppPort,
 }
 
 func (t *Template) changeAnswers(current, changed map[string]string) (map[string]string, error) {
-	given := maps.Clone(current)
-	if given == nil {
-		given = map[string]string{}
-	}
+	given := map[string]string{}
+	maps.Copy(given, current)
 	maps.Copy(given, changed)
 	answers, err := t.CompleteAnswers(given)
 	if err != nil {
@@ -200,71 +195,69 @@ func (t *Template) changeAnswers(current, changed map[string]string) (map[string
 	return answers, v.Err()
 }
 
-const (
-	nameEachDomainOnce Text = "Name each of the app's domains once, as its catalog entry does."
-	nameEachPortOnce   Text = "Name each of the app's ports once, as its catalog entry does."
-)
+func (a App) validateWithoutProxy(v *Invalid) {
+	for _, d := range a.Domains {
+		if d.ThroughProxy() {
+			v.Add("domains."+d.Name+".hostPort", FieldRequired, chooseHostPort)
+			v.Required("domains."+d.Name+".host", d.Host, enterHost)
+		}
+	}
+	a.Domains = slices.DeleteFunc(slices.Clone(a.Domains), AppDomain.ThroughProxy)
+	v.Merge(a.Validate())
+}
 
 func (t *Template) placeDomains(v *Invalid, current, given []AppDomain) []AppDomain {
 	domains := make([]AppDomain, len(t.Domains))
-	index := map[string]int{}
+	unnamed := map[string]bool{}
 	for i, d := range t.Domains {
+		unnamed[d.Name] = true
 		domains[i].Name = d.Name
-		index[d.Name] = i
-		for _, c := range current {
-			if c.Name == d.Name {
-				domains[i] = c
+		for _, x := range slices.Concat(current, given) {
+			if x.Name == d.Name {
+				domains[i] = x
 			}
 		}
 	}
 	for _, d := range given {
-		i, ok := index[d.Name]
-		if !ok {
-			v.Add("domains."+d.Name, FieldInvalid, nameEachDomainOnce)
-			continue
+		if !unnamed[d.Name] {
+			v.Add("domains."+d.Name, FieldInvalid, "Name each of the app's domains once, as its catalog entry does.")
 		}
-		delete(index, d.Name)
-		domains[i] = d
-	}
-	for _, d := range domains {
-		if d.ThroughProxy() {
-			v.Add("domains."+d.Name+".hostPort", FieldRequired, chooseHostPort)
-		}
+		delete(unnamed, d.Name)
 	}
 	return domains
 }
 
 func (t *Template) placePorts(v *Invalid, current, given []AppPort) []AppPort {
 	ports := make([]AppPort, len(t.Ports))
-	index := map[string]int{}
+	unnamed := map[string]bool{}
 	for i, p := range t.Ports {
+		unnamed[p.Name] = true
 		ports[i] = AppPort{Name: p.Name, Protocol: p.Protocol}
-		for _, c := range current {
-			if c.Name == p.Name {
-				ports[i].HostPort = c.HostPort
+		for _, x := range slices.Concat(current, given) {
+			if x.Name == p.Name {
+				ports[i].HostPort = x.HostPort
 			}
 		}
 		if p.Fixed {
 			ports[i].HostPort = p.Port
 		}
-		index[p.Name] = i
 	}
-	for _, p := range given {
-		field := "ports." + p.Name
-		i, ok := index[p.Name]
-		if !ok {
-			v.Add(field, FieldInvalid, nameEachPortOnce)
-			continue
+	for _, x := range given {
+		field := "ports." + x.Name
+		if !unnamed[x.Name] {
+			v.Add(field, FieldInvalid, "Name each of the app's ports once, as its catalog entry does.")
 		}
-		delete(index, p.Name)
-		if p.Protocol != "" && p.Protocol != t.Ports[i].Protocol {
-			v.Add(field+".protocol", FieldInvalid, "This port uses {protocol}.", Params{"protocol": Verbatim(t.Ports[i].Protocol)})
-		}
-		if t.Ports[i].Fixed && p.HostPort != 0 && p.HostPort != t.Ports[i].Port {
-			v.Add(field+".hostPort", FieldInvalid, "Use {port}. The app works on no other port.", Params{"port": t.Ports[i].Port})
-		}
-		if !t.Ports[i].Fixed {
-			ports[i].HostPort = p.HostPort
+		delete(unnamed, x.Name)
+		for _, p := range t.Ports {
+			if p.Name != x.Name {
+				continue
+			}
+			if x.Protocol != "" && x.Protocol != p.Protocol {
+				v.Add(field+".protocol", FieldInvalid, "This port uses {protocol}.", Params{"protocol": Verbatim(p.Protocol)})
+			}
+			if p.Fixed && x.HostPort != 0 && x.HostPort != p.Port {
+				v.Add(field+".hostPort", FieldInvalid, "Use {port}. The app works on no other port.", Params{"port": p.Port})
+			}
 		}
 	}
 	return ports

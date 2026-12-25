@@ -247,13 +247,13 @@ func TestDeployer_WakesTheAppsServer(t *testing.T) {
 				return &deploykit.App{ServerID: f.server}, err
 			},
 			FindAppByIDFn: func(_ context.Context, _ deploykit.OrganizationID, id deploykit.AppID) (*deploykit.App, error) {
-				return &deploykit.App{ID: id, ServerID: f.server, Name: "Shop", Want: deploykit.WantRunning}, nil
+				return &deploykit.App{ID: id, ServerID: f.server, Name: "Shop", Want: deploykit.WantRunning, DeploymentID: deploykit.DeploymentID{1}}, nil
 			},
 		}, &mock.DeploymentService{
-			FindDeploymentByIDFn: func(_ context.Context, _ deploykit.OrganizationID, id deploykit.DeploymentID) (*deploykit.Deployment, error) {
-				return &deploykit.Deployment{ID: id, AppID: deploykit.AppID{1}, Status: deploykit.DeploymentSucceeded}, nil
+			FindDeploymentByIDFn: func(_ context.Context, _ deploykit.OrganizationID, _ deploykit.AppID, id deploykit.DeploymentID) (*deploykit.Deployment, error) {
+				return &deploykit.Deployment{ID: id, Status: deploykit.DeploymentSucceeded}, nil
 			},
-			FindDeploymentPlanFn: func(context.Context, deploykit.OrganizationID, deploykit.DeploymentID) (*deploykit.DeploymentPlan, error) {
+			FindDeploymentPlanFn: func(context.Context, deploykit.OrganizationID, deploykit.AppID, deploykit.DeploymentID) (*deploykit.DeploymentPlan, error) {
 				return &deploykit.DeploymentPlan{Template: &deploykit.Template{}}, nil
 			},
 			CreateDeploymentFn: func(context.Context, deploykit.OrganizationID, deploykit.DeploymentID, *deploykit.Deployment, *deploykit.DeploymentPlan) error {

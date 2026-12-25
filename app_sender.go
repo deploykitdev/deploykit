@@ -106,13 +106,14 @@ func (s *AppSender) ServeSession(ctx context.Context, orgID OrganizationID, id S
 			}
 			err = s.agents.Apps(orgID, id).Apply(ctx, spec)
 		}
-		wait := s.ResendInterval
-		if ctx.Err() == nil {
-			s.setProblem(id, err)
+		if ctx.Err() != nil {
+			return
 		}
+		s.setProblem(id, err)
+		wait := s.ResendInterval
 		if err == nil {
 			retry = s.newBackoff()
-		} else if ctx.Err() == nil {
+		} else {
 			wait = retry.next()
 			s.Logger.Warn("apps not sent to their server", "server", id, "retry", wait, "err", err)
 		}

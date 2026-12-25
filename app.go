@@ -16,7 +16,10 @@ import (
 
 const MaxAppNameLen = 100
 
-const chooseHostPort Text = "Choose a port on the server."
+const (
+	chooseHostPort Text = "Choose a port on the server."
+	enterHost      Text = "Enter the address people open."
+)
 
 type App struct {
 	ID             AppID          `json:"id"`
@@ -126,7 +129,7 @@ func (d AppDomain) scheme() string {
 func (d AppDomain) validateHost(v *Invalid, field string) {
 	switch {
 	case d.Host == "":
-		v.Add(field, FieldRequired, "Enter the address people open.")
+		v.Add(field, FieldRequired, enterHost)
 	case isHostname(d.Host):
 	case d.ThroughProxy():
 		v.Add(field, FieldInvalid, "Use a domain in lower case, such as app.example.com, without https:// or a path.")
@@ -463,7 +466,7 @@ func (p *AppProblem) Message() (Text, Params) {
 		}
 		return "The app didn't get ready in time.", nil
 	case ProblemRefused:
-		return "Docker refused to run the app.", nil
+		return "Docker refused what it was asked to do for the app.", nil
 	case ProblemContainerGone:
 		if p.Container != "" {
 			return "{container}'s container was deleted on the server.", named
@@ -475,6 +478,10 @@ func (p *AppProblem) Message() (Text, Params) {
 		return "The server can't read or save its records of the app.", nil
 	}
 	return "Something went wrong on the server.", nil
+}
+
+func (p *AppProblem) IsOutage() bool {
+	return p != nil && (p.Code == ProblemNoEngine || p.Code == ProblemNoRecord)
 }
 
 type AppProblemCode string

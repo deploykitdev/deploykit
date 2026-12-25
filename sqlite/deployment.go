@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/deploykitdev/deploykit"
@@ -22,14 +23,14 @@ func NewDeploymentService(db *DB, sealer *deploykit.Sealer) *DeploymentService {
 	return &DeploymentService{db: db, sealer: sealer}
 }
 
-func (s *DeploymentService) FindDeploymentByID(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.DeploymentID) (*deploykit.Deployment, error) {
+func (s *DeploymentService) FindDeploymentByID(ctx context.Context, orgID deploykit.OrganizationID, appID deploykit.AppID, id deploykit.DeploymentID) (*deploykit.Deployment, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 
-	return findDeploymentByID(ctx, tx, orgID, id)
+	return findDeploymentByID(ctx, tx, orgID, appID, id)
 }
 
 func (s *DeploymentService) FindDeployments(ctx context.Context, orgID deploykit.OrganizationID, appID deploykit.AppID, filter deploykit.DeploymentFilter) ([]*deploykit.Deployment, int, error) {
@@ -39,17 +40,17 @@ func (s *DeploymentService) FindDeployments(ctx context.Context, orgID deploykit
 	}
 	defer tx.Rollback()
 
-	return findDeployments(ctx, tx, orgID, "app_id = ?", nullID(&appID), filter)
+	return findDeployments(ctx, tx, orgID, appID, filter)
 }
 
-func (s *DeploymentService) FindDeploymentPlan(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.DeploymentID) (*deploykit.DeploymentPlan, error) {
+func (s *DeploymentService) FindDeploymentPlan(ctx context.Context, orgID deploykit.OrganizationID, appID deploykit.AppID, id deploykit.DeploymentID) (*deploykit.DeploymentPlan, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 
-	d, err := findDeploymentByID(ctx, tx, orgID, id)
+	d, err := findDeploymentByID(ctx, tx, orgID, appID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -70,20 +71,12 @@ func (s *DeploymentService) CreateDeployment(ctx context.Context, orgID deployki
 	if app.Want == deploykit.WantRemoved {
 		return errAppRemoved
 	}
-	newest, err := findNewestDeployment(ctx, tx, app)
-	if err != nil {
-		return err
-	}
-	if newest.ID != after {
+	if app.DeploymentID != after {
 		return deploykit.Errorf(deploykit.ECONFLICT, "This app was deployed again meanwhile. Check it and try again.")
 	}
 	if !next.RollbackTo.IsZero() {
-		target, err := findDeploymentByID(ctx, tx, orgID, next.RollbackTo)
-		if err != nil {
+		if _, err := findDeploymentByID(ctx, tx, orgID, app.ID, next.RollbackTo); err != nil {
 			return err
-		}
-		if target.AppID != app.ID {
-			return errDeploymentNotFound
 		}
 	}
 
@@ -185,22 +178,24 @@ func createDeployment(ctx context.Context, tx *Tx, sealer *deploykit.Sealer, app
 	if err := savePlan(ctx, tx, sealer, d.ID, plaintext); err != nil {
 		return err
 	}
-	if err := claimAddresses(ctx, tx, app, d); err != nil {
-		return err
-	}
-	return clearOldPlans(ctx, tx, app)
+	return claimAddresses(ctx, tx, app, d)
 }
 
-func findDeployments(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, where string, arg any, filter deploykit.DeploymentFilter) ([]*deploykit.Deployment, int, error) {
+func findDeployments(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, appID deploykit.AppID, filter deploykit.DeploymentFilter) ([]*deploykit.Deployment, int, error) {
+	where, args := []string{"app_id IN (SELECT id FROM apps WHERE id = ? AND organization_id = ?)"}, []any{nullID(&appID), nullID(&orgID)}
+	if v := filter.ID; v != nil {
+		where, args = append(where, "id = ?"), append(args, nullID(v))
+	}
+
 	rows, err := tx.QueryContext(ctx, `
 		SELECT
 			id, app_id, version, domains, ports, rollback_to, created_by, status, problem, plan_key_id IS NOT NULL,
 			created_at, ended_at, COUNT(*) OVER()
 		FROM deployments
-		WHERE app_id IN (SELECT id FROM apps WHERE organization_id = ?) AND `+where+`
+		WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY number DESC
 		`+formatLimitOffset(filter.Limit, filter.Offset),
-		nullID(&orgID), arg,
+		args...,
 	)
 	if err != nil {
 		return nil, 0, err
@@ -246,19 +241,8 @@ func findDeployments(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID
 	return deployments, n, nil
 }
 
-func findDeploymentByID(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, id deploykit.DeploymentID) (*deploykit.Deployment, error) {
-	deployments, _, err := findDeployments(ctx, tx, orgID, "id = ?", nullID(&id), deploykit.DeploymentFilter{})
-	if err != nil {
-		return nil, err
-	}
-	if len(deployments) == 0 {
-		return nil, errDeploymentNotFound
-	}
-	return deployments[0], nil
-}
-
-func findNewestDeployment(ctx context.Context, tx *Tx, app *deploykit.App) (*deploykit.Deployment, error) {
-	deployments, _, err := findDeployments(ctx, tx, app.OrganizationID, "app_id = ?", nullID(&app.ID), deploykit.DeploymentFilter{Limit: 1})
+func findDeploymentByID(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, appID deploykit.AppID, id deploykit.DeploymentID) (*deploykit.Deployment, error) {
+	deployments, _, err := findDeployments(ctx, tx, orgID, appID, deploykit.DeploymentFilter{ID: &id})
 	if err != nil {
 		return nil, err
 	}
@@ -279,8 +263,8 @@ func supersedeUnfinished(ctx context.Context, tx *Tx, app *deploykit.App) error 
 }
 
 func endDeployment(ctx context.Context, tx *Tx, app *deploykit.App, state *deploykit.AppState) error {
-	d, err := findDeploymentByID(ctx, tx, app.OrganizationID, state.DeploymentID)
-	if deploykit.ErrorCode(err) == deploykit.ENOTFOUND || err == nil && d.AppID != app.ID {
+	d, err := findDeploymentByID(ctx, tx, app.OrganizationID, app.ID, state.DeploymentID)
+	if deploykit.ErrorCode(err) == deploykit.ENOTFOUND {
 		return nil
 	}
 	if err != nil {
@@ -296,6 +280,9 @@ func endDeployment(ctx context.Context, tx *Tx, app *deploykit.App, state *deplo
 		if d.Status != deploykit.DeploymentInProgress && d.Status != deploykit.DeploymentFailed {
 			return nil
 		}
+		if d.Status == deploykit.DeploymentFailed && state.Problem.IsOutage() {
+			return nil
+		}
 		return fail(ctx, tx, d, state.Problem)
 	}
 	return nil
@@ -308,11 +295,7 @@ func succeed(ctx context.Context, tx *Tx, app *deploykit.App, d *deploykit.Deplo
 	`, deploykit.DeploymentSucceeded, (*NullTime)(&tx.now), nullID(&d.ID), nullID(&app.ID)); err != nil {
 		return fmt.Errorf("update deployment: %w", err)
 	}
-	newest, err := findNewestDeployment(ctx, tx, app)
-	if err != nil {
-		return err
-	}
-	if newest.ID == d.ID {
+	if app.DeploymentID == d.ID {
 		if err := releaseOldAddresses(ctx, tx, app, d); err != nil {
 			return err
 		}

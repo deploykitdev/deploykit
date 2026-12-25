@@ -216,16 +216,16 @@ Delete the servers made with this connection first.
   → Delete the servers made with this connection first.
 
 Deployment not found.
-  in: deployer.go, http/app.go, sqlite/deployment.go
+  in: sqlite/deployment.go
   → Deployment not found.
 
 Docker isn't answering on the server.
   in: app.go
   → Docker isn't answering on the server.
 
-Docker refused to run the app.
+Docker refused what it was asked to do for the app.
   in: app.go
-  → Docker refused to run the app.
+  → Docker refused what it was asked to do for the app.
 
 Enter a name.
   in: organization.go, user.go
@@ -276,7 +276,7 @@ Enter how much memory the whole app runs well with, such as 512MB or 2GB.
   → Enter how much memory the whole app runs well with, such as 512MB or 2GB.
 
 Enter the address people open.
-  in: app.go
+  in: app.go, deployer.go
   → Enter the address people open.
 
 Enter the app's version.
@@ -727,6 +727,10 @@ The server can't read or save its records of the app.
   in: app.go
   → The server can't read or save its records of the app.
 
+The server can't read the app's logs now. Check that Docker is running on it.
+  in: ssh/session.go
+  → The server can't read the app's logs now. Check that Docker is running on it.
+
 The server couldn't be told what to run. deploykit keeps trying.
   in: app_sender.go
   → The server couldn't be told what to run. deploykit keeps trying.
@@ -856,7 +860,7 @@ This app is being removed.
   → This app is being removed.
 
 This app was deployed again meanwhile. Check it and try again.
-  in: sqlite/deployment.go
+  in: deployer.go, sqlite/deployment.go
   → This app was deployed again meanwhile. Check it and try again.
 
 This can't change after the app is installed.
@@ -883,13 +887,13 @@ This deploykit can't add servers: it was built without its agent.
   in: ssh/install.go
   → This deploykit can't add servers: it was built without its agent.
 
+This deployment hasn't succeeded, so there is nothing to go back to.
+  in: deployer.go
+  → This deployment hasn't succeeded, so there is nothing to go back to.
+
 This deployment is too old. Its settings are no longer kept.
   in: sqlite/deployment.go
   → This deployment is too old. Its settings are no longer kept.
-
-This deployment never ran, so there is nothing to go back to.
-  in: deployer.go
-  → This deployment never ran, so there is nothing to go back to.
 
 This email address already has an account.
   in: sqlite/user.go
@@ -1005,7 +1009,7 @@ Use a shorter password.
   → Use a shorter password.
 
 Use a time such as 2026-12-22T09:30:00Z.
-  in: http/app.go, http/metric.go
+  in: http/metric.go
   → Use a time such as 2026-12-22T09:30:00Z.
 
 Use an IP address, or a hostname in lower case, without http:// or a port.

@@ -41,10 +41,10 @@ func TestAppService_CreateApp(t *testing.T) {
 		}
 
 		f.mustStoredApp(t, app)
-		if got, err := f.deployments.FindDeploymentByID(t.Context(), f.org.ID, first.ID); err != nil || !reflect.DeepEqual(got, first) {
+		if got, err := f.deployments.FindDeploymentByID(t.Context(), f.org.ID, app.ID, first.ID); err != nil || !reflect.DeepEqual(got, first) {
 			t.Fatalf("found %+v, %v; want %+v", got, err, first)
 		}
-		if got, err := f.deployments.FindDeploymentPlan(t.Context(), f.org.ID, first.ID); err != nil || !reflect.DeepEqual(got, plan) {
+		if got, err := f.deployments.FindDeploymentPlan(t.Context(), f.org.ID, app.ID, first.ID); err != nil || !reflect.DeepEqual(got, plan) {
 			t.Fatalf("plan %+v, %v; want %+v", got, err, plan)
 		}
 	})
@@ -181,8 +181,8 @@ func TestApps_OtherOrganization(t *testing.T) {
 				return err
 			},
 			"ForgetApp":          func() error { return f.apps.ForgetApp(t.Context(), orgID, app.ID) },
-			"FindDeploymentByID": func() error { _, err := f.deployments.FindDeploymentByID(t.Context(), orgID, d.ID); return err },
-			"FindDeploymentPlan": func() error { _, err := f.deployments.FindDeploymentPlan(t.Context(), orgID, d.ID); return err },
+			"FindDeploymentByID": func() error { _, err := f.deployments.FindDeploymentByID(t.Context(), orgID, app.ID, d.ID); return err },
+			"FindDeploymentPlan": func() error { _, err := f.deployments.FindDeploymentPlan(t.Context(), orgID, app.ID, d.ID); return err },
 			"CreateDeployment": func() error {
 				return f.deployments.CreateDeployment(t.Context(), orgID, d.ID, &deploykit.Deployment{AppID: app.ID}, newPlan("2.0"))
 			},
@@ -382,11 +382,29 @@ func TestServerAppService_RecordAppState(t *testing.T) {
 		first := f.mustNewest(t, app)
 		second := f.mustDeploy(t, app, "2.0")
 		f.mustRecord(t, app, first, deploykit.AppRunning, nil)
-		if got := f.mustDeployment(t, first.ID); got.Status != deploykit.DeploymentSucceeded {
-			t.Errorf("first=%s, want succeeded, since the server goes back to it", got.Status)
+		if got := f.mustDeployment(t, first); got.Status != deploykit.DeploymentSucceeded || !got.HasPlan {
+			t.Errorf("first=%+v, want succeeded with its plan, since the server goes back to it", got)
 		}
-		if got := f.mustDeployment(t, second.ID); got.Status != deploykit.DeploymentInProgress {
+		if got := f.mustDeployment(t, second); got.Status != deploykit.DeploymentInProgress {
 			t.Errorf("second=%s, want in progress", got.Status)
+		}
+	})
+
+	t.Run("AnOutageDoesNotReplaceWhyItFailed", func(t *testing.T) {
+		f := newAppFixture(t)
+		app := f.mustApp(t, "A")
+		first := f.mustNewest(t, app)
+		f.mustRecord(t, app, first, deploykit.AppFailed, crash)
+		for _, code := range []deploykit.AppProblemCode{deploykit.ProblemNoEngine, deploykit.ProblemNoRecord} {
+			outage := &deploykit.AppProblem{Code: code}
+			f.mustRecord(t, app, first, deploykit.AppFailed, outage)
+			if got := f.mustDeployment(t, first); !reflect.DeepEqual(got.Problem, crash) {
+				t.Errorf("deployment's problem=%v, want %v", got.Problem, crash)
+			}
+			got, err := f.apps.FindAppByID(t.Context(), f.org.ID, app.ID)
+			if err != nil || !reflect.DeepEqual(got.State.Problem, outage) {
+				t.Errorf("app's state=%+v, %v; want the outage", got.State, err)
+			}
 		}
 	})
 
@@ -396,7 +414,7 @@ func TestServerAppService_RecordAppState(t *testing.T) {
 		first := f.mustNewest(t, app)
 		f.mustDeploy(t, app, "2.0")
 		f.mustRecord(t, app, first, deploykit.AppFailed, crash)
-		if got := f.mustDeployment(t, first.ID); got.Status != deploykit.DeploymentSuperseded {
+		if got := f.mustDeployment(t, first); got.Status != deploykit.DeploymentSuperseded {
 			t.Errorf("first=%s, want superseded", got.Status)
 		}
 	})
@@ -406,7 +424,7 @@ func TestServerAppService_RecordAppState(t *testing.T) {
 		a, b := f.mustApp(t, "A"), f.mustApp(t, "B")
 		ofB := f.mustNewest(t, b)
 		f.mustRecord(t, a, ofB, deploykit.AppRunning, nil)
-		if got := f.mustDeployment(t, ofB.ID); got.Status != deploykit.DeploymentInProgress {
+		if got := f.mustDeployment(t, ofB); got.Status != deploykit.DeploymentInProgress {
 			t.Errorf("B's deployment=%s after a report about A", got.Status)
 		}
 	})
@@ -578,9 +596,9 @@ func (f *appFixture) mustCreateDeployment(tb testing.TB, app *deploykit.App, d *
 	}
 }
 
-func (f *appFixture) mustDeployment(tb testing.TB, id deploykit.DeploymentID) *deploykit.Deployment {
+func (f *appFixture) mustDeployment(tb testing.TB, d *deploykit.Deployment) *deploykit.Deployment {
 	tb.Helper()
-	d, err := f.deployments.FindDeploymentByID(context.Background(), f.org.ID, id)
+	d, err := f.deployments.FindDeploymentByID(context.Background(), f.org.ID, d.AppID, d.ID)
 	if err != nil {
 		tb.Fatal(err)
 	}
