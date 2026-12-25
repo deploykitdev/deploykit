@@ -16,7 +16,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/deploykitdev/deploykit"
@@ -131,24 +133,26 @@ func TestJobRunner_AttachJob(t *testing.T) {
 		if err := r.StartJob(context.Background(), testJobID, []string{"true"}); err != nil {
 			t.Fatal(err)
 		}
-		ended := time.AfterFunc(500*time.Millisecond, func() {
-			os.WriteFile(filepath.Join(dir, testJobID.String(), "log"), []byte("last\n"), 0o600)
-			os.WriteFile(filepath.Join(dir, testJobID.String(), "exit"), []byte("0\n"), 0o600)
-		})
-		defer ended.Stop()
+		synctest.Test(t, func(t *testing.T) {
+			ended := time.AfterFunc(500*time.Millisecond, func() {
+				os.WriteFile(filepath.Join(dir, testJobID.String(), "log"), []byte("last\n"), 0o600)
+				os.WriteFile(filepath.Join(dir, testJobID.String(), "exit"), []byte("0\n"), 0o600)
+			})
+			defer ended.Stop()
 
-		var out bytes.Buffer
-		start := time.Now()
-		st, err := r.AttachJob(context.Background(), testJobID, 0, true, &out)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if st.State != deploykit.JobSucceeded || out.String() != "last\n" {
-			t.Errorf("state=%q output=%q, want succeeded and its last line", st.State, out.String())
-		}
-		if took := time.Since(start); took > 1500*time.Millisecond {
-			t.Errorf("noticed the exit after %v, want it well before systemd is asked again", took)
-		}
+			var out bytes.Buffer
+			start := time.Now()
+			st, err := r.AttachJob(t.Context(), testJobID, 0, true, &out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.State != deploykit.JobSucceeded || out.String() != "last\n" {
+				t.Errorf("state=%q output=%q, want succeeded and its last line", st.State, out.String())
+			}
+			if took := time.Since(start); took > 1500*time.Millisecond {
+				t.Errorf("noticed the exit after %v, want it well before systemd is asked again", took)
+			}
+		})
 		b, err := os.ReadFile(calls)
 		if err != nil {
 			t.Fatal(err)
@@ -273,13 +277,22 @@ func numberedLines(size int) []byte {
 func TestRunJob_EndsWithoutItsBackgroundProcess(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "argv"), []byte(`["sh","-c","echo out; sleep 30 & exit 0"]`), 0o600)
-	start := time.Now()
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	argv, _ := json.Marshal([]string{"sh", "-c", `echo out; sleep 3600 & echo $! > "$1"; exit 0`, "sh", pidFile})
+	os.WriteFile(filepath.Join(dir, "argv"), argv, 0o600)
 	if err := systemd.RunJob(context.Background(), fileMachine(t), dir); err != nil {
 		t.Fatal(err)
 	}
-	if took := time.Since(start); took > 10*time.Second {
-		t.Errorf("waited %v for a process the job left behind", took)
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Errorf("the job's background process ended with it: %v", err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "exit")); string(b) != "0\n" {
 		t.Errorf("exit %q, want 0", b)
