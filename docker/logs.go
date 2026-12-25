@@ -26,7 +26,8 @@ func (e *Engine) ReadLogs(ctx context.Context, c *deploykit.Container, filter de
 		options.Since = filter.After.UTC().Format(time.RFC3339Nano)
 	}
 	stream, err := e.docker.ContainerLogs(ctx, c.ID, options)
-	if errdefs.IsNotFound(err) {
+	beingDeleted := errdefs.IsConflict(err)
+	if beingDeleted || errdefs.IsNotFound(err) {
 		return nil
 	}
 	if err != nil {
