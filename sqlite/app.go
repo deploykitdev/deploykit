@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -112,22 +113,25 @@ func (s *ServerAppService) FindServerSpec(ctx context.Context, orgID deploykit.O
 	}
 	defer tx.Rollback()
 
-	if _, err := findServerByID(ctx, tx, orgID, serverID); err != nil {
+	server, err := findServerByID(ctx, tx, orgID, serverID)
+	if err != nil {
 		return nil, err
 	}
 	apps, _, err := findApps(ctx, tx, orgID, deploykit.AppFilter{ServerID: &serverID})
 	if err != nil {
 		return nil, err
 	}
-	spec := &deploykit.ServerSpec{}
+	spec := &deploykit.ServerSpec{Baseline: deploykit.NewBaseline(server)}
+	var unreadable []error
 	for _, app := range apps {
 		appSpec, err := findAppSpec(ctx, tx, s.sealer, app)
 		if err != nil {
-			return nil, fmt.Errorf("app %s: %w", app.ID, err)
+			unreadable = append(unreadable, fmt.Errorf("app %s: %w", app.ID, err))
+			continue
 		}
 		spec.Apps = append(spec.Apps, appSpec)
 	}
-	return spec, nil
+	return spec, errors.Join(unreadable...)
 }
 
 func (s *ServerAppService) RecordAppState(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID, state *deploykit.AppState) error {

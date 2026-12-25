@@ -143,6 +143,20 @@ export type Carrier = "direct" | "ssh" | "listen";
 
 export type CarrierStatus = { carrier: Carrier; available: boolean; problem?: Problem };
 
+export type BaselineItem = "docker" | "security_updates" | "time_sync";
+
+export type BaselineState = "ok" | "fixing" | "waiting" | "failed" | "not_needed" | "unsupported";
+
+export type BaselineReport = {
+  item: BaselineItem;
+  want: "on" | "off";
+  state: BaselineState;
+  since: string;
+  problem?: { code: string; message: string };
+  output?: string;
+  nextAttemptAt?: string;
+};
+
 export type Server = {
   id: string;
   organizationId: string;
@@ -163,6 +177,8 @@ export type Server = {
   failedAgentVersion?: string;
   carriers?: CarrierStatus[];
   joinExpiresAt?: string;
+  securityUpdates: boolean;
+  baseline?: BaselineReport[];
   problem?: Problem; // why it failed, only while failed
   attempts: number; // tries at the current status that failed and will be retried
   nextAttemptAt?: string;
@@ -173,9 +189,9 @@ export type Server = {
 /** ServerList is oldest first. */
 export type ServerList = { servers: Server[]; n: number };
 
-export type NewServer = { connectionId: string; name: string; region: string; size: string };
+export type NewServer = { connectionId: string; name: string; region: string; size: string; securityUpdates: boolean };
 
-export type NewBroughtServer = { name: string; address?: string; sshPort?: number; listenPort?: number };
+export type NewBroughtServer = { name: string; address?: string; sshPort?: number; listenPort?: number; securityUpdates: boolean };
 
 export type AgentInstall = {
   join: string;
@@ -228,7 +244,7 @@ export type OpenPort = { port: number; address?: string; process?: string };
 export type Upkeep = {
   rebootNeeded: boolean;
   rebootPackages: string[];
-  updates: { checkedAt?: string; securityAutomatic: boolean; packages: PackageUpgrade[] } | null;
+  updates: { checkedAt?: string; packages: PackageUpgrade[] } | null;
   sshLogins: SSHLogin[] | null;
   ports: OpenPort[] | null;
 };
@@ -500,6 +516,7 @@ export const api = {
   server: (organizationId: string, id: string) => request<Server>("GET", serverPath(organizationId, id)),
   createServer: (organizationId: string, server: NewServer) => request<Server>("POST", `${organizationPath(organizationId)}/servers`, server),
   bringServer: (organizationId: string, server: NewBroughtServer) => request<InstallingServer>("POST", `${organizationPath(organizationId)}/servers`, server),
+  updateServer: (organizationId: string, id: string, update: { securityUpdates: boolean }) => request<Server>("PATCH", serverPath(organizationId, id), update),
   reissueJoin: (organizationId: string, id: string) => request<InstallingServer>("POST", `${serverPath(organizationId, id)}/join`),
   upgradeAgent: (organizationId: string, id: string) => request<void>("POST", `${serverPath(organizationId, id)}/upgrade`),
   agent: (organizationId: string, id: string) => request<AgentInfo>("GET", `${serverPath(organizationId, id)}/agent`),

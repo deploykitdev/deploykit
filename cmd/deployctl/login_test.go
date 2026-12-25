@@ -39,6 +39,7 @@ type fakeDeploykit struct {
 	organizations *sqlite.OrganizationService
 	connections   *sqlite.ConnectionService
 	servers       *sqlite.ServerService
+	baselines     *sqlite.ServerAppService
 	clouds        *deploykit.Clouds
 	cloud         *mock.ServerCloud
 	agents        *mock.AgentService

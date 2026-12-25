@@ -53,6 +53,7 @@ func TestOrganizationRoutes_Access(t *testing.T) {
 		{http.MethodGet, base + "/servers", "", ""},
 		{http.MethodPost, base + "/servers", newServer, "Only owners and admins can make and delete servers."},
 		{http.MethodGet, server, "", ""},
+		{http.MethodPatch, server, `{"securityUpdates":false}`, "Only owners and admins can change a server's settings."},
 		{http.MethodDelete, server, "", "Only owners and admins can make and delete servers."},
 		{http.MethodPost, server + "/forget", "", "Only owners and admins can make and delete servers."},
 		{http.MethodPost, server + "/join", "", "Only owners and admins can install and upgrade agents."},

@@ -9,7 +9,8 @@ import { BranchIcon, SearchIcon, ServerIcon, SSHKeyIcon } from "../components/ic
 import { Input } from "../components/Input";
 import { Radio, RadioGroup } from "../components/RadioGroup";
 import { Select, type SelectOption } from "../components/Select";
-import { Switch } from "../components/Switch";
+import { StatusLabel } from "../components/StatusLabel";
+import { Switch, SwitchControl } from "../components/Switch";
 import { Textarea } from "../components/Textarea";
 import { Token } from "../components/Token";
 import { Section, Specimen } from "./Specimen";
@@ -311,6 +312,20 @@ export default function FormsPage() {
             <Switch label="Deploy on push" hint="Connect a repository first." disabled className="max-w-64" />
             <Switch label="Live tail" defaultChecked disabled />
           </div>
+        </Specimen>
+        <Specimen name="At the end of a row" caption="after the state it is still getting to, if any">
+          <Card className="w-[400px]">
+            <div className="flex min-h-14 items-center gap-3 px-5 py-2.5">
+              <div className="min-w-0 flex-1">
+                <p id="row-switch" className="text-ui font-medium">
+                  Automatic security updates
+                </p>
+                <p className="mt-0.5 text-xs text-muted">The server installs them on its own, every day.</p>
+              </div>
+              <StatusLabel kind="running">Turning on</StatusLabel>
+              <SwitchControl aria-labelledby="row-switch" defaultChecked />
+            </div>
+          </Card>
         </Specimen>
       </Section>
 

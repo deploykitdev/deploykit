@@ -37,6 +37,7 @@ func (d *fakeDeploykit) useServers(tb testing.TB, db *sqlite.DB) {
 	d.organizations = sqlite.NewOrganizationService(db)
 	d.connections = sqlite.NewConnectionService(db, sealer)
 	d.servers = sqlite.NewServerService(db)
+	d.baselines = sqlite.NewServerAppService(db, nil)
 	d.cloud = &mock.ServerCloud{
 		VerifyFn: func(context.Context) error { return nil },
 		ServerOptionsFn: func(context.Context) (*deploykit.ServerOptions, error) {
@@ -84,7 +85,7 @@ func (d *fakeDeploykit) useServers(tb testing.TB, db *sqlite.DB) {
 		},
 		ConnectFn: func(deploykit.Credentials) deploykit.Cloud { return d.cloud },
 	}
-	d.clouds = deploykit.NewClouds(deploykit.NewProviders(provider), d.connections, d.servers, d.agents)
+	d.clouds = deploykit.NewClouds(deploykit.NewProviders(provider), d.connections, d.servers, d.agents, deploykit.NewServerSender(nil, nil))
 	d.clouds.PollInterval = 10 * time.Millisecond
 	if err := d.clouds.Open(); err != nil {
 		tb.Fatal(err)
@@ -368,6 +369,20 @@ func TestServerAdd(t *testing.T) {
 		}
 	})
 
+	t.Run("SkipSecurityUpdates", func(t *testing.T) {
+		t.Parallel()
+		d, org, c := startWithServers(t)
+		for _, args := range [][]string{{"with"}, {"without", "--skip-security-updates"}} {
+			if _, err := c.run(t, append([]string{"server", "add", "--no-wait"}, args...)...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		servers, _, err := d.servers.FindServers(t.Context(), org.ID, deploykit.ServerFilter{})
+		if err != nil || len(servers) != 2 || !servers[0].SecurityUpdates || servers[1].SecurityUpdates {
+			t.Fatalf("servers=%+v err=%v", servers, err)
+		}
+	})
+
 	t.Run("ErrWrongValues", func(t *testing.T) {
 		t.Parallel()
 		_, _, c := startWithServers(t)
@@ -376,6 +391,52 @@ func TestServerAdd(t *testing.T) {
 		c.mustFail(t, `Invalid value "ssh" for --ssh-port: use a number`, "server", "add", "nas", "--ssh-port", "ssh")
 		c.mustFail(t, "Give the server's too, with --address", "server", "add", "nas", "--ssh-port", "2222")
 	})
+}
+
+func TestServerShow_Baseline(t *testing.T) {
+	t.Parallel()
+	const on, off = deploykit.BaselineOn, deploykit.BaselineOff
+	d, org, c := startWithServers(t)
+	s := d.mustServer(t, org, &deploykit.Server{Name: "nas", Status: deploykit.ServerRunning})
+	d.mustJoin(t, s.ID, "0.5.0")
+	d.agents.InfoFn = func(context.Context, deploykit.OrganizationID, deploykit.ServerID) (*deploykit.AgentInfo, error) {
+		return &deploykit.AgentInfo{OS: "Debian 13", Arch: "amd64"}, nil
+	}
+	dockerFailed := &deploykit.BaselineReport{Item: deploykit.BaselineDocker, Want: on, State: deploykit.BaselineFailed, Problem: deploykit.BaselineNoSpace, Output: "E: full\x1b[31m"}
+	updates := func(want deploykit.BaselineWant, state deploykit.BaselineState) *deploykit.BaselineReport {
+		return &deploykit.BaselineReport{Item: deploykit.BaselineSecurityUpdates, Want: want, State: state, Problem: map[bool]deploykit.BaselineProblem{true: deploykit.BaselineConfigFailed}[state == deploykit.BaselineFailed]}
+	}
+	for _, tt := range []struct {
+		name    string
+		setting deploykit.BaselineWant
+		reports []*deploykit.BaselineReport
+		status  string
+		want    string
+		not     string
+	}{
+		{"AllRight", on, []*deploykit.BaselineReport{updates(on, deploykit.BaselineOK)}, "✓ nas  Ready", "Updates  security updates install by themselves\n", "couldn't"},
+		{"Off", off, []*deploykit.BaselineReport{updates(off, deploykit.BaselineOK)}, "✓ nas  Ready", "Updates  security updates are up to you\n", "couldn't"},
+		{"DockerFailed", on, []*deploykit.BaselineReport{dockerFailed}, "! nas  Needs attention", "! Deploykit couldn't keep Docker running. The server's disk is full, and it keeps trying\nE: full\n", "Updates"},
+		{"DockerFixing", on, []*deploykit.BaselineReport{{Item: deploykit.BaselineDocker, Want: on, State: deploykit.BaselineFixing}}, "✓ nas  Ready", "Docker  being set up\n", "couldn't"},
+		{"NotTurnedOffYet", off, []*deploykit.BaselineReport{updates(on, deploykit.BaselineOK)}, "✓ nas  Ready", "Updates  automatic security updates aren't off yet\n", "couldn't"},
+		{"NotTurnedOnYet", on, []*deploykit.BaselineReport{updates(off, deploykit.BaselineOK)}, "✓ nas  Ready", "Updates  security updates aren't automatic yet\n", "couldn't"},
+		{"FailureFromBeforeTheChange", off, []*deploykit.BaselineReport{updates(on, deploykit.BaselineFailed)}, "✓ nas  Ready", "Updates  automatic security updates aren't off yet\n", "couldn't"},
+		{"NotTurnedOff", off, []*deploykit.BaselineReport{updates(off, deploykit.BaselineFailed)}, "! nas  Needs attention", "! Deploykit couldn't turn automatic security updates off.", "up to you"},
+		{"Unsupported", on, []*deploykit.BaselineReport{updates(on, deploykit.BaselineUnsupported)}, "✓ nas  Ready", "Updates  security updates can't be automatic on this system\n", "couldn't"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := d.servers.UpdateServer(t.Context(), org.ID, s.ID, deploykit.ServerUpdate{SecurityUpdates: new(tt.setting == on)}); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.baselines.RecordBaseline(t.Context(), org.ID, s.ID, tt.reports); err != nil {
+				t.Fatal(err)
+			}
+			out, err := c.run(t, "server", "show", "nas")
+			if err != nil || !strings.HasPrefix(out, tt.status+"\n") || !strings.Contains(out, tt.want) || strings.Contains(out, tt.not) {
+				t.Errorf("err=%v\n%s", err, out)
+			}
+		})
+	}
 }
 
 func TestServerShow(t *testing.T) {

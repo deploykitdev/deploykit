@@ -70,12 +70,10 @@ linux-image-7.0.0-56-generic:
      7.0.0-56.56 500
         500 http://archive.ubuntu.com/ubuntu resolute-updates/main arm64 Packages
 `
-	aptConfig = `APT::Periodic::Update-Package-Lists "1";
-APT::Periodic::Unattended-Upgrade "1";
-Unattended-Upgrade::Allowed-Origins:: "${distro_id}:${distro_codename}-security";
-`
 	sshdConfig = "port 22\npermitrootlogin prohibit-password\npubkeyauthentication yes\npasswordauthentication yes\nkbdinteractiveauthentication no\nauthorizedkeysfile .ssh/authorized_keys /etc/ssh/keys/%u\n"
 )
+
+const noTimeout = time.Hour
 
 type upkeepServer struct {
 	t    *testing.T
@@ -87,12 +85,10 @@ type upkeepServer struct {
 func newUpkeepServer(t *testing.T, changed map[string]string) *upkeepServer {
 	t.Helper()
 	scripts := map[string]string{
-		"apt-get":            heredoc(simulatedUpgrade),
-		"apt-cache":          heredoc(policy),
-		"apt-config":         heredoc(aptConfig),
-		"unattended-upgrade": "",
-		"sshd":               heredoc(sshdConfig),
-		"systemctl":          "",
+		"apt-get":   heredoc(simulatedUpgrade),
+		"apt-cache": heredoc(policy),
+		"sshd":      heredoc(sshdConfig),
+		"systemctl": "",
 	}
 	for name, script := range changed {
 		scripts[name] = script
@@ -101,10 +97,10 @@ func newUpkeepServer(t *testing.T, changed map[string]string) *upkeepServer {
 	for name, script := range scripts {
 		scripttest.MustWrite(t, filepath.Join(bin, name), "#!/bin/sh\n"+script)
 	}
-	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	scripttest.SetPath(t, bin, "cat", "dirname")
 
 	s := &upkeepServer{t: t, root: t.TempDir(), m: linux.NewMachine()}
-	s.m.Root = s.root
+	s.m.Root, s.m.ReadTimeout = s.root, noTimeout
 	s.m.Logger = slog.New(slog.NewTextHandler(&s.log, nil))
 	s.write("etc/passwd", "root:x:0:0:root:/root:/bin/bash\nsync:x:4:65534:sync:/bin:/bin/sync\nwww-data:x:33:33::/var/www:/usr/sbin/nologin\njo:x:1000:1000:Jo:/home/jo:/bin/bash\nana:x:1001:1001::/home/ana:/bin/zsh\n")
 	s.write("etc/shadow", "root:$y$hash:1::::::\nsync:*:1::::::\nwww-data:*:1::::::\njo:$y$hash:1::::::\nana:!$y$hash:1::::::\n")
@@ -199,35 +195,6 @@ func TestMachine_Upkeep_Updates(t *testing.T) {
 		s.setTime("var/lib/apt/periodic/update-success-stamp", succeeded)
 		if got := s.read().Updates.CheckedAt; !got.Equal(succeeded) {
 			t.Fatalf("checked at %s, want %s, the last success", got, succeeded)
-		}
-	})
-
-	t.Run("SecurityAutomatic", func(t *testing.T) {
-		for name, tt := range map[string]struct {
-			config string
-			want   bool
-		}{
-			"Ubuntu":           {aptConfig, true},
-			"Debian":           {"APT::Periodic::Unattended-Upgrade \"1\";\nUnattended-Upgrade::Origins-Pattern:: \"origin=Debian,codename=${distro_codename}-security,label=Debian-Security\";\n", true},
-			"TurnedOff":        {strings.Replace(aptConfig, `Unattended-Upgrade "1"`, `Unattended-Upgrade "0"`, 1), false},
-			"NotSet":           {"", false},
-			"PeriodicOff":      {aptConfig + "APT::Periodic::Enable \"0\";\n", false},
-			"PeriodicOn":       {aptConfig + "APT::Periodic::Enable \"1\";\n", true},
-			"NoSecurityOrigin": {strings.Replace(aptConfig, "-security", "-updates", 1), false},
-		} {
-			t.Run(name, func(t *testing.T) {
-				s := newUpkeepServer(t, map[string]string{"apt-config": heredoc(tt.config)})
-				if got := s.read().Updates.SecurityAutomatic; got != tt.want {
-					t.Fatalf("got %t, want %t", got, tt.want)
-				}
-			})
-		}
-	})
-
-	t.Run("SecurityNotAutomaticWithItsTimerOff", func(t *testing.T) {
-		s := newUpkeepServer(t, map[string]string{"systemctl": "echo disabled; exit 1"})
-		if s.read().Updates.SecurityAutomatic {
-			t.Fatal("nothing starts the upgrade, yet it is said to run by itself")
 		}
 	})
 

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -45,6 +46,14 @@ func (r *serverApps) Apply(ctx context.Context, spec *deploykit.ServerSpec) erro
 	if err := spec.Validate(); err != nil {
 		return err
 	}
+	err := r.apply(ctx, spec)
+	if spec.Baseline != nil && errors.Is(err, errAgentTooOld) {
+		return r.apply(ctx, &deploykit.ServerSpec{Apps: spec.Apps})
+	}
+	return err
+}
+
+func (r *serverApps) apply(ctx context.Context, spec *deploykit.ServerSpec) error {
 	b, err := json.Marshal(spec)
 	if err != nil {
 		return err
@@ -88,7 +97,11 @@ func (a *Agent) applySpec(ctx context.Context, body io.Reader) error {
 	if err != nil {
 		return &opError{Code: codeSpecNotUnderstood, Message: err.Error()}
 	}
-	return a.apps.Apply(ctx, &spec)
+	var baselineErr error
+	if spec.Baseline != nil {
+		baselineErr = a.baseline.ApplyBaseline(spec.Baseline)
+	}
+	return errors.Join(a.apps.Apply(ctx, &spec), baselineErr)
 }
 
 func (a *Agent) sendAppStates(ctx context.Context, ch ssh.Channel) error {

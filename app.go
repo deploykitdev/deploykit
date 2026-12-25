@@ -197,6 +197,8 @@ type ServerAppService interface {
 	FindServerSpec(ctx context.Context, orgID OrganizationID, serverID ServerID) (*ServerSpec, error)
 
 	RecordAppState(ctx context.Context, orgID OrganizationID, serverID ServerID, state *AppState) error
+
+	RecordBaseline(ctx context.Context, orgID OrganizationID, serverID ServerID, reports []*BaselineReport) error
 }
 
 type AppRunner interface {
@@ -210,7 +212,8 @@ type AppRunner interface {
 }
 
 type ServerSpec struct {
-	Apps []*AppSpec `json:"apps"`
+	Baseline Baseline   `json:"baseline,omitempty"`
+	Apps     []*AppSpec `json:"apps"`
 }
 
 func (s *ServerSpec) UnmarshalJSON(b []byte) error {

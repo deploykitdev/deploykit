@@ -39,6 +39,9 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "deploykit-agent:", err)
+		if code, ok := deploykit.BaselineExitCode(err); ok {
+			os.Exit(code)
+		}
 		os.Exit(1)
 	}
 }
@@ -50,17 +53,19 @@ func run(
 	stdin io.Reader,
 	stdout, stderr io.Writer,
 ) error {
-	const usage = "usage: deploykit-agent run | setup <join> | connect --stdio | job-run <dir> | install-updates | version"
+	const usage = "usage: deploykit-agent run | setup <join> | connect --stdio | job-run <dir> | install-updates | fix-baseline <item> <want> | version"
 	if len(args) < 2 {
 		return errors.New(usage)
 	}
 	paths, state, kept := ssh.DefaultPaths(), stateDir, keptOnUninstallDir
 	if root := getenv("DEPLOYKIT_AGENT_ROOT"); root != "" {
-		for _, p := range []*string{&paths.Config, &paths.Key, &paths.AuthorizedKeys, &paths.RootAuthorizedKeys, &paths.SSHCarrier, &paths.Bridge, &paths.Bin, &paths.Metrics, &paths.AppSpecs, &state, &kept} {
+		for _, p := range []*string{&paths.Config, &paths.Key, &paths.AuthorizedKeys, &paths.RootAuthorizedKeys, &paths.SSHCarrier, &paths.Bridge, &paths.Bin, &paths.Metrics, &paths.AppSpecs, &paths.Baseline, &paths.BaselineFixes, &state, &kept} {
 			*p = filepath.Join(root, *p)
 		}
 	}
+	engine := docker.NewEngine(cmp.Or(getenv("DOCKER_HOST"), docker.DefaultHost), filepath.Join(kept, "files"))
 	machine := linux.NewMachine()
+	machine.DockerVersion = engine.Version
 	switch args[1] {
 	case "version":
 		fmt.Fprintln(stdout, version)
@@ -69,7 +74,7 @@ func run(
 		if len(args) != 3 {
 			return errors.New("usage: deploykit-agent setup <join>")
 		}
-		return ssh.NewAgent(paths, version, machine, nil, nil, nil, nil).Setup(ctx, args[2])
+		return ssh.NewAgent(paths, version, machine, nil, nil, nil, nil, nil).Setup(ctx, args[2])
 	case "connect":
 		// sshd runs this for the deploykit user whatever it asked for; it
 		// only ever bridges stdio to the agent.
@@ -85,6 +90,11 @@ func run(
 		return systemd.RunJob(ctx, machine, args[2])
 	case ssh.InstallUpdatesCommand:
 		return machine.InstallUpdates(ctx, stdout, stderr)
+	case deploykit.FixBaselineCommand:
+		if len(args) != 4 {
+			return errors.New("usage: deploykit-agent fix-baseline <item> <want>")
+		}
+		return machine.FixBaseline(ctx, deploykit.BaselineItem(args[2]), deploykit.BaselineWant(args[3]), stdout)
 	case "run":
 		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -99,18 +109,22 @@ func run(
 			return fmt.Errorf("open metrics: %w", err)
 		}
 		defer metrics.Close()
-		engine := docker.NewEngine(cmp.Or(getenv("DOCKER_HOST"), docker.DefaultHost), filepath.Join(kept, "files"))
 		if err := engine.Open(); err != nil {
 			return err
 		}
 		defer engine.Close()
-		machine.DockerVersion = engine.Version
 		apps := deploykit.NewReconciler(engine, linux.NewAppRecordStore(filepath.Join(kept, "records")), linux.NewAppSpecStore(paths.AppSpecs))
 		apps.Logger = logger
 		if err := apps.Open(); err != nil {
 			return err
 		}
-		agent := ssh.NewAgent(paths, version, machine, jobs, updater, metrics, apps)
+		baseline := deploykit.NewBaselineKeeper(machine, systemd.NewJobRunner(machine, paths.BaselineFixes, paths.Bin), linux.NewBaselineStore(paths.Baseline), paths.Bin)
+		baseline.Logger = logger
+		if err := baseline.Open(); err != nil {
+			return err
+		}
+		defer baseline.Close()
+		agent := ssh.NewAgent(paths, version, machine, jobs, updater, metrics, apps, baseline)
 		agent.Logger = logger
 		defer closeWithin(reconcilerCloseTimeout, apps.Close)
 		return agent.Run(ctx)

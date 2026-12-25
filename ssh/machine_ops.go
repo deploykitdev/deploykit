@@ -205,13 +205,15 @@ func (a *Agent) do(ctx context.Context, ch ssh.Channel, req request) (any, error
 	case opUpkeep:
 		return nil, a.sendUpkeep(ctx, smallPackets{ch})
 	case opUpdatesCheck:
-		return nil, a.checkNoAppMidTask(ctx)
+		return nil, a.checkCanInstallUpdates(ctx)
 	case opReboot:
 		return nil, a.reboot(ctx)
 	case opAppsApply:
 		return nil, a.applySpec(ctx, ch)
 	case opAppsWatch:
 		return nil, a.sendAppStates(ctx, ch)
+	case opBaselineWatch:
+		return nil, a.sendBaseline(ctx, smallPackets{ch})
 	case opAppsLogs:
 		var args logsArgs
 		if err := decode(req.Args, &args); err != nil {

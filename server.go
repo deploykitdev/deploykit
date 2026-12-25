@@ -43,6 +43,9 @@ type Server struct {
 
 	Carriers []CarrierStatus `json:"carriers,omitempty"`
 
+	SecurityUpdates bool              `json:"securityUpdates"`
+	Baseline        []*BaselineReport `json:"-"`
+
 	AgentKey string `json:"-"`
 
 	AgentPins []string `json:"-"`
@@ -191,6 +194,10 @@ type ServerFilter struct {
 	Limit  int `json:"limit"`
 }
 
+type ServerChange struct {
+	SecurityUpdates *bool `json:"securityUpdates"`
+}
+
 type ServerUpdate struct {
 	// IfStatus, if set, makes the update happen only while the server's
 	// status is this one, so a change made meanwhile, such as a request
@@ -220,6 +227,7 @@ type ServerUpdate struct {
 	Carriers           *[]CarrierStatus
 	AgentPins          *[]string
 	SSHHostKey         *string
+	SecurityUpdates    *bool
 }
 
 type ServerAgentService interface {

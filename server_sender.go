@@ -3,12 +3,14 @@ package deploykit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 )
 
-type AppSender struct {
+type ServerSender struct {
 	agents AgentService
 	apps   ServerAppService
 
@@ -34,8 +36,8 @@ func (l *serverLine) forgetChanges() {
 	}
 }
 
-func NewAppSender(agents AgentService, apps ServerAppService) *AppSender {
-	return &AppSender{
+func NewServerSender(agents AgentService, apps ServerAppService) *ServerSender {
+	return &ServerSender{
 		agents:         agents,
 		apps:           apps,
 		RetryDelay:     5 * time.Second,
@@ -46,7 +48,7 @@ func NewAppSender(agents AgentService, apps ServerAppService) *AppSender {
 	}
 }
 
-func (s *AppSender) line(id ServerID) *serverLine {
+func (s *ServerSender) line(id ServerID) *serverLine {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.lines[id] == nil {
@@ -55,20 +57,20 @@ func (s *AppSender) line(id ServerID) *serverLine {
 	return s.lines[id]
 }
 
-func (s *AppSender) Wake(id ServerID) {
+func (s *ServerSender) Wake(id ServerID) {
 	select {
 	case s.line(id).changed <- struct{}{}:
 	default:
 	}
 }
 
-func (s *AppSender) Problem(id ServerID) *Error {
+func (s *ServerSender) Problem(id ServerID) *Error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.problems[id]
 }
 
-func (s *AppSender) setProblem(id ServerID, err error) {
+func (s *ServerSender) setProblem(id ServerID, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err == nil {
@@ -82,7 +84,7 @@ func (s *AppSender) setProblem(id ServerID, err error) {
 	s.problems[id] = refused
 }
 
-func (s *AppSender) ServeSession(ctx context.Context, orgID OrganizationID, id ServerID) {
+func (s *ServerSender) ServeSession(ctx context.Context, orgID OrganizationID, id ServerID) {
 	line := s.line(id)
 	select {
 	case line.serving <- struct{}{}:
@@ -95,16 +97,18 @@ func (s *AppSender) ServeSession(ctx context.Context, orgID OrganizationID, id S
 	var watch sync.WaitGroup
 	defer watch.Wait()
 
-	watching := false
+	watch.Go(func() { s.watch(ctx, id, "baseline", s.watchBaseline(orgID, id)) })
+
+	watchingApps := false
 	retry := s.newBackoff()
 	for ctx.Err() == nil {
 		spec, err := s.apps.FindServerSpec(ctx, orgID, id)
-		if err == nil && len(spec.Apps) > 0 {
-			if !watching {
-				watching = true
-				watch.Go(func() { s.watch(ctx, orgID, id) })
+		if spec != nil {
+			if !watchingApps && len(spec.Apps) > 0 {
+				watchingApps = true
+				watch.Go(func() { s.watch(ctx, id, "apps", s.watchApps(orgID, id)) })
 			}
-			err = s.agents.Apps(orgID, id).Apply(ctx, spec)
+			err = errors.Join(err, s.agents.Apps(orgID, id).Apply(ctx, spec))
 		}
 		if ctx.Err() != nil {
 			return
@@ -115,7 +119,7 @@ func (s *AppSender) ServeSession(ctx context.Context, orgID OrganizationID, id S
 			retry = s.newBackoff()
 		} else {
 			wait = retry.next()
-			s.Logger.Warn("apps not sent to their server", "server", id, "retry", wait, "err", err)
+			s.Logger.Warn("a server not told all it should run", "server", id, "retry", wait, "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -126,28 +130,58 @@ func (s *AppSender) ServeSession(ctx context.Context, orgID OrganizationID, id S
 	}
 }
 
-func (s *AppSender) watch(ctx context.Context, orgID OrganizationID, id ServerID) {
+type watchFunc func(ctx context.Context, worked func()) error
+
+func (s *ServerSender) watch(ctx context.Context, id ServerID, what string, watch watchFunc) {
 	retry := s.newBackoff()
+	logged := ""
 	for ctx.Err() == nil {
-		err := s.agents.Apps(orgID, id).WatchApps(ctx, func(states []*AppState) error {
-			for _, state := range states {
-				if err := s.record(ctx, orgID, id, state); err != nil {
-					return err
-				}
-				retry = s.newBackoff()
-			}
-			return nil
-		})
+		err := watch(ctx, func() { retry = s.newBackoff() })
 		if ctx.Err() != nil {
 			return
 		}
 		wait := retry.next()
-		s.Logger.Warn("a server's apps aren't watched", "server", id, "retry", wait, "err", err)
+		if said := fmt.Sprint(err); said != logged {
+			s.Logger.Warn("a server isn't watched", "server", id, "what", what, "retry", wait, "err", err)
+			logged = said
+		}
 		pause(ctx, wait)
 	}
 }
 
-func (s *AppSender) record(ctx context.Context, orgID OrganizationID, id ServerID, state *AppState) error {
+func (s *ServerSender) watchApps(orgID OrganizationID, id ServerID) watchFunc {
+	return func(ctx context.Context, worked func()) error {
+		return s.agents.Apps(orgID, id).WatchApps(ctx, func(states []*AppState) error {
+			for _, state := range states {
+				if err := s.record(ctx, orgID, id, state); err != nil {
+					return err
+				}
+				worked()
+			}
+			return nil
+		})
+	}
+}
+
+func (s *ServerSender) watchBaseline(orgID OrganizationID, id ServerID) watchFunc {
+	return func(ctx context.Context, worked func()) error {
+		return s.agents.WatchBaseline(ctx, orgID, id, func(reports []*BaselineReport) error {
+			if err := s.apps.RecordBaseline(ctx, orgID, id, understoodReports(reports)); err != nil {
+				return err
+			}
+			worked()
+			return nil
+		})
+	}
+}
+
+func understoodReports(reports []*BaselineReport) []*BaselineReport {
+	return slices.DeleteFunc(reports, func(r *BaselineReport) bool {
+		return r == nil || !r.Item.Valid() || !r.Want.Valid() || !r.State.Valid()
+	})
+}
+
+func (s *ServerSender) record(ctx context.Context, orgID OrganizationID, id ServerID, state *AppState) error {
 	err := s.apps.RecordAppState(ctx, orgID, id, state)
 	if ErrorCode(err) != ENOTFOUND {
 		return err
@@ -158,7 +192,7 @@ func (s *AppSender) record(ctx context.Context, orgID OrganizationID, id ServerI
 	return nil
 }
 
-func (s *AppSender) newBackoff() *backoff {
+func (s *ServerSender) newBackoff() *backoff {
 	return &backoff{delay: s.RetryDelay, most: s.ResendInterval}
 }
 

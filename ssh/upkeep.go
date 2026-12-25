@@ -117,8 +117,15 @@ func (a *Agent) checkNoAppMidTask(ctx context.Context) error {
 	return err
 }
 
+func (a *Agent) checkCanInstallUpdates(ctx context.Context) error {
+	if err := a.checkNotFixing(); err != nil {
+		return err
+	}
+	return a.checkNoAppMidTask(ctx)
+}
+
 func (a *Agent) reboot(ctx context.Context) error {
-	if err := a.checkNoAppMidTask(ctx); err != nil {
+	if err := a.checkCanInstallUpdates(ctx); err != nil {
 		return err
 	}
 	err := a.machine.Reboot(ctx)

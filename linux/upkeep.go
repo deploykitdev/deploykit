@@ -13,18 +13,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/deploykitdev/deploykit"
 )
 
-const (
-	upkeepTimeout = 30 * time.Second
-	rebootDelay   = "2s"
-)
+const rebootDelay = "2s"
 
 func (m *Machine) Upkeep(ctx context.Context) *deploykit.Upkeep {
-	ctx, cancel := context.WithTimeout(ctx, upkeepTimeout)
+	ctx, cancel := context.WithTimeout(ctx, m.ReadTimeout)
 	defer cancel()
 
 	u := &deploykit.Upkeep{}
@@ -63,7 +59,7 @@ func (m *Machine) rebootNeeded() (bool, []string, error) {
 var errInstallingPackages = deploykit.Errorf(deploykit.ECONFLICT, "The server is installing packages.")
 
 func (m *Machine) Reboot(ctx context.Context) error {
-	if busy, err := isLocked(m.path("/var/lib/dpkg/lock-frontend")); err != nil {
+	if busy, err := isLocked(m.path(dpkgFrontendLock)); err != nil {
 		return err
 	} else if busy {
 		return errInstallingPackages

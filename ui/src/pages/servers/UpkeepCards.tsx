@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import type { Job, OpenPort, SSHKey, SSHLogin, Upkeep } from "../../api";
+import type { AgentRelease, Job, OpenPort, Server, SSHKey, SSHLogin, Upkeep } from "../../api";
 import { Alert } from "../../components/Alert";
 import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
@@ -14,6 +14,8 @@ import { StatusLabel } from "../../components/StatusLabel";
 import { Time } from "../../components/Time";
 import { formatWhen } from "../../format";
 import { t } from "../../lang";
+import { baselineFailures } from "./baseline";
+import { BaselineCard } from "./BaselineCard";
 import { listsAreOld, logLines, opensAShell, peoplesKeys, securityFirst, stepState, troubles } from "./upkeep";
 import type { UpdatesRun, UpkeepState } from "./useUpkeep";
 
@@ -45,23 +47,28 @@ function NoReport({ connected, state, label, rows }: { connected: boolean; state
   return why ? <Note>{why}</Note> : <Loading label={label} rows={rows} />;
 }
 
-export function UpkeepCard({ state, connected, now, to }: { state: UpkeepState; connected: boolean; now: Date; to: string }) {
+export function UpkeepCard({ server, state, now, to }: { server: Server; state: UpkeepState; now: Date; to: string }) {
   const { report, run } = state;
   const installing = run?.job.state === "running";
   return (
     <Card>
       <CardHeader title={t("Upkeep")} />
+      {baselineFailures(server).map((failure) => (
+        <LinkRow key={failure} status="error" to={to}>
+          {failure}
+        </LinkRow>
+      ))}
       {installing && (
         <LinkRow status="running" to={to}>
           {t("Installing updates")}
         </LinkRow>
       )}
-      {report ? <UpkeepRows report={report} installing={installing} now={now} to={to} /> : <NoReport connected={connected} state={state} label={t("Loading upkeep")} rows={3} />}
+      {report ? <UpkeepRows securityUpdates={server.securityUpdates} report={report} installing={installing} now={now} to={to} /> : <NoReport connected={server.connected} state={state} label={t("Loading upkeep")} rows={3} />}
     </Card>
   );
 }
 
-function UpkeepRows({ report, installing, now, to }: { report: Upkeep; installing: boolean; now: Date; to: string }) {
+function UpkeepRows({ securityUpdates, report, installing, now, to }: { securityUpdates: boolean; report: Upkeep; installing: boolean; now: Date; to: string }) {
   const security = report.updates?.packages.filter((p) => p.security).length ?? 0;
   const others = (report.updates?.packages.length ?? 0) - security;
   const passwords = report.sshLogins?.filter((login) => login.password).length ?? 0;
@@ -73,7 +80,7 @@ function UpkeepRows({ report, installing, now, to }: { report: Upkeep; installin
         </LinkRow>
       )}
       {!installing && report.updates && security > 0 && (
-        <LinkRow {...(report.updates.securityAutomatic ? { icon: SecurityIcon } : { status: "warning" })} to={to}>
+        <LinkRow {...(securityUpdates ? { icon: SecurityIcon } : { status: "warning" })} to={to}>
           {t("{n, plural, one {# security update} other {# security updates}} to install", { n: security })}
         </LinkRow>
       )}
@@ -124,8 +131,23 @@ function portsSummary(open: OpenPort[]): string {
   return t("{n, plural, one {Port} other {Ports}} {ports} open", { n: ports.length, ports: ports.join(", ") });
 }
 
-export function UpkeepTab({ state, connected, now }: { state: UpkeepState; connected: boolean; now: Date }) {
+export function UpkeepTab({
+  server,
+  release,
+  admin,
+  state,
+  now,
+  onSecurityUpdates,
+}: {
+  server: Server;
+  release?: AgentRelease;
+  admin: boolean;
+  state: UpkeepState;
+  now: Date;
+  onSecurityUpdates?: (on: boolean) => void;
+}) {
   const { report } = state;
+  const { connected } = server;
   return (
     <>
       {report?.rebootNeeded && (
@@ -138,6 +160,7 @@ export function UpkeepTab({ state, connected, now }: { state: UpkeepState; conne
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
         <UpdatesCard state={state} connected={connected} now={now} />
         <div className="flex min-w-0 flex-col gap-6">
+          <BaselineCard server={server} release={release} admin={admin} now={now} onSecurityUpdates={onSecurityUpdates} />
           <SSHAccessCard state={state} connected={connected} />
           <PortsCard state={state} connected={connected} />
         </div>
@@ -192,11 +215,7 @@ function UpdatesCard({ state, connected, now }: { state: UpkeepState; connected:
       </EmptyState>
     );
   else if (packages.length === 0)
-    body = (
-      <EmptyState icon={HealthyIcon} title={t("Every package is up to date")}>
-        {updates.securityAutomatic ? t("Security updates install by themselves.") : t("Security updates don't install by themselves, so look here now and then.")}
-      </EmptyState>
-    );
+    body = <EmptyState icon={HealthyIcon} title={t("Every package is up to date")} />;
   else
     body = (
       <>
@@ -226,19 +245,11 @@ function UpdatesCard({ state, connected, now }: { state: UpkeepState; connected:
             ))}
           </TableBody>
         </DataTable>
-        <CardFooter
-          note={
-            updates.securityAutomatic ? (
-              t("Security updates also install by themselves.")
-            ) : (
-              <StatusLabel kind="warning">{t("Security updates don't install by themselves")}</StatusLabel>
-            )
-          }
-        >
-          {packages.length > packagesAtFirst && (
+        {packages.length > packagesAtFirst && (
+          <CardFooter>
             <Button onClick={() => setAll(!all)}>{all ? t("Show fewer") : t("{n, plural, other {Show all #}}", { n: packages.length })}</Button>
-          )}
-        </CardFooter>
+          </CardFooter>
+        )}
       </>
     );
   return (

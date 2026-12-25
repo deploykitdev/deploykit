@@ -419,6 +419,10 @@ Invalid or expired access token.
   in: http/middleware.go
   → Invalid or expired access token.
 
+It is installed, but the server couldn't start it.
+  in: baseline.go
+  → It is installed, but the server couldn't start it.
+
 It's turned off.
   in: ssh/carrier.go
   → It's turned off.
@@ -550,6 +554,10 @@ One of the app's images wasn't found, or doesn't exist for this server's process
 Only a failed server can be removed from deploykit.
   in: cloud.go
   → Only a failed server can be removed from deploykit.
+
+Only owners and admins can change a server's settings.
+  in: http/server.go
+  → Only owners and admins can change a server's settings.
 
 Only owners and admins can change connections.
   in: http/connection.go
@@ -744,8 +752,20 @@ The server can't read the app's logs now. Check that Docker is running on it.
   → The server can't read the app's logs now. Check that Docker is running on it.
 
 The server couldn't be told what to run. deploykit keeps trying.
-  in: app_sender.go
+  in: server_sender.go
   → The server couldn't be told what to run. deploykit keeps trying.
+
+The server couldn't check it.
+  in: baseline.go
+  → The server couldn't check it.
+
+The server couldn't install it.
+  in: baseline.go
+  → The server couldn't install it.
+
+The server couldn't put it right.
+  in: baseline.go
+  → The server couldn't put it right.
 
 The server couldn't run the command.
   in: ssh/ops.go
@@ -754,6 +774,10 @@ The server couldn't run the command.
 The server didn't start in time.
   in: cloud.go
   → The server didn't start in time.
+
+The server doesn't follow the setting deploykit wrote.
+  in: baseline.go
+  → The server doesn't follow the setting deploykit wrote.
 
 The server has no record of the job.
   in: systemd/job.go
@@ -770,6 +794,10 @@ The server is installing packages.
 The server refused the file.
   in: ssh/ops.go
   → The server refused the file.
+
+The server stopped before it was done.
+  in: baseline.go
+  → The server stopped before it was done.
 
 The server was deleted at the provider.
   in: cloud.go
@@ -816,7 +844,7 @@ The server's agent refused its new build.
   → The server's agent refused its new build.
 
 The server's disk is full.
-  in: app.go
+  in: app.go, baseline.go
   → The server's disk is full.
 
 The server's sshd config has an error.

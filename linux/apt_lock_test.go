@@ -44,29 +44,52 @@ func TestMachine_Reboot_ErrInstallingPackages(t *testing.T) {
 		t.Fatalf("err=%v, want the reboot while nobody holds the lock", err)
 	}
 
+	mustHoldLock(t, filepath.Join(s.root, "var/lib/dpkg/lock-frontend"))
+	if err := s.m.Reboot(context.Background()); deploykit.ErrorCode(err) != deploykit.ECONFLICT {
+		t.Fatalf("err=%v, want ECONFLICT while dpkg runs", err)
+	}
+}
+
+func TestMachine_CheckBaseline_WaitsForOtherPackageWork(t *testing.T) {
+	for _, lock := range []string{"var/lib/dpkg/lock-frontend", "var/lib/apt/lists/lock"} {
+		t.Run(lock, func(t *testing.T) {
+			s := newBaselineServer(t)
+			s.write(lock, "")
+			if found, err := s.m.CheckBaseline(t.Context(), docker, on); err != nil || found != deploykit.BaselineWrong {
+				t.Fatalf("found %q err=%v while nobody holds the lock", found, err)
+			}
+			mustHoldLock(t, filepath.Join(s.m.Root, lock))
+			if found, err := s.m.CheckBaseline(t.Context(), docker, on); err != nil || found != deploykit.BaselineWaiting {
+				t.Errorf("found %q err=%v, want %q", found, err, deploykit.BaselineWaiting)
+			}
+		})
+	}
+}
+
+func mustHoldLock(t *testing.T, path string) {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dpkg := exec.Command(exe)
-	dpkg.Env = append(os.Environ(), holdLockEnv+"="+filepath.Join(s.root, "var/lib/dpkg/lock-frontend"))
-	release, err := dpkg.StdinPipe()
+	holder := exec.Command(exe)
+	holder.Env = append(os.Environ(), holdLockEnv+"="+path)
+	release, err := holder.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	said, err := dpkg.StdoutPipe()
+	said, err := holder.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := dpkg.Start(); err != nil {
+	if err := holder.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer dpkg.Wait()
-	defer release.Close()
+	t.Cleanup(func() {
+		release.Close()
+		holder.Wait()
+	})
 	if line, err := bufio.NewReader(said).ReadString('\n'); line != "held\n" {
 		t.Fatalf("the other process said %q, %v", line, err)
-	}
-	if err := s.m.Reboot(context.Background()); deploykit.ErrorCode(err) != deploykit.ECONFLICT {
-		t.Fatalf("err=%v, want ECONFLICT while dpkg runs", err)
 	}
 }

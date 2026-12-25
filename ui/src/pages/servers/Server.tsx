@@ -27,6 +27,7 @@ import { providerTitle } from "../settings/providers";
 import { brought, canUpgrade, carrierName, carrierRows, enrolled, offersInstall, upgradeFailed, type CarrierRow } from "./agent";
 import { AgentInstallCard } from "./AgentInstall";
 import { forgetInstall, rememberedInstall, rememberInstall } from "./installs";
+import { isSettingUp, reportOf } from "./baseline";
 import { ServerDialogs, type Confirming } from "./ServerDialogs";
 import { UpkeepCard, UpkeepTab } from "./UpkeepCards";
 import { isRebooting, listsAreOld, rebootTimeoutMs, type Reboot } from "./upkeep";
@@ -94,6 +95,7 @@ export type ServerViewProps = {
   onConfirm?: () => void;
   onCancel?: () => void;
   onUpgrade?: () => void;
+  onSecurityUpdates?: (on: boolean) => void;
 };
 
 export function ServerView({
@@ -124,6 +126,7 @@ export function ServerView({
   onConfirm,
   onCancel,
   onUpgrade,
+  onSecurityUpdates,
 }: ServerViewProps) {
   const admin = canChangeServers(role);
   const list = `/${organizationId}/servers`;
@@ -185,6 +188,8 @@ export function ServerView({
   const own = brought(s);
   const status = rebooting ? { kind: "running" as const, label: t("Rebooting") } : serverStatus(s, now);
   const note = serverNote(s, now);
+  const docker = reportOf(s, "docker")?.state;
+  const timeSync = reportOf(s, "time_sync")?.state;
   const provider = connection ? providerTitle(providers, connection.provider) : undefined;
   const details = <DetailsCard server={s} agent={agent} release={release} provider={provider} connection={connection} />;
   const upgradable = admin && canUpgrade(s, release);
@@ -324,18 +329,22 @@ export function ServerView({
         {place === "overview" && clockIsOff(usage.clockOffsetSeconds) && (
           <Alert status="warning" title={t("This server's clock is wrong")}>
             {usage.clockOffsetSeconds > 0
-              ? t("It is {duration} ahead, so its usage history is kept under the wrong time. Turn on time sync on the server.", { duration: formatDuration(usage.clockOffsetSeconds) })
-              : t("It is {duration} behind, so its usage history is kept under the wrong time. Turn on time sync on the server.", { duration: formatDuration(-usage.clockOffsetSeconds) })}
+              ? t("It is {duration} ahead, so its usage history is kept under the wrong time.", { duration: formatDuration(usage.clockOffsetSeconds) })
+              : t("It is {duration} behind, so its usage history is kept under the wrong time.", { duration: formatDuration(-usage.clockOffsetSeconds) })}{" "}
+            {timeSync === "ok" && t("Time sync is on, so check that the server can reach a time server.")}
+            {(!timeSync || timeSync === "unsupported") && t("Turn on time sync on the server.")}
           </Alert>
         )}
         {place === "overview" && joined && enrolled(s) && (
           <Alert status="success" title={t("The agent joined")}>
-            {t("deploykit can run apps on this server now.")}
+            {docker === "ok"
+              ? t("deploykit can run apps on this server now.")
+              : docker !== "failed" && t("deploykit is setting up Docker, then it can run apps on this server.")}
           </Alert>
         )}
         {place === "upkeep" ? (
           enrolled(s) ? (
-            <UpkeepTab state={upkeep} connected={s.connected} now={now} />
+            <UpkeepTab server={s} release={release} admin={admin} state={upkeep} now={now} onSecurityUpdates={onSecurityUpdates} />
           ) : (
             <Card>
               <EmptyState icon={ServerIcon} title={t("No agent yet")}>
@@ -353,7 +362,7 @@ export function ServerView({
             live={s.connected}
             usage={usage}
             now={now}
-            upkeep={<UpkeepCard state={upkeep} connected={s.connected} now={now} to={`${base}/upkeep`} />}
+            upkeep={<UpkeepCard server={s} state={upkeep} now={now} to={`${base}/upkeep`} />}
             details={details}
           />
         ) : (
@@ -629,7 +638,7 @@ function LoadedServer({ id, place }: { id: string; place: ServerPlace }) {
 
   useEffect(() => {
     if (!server) return;
-    const delay = inProgress(server.status) || server.status === "running" || rebooting ? fastPollMs : slowPollMs;
+    const delay = inProgress(server.status) || server.status === "running" || rebooting || isSettingUp(server) ? fastPollMs : slowPollMs;
     let cancelled = false;
     const timer = setTimeout(() => {
       api
@@ -747,6 +756,23 @@ function LoadedServer({ id, place }: { id: string; place: ServerPlace }) {
     }
   }
 
+  async function setSecurityUpdates(on: boolean) {
+    if (!server) return;
+    const before = server.securityUpdates;
+    setServer({ ...server, securityUpdates: on });
+    setFailure(null);
+    try {
+      setServer(await api.updateServer(organization.id, server.id, { securityUpdates: on }));
+    } catch (err) {
+      if (leaveOn401(err)) return;
+      setServer((s) => s && { ...s, securityUpdates: before });
+      setFailure({
+        title: on ? t("Couldn't turn on security updates on {name}", { name: server.name }) : t("Couldn't turn off security updates on {name}", { name: server.name }),
+        error: toApiError(err),
+      });
+    }
+  }
+
   return (
     <ServerView
       place={place}
@@ -781,6 +807,7 @@ function LoadedServer({ id, place }: { id: string; place: ServerPlace }) {
       onConfirm={confirm}
       onCancel={() => !busy && setConfirming(null)}
       onUpgrade={upgrade}
+      onSecurityUpdates={setSecurityUpdates}
     />
   );
 }

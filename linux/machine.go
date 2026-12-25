@@ -28,17 +28,27 @@ type Machine struct {
 
 	WaitDelay time.Duration
 
-	Root          string
-	Logger        *slog.Logger
-	DockerVersion func(context.Context) (string, error)
+	ReadTimeout time.Duration
+
+	DockerVersion    func(context.Context) (string, error)
+	DockerInstallURL string
+	ServiceStarts    time.Duration
+
+	Root   string
+	Logger *slog.Logger
 }
 
 func NewMachine() *Machine {
 	return &Machine{
-		KillDelay: 2 * time.Second,
-		WaitDelay: 5 * time.Second,
-		Root:      "/",
-		Logger:    slog.New(slog.DiscardHandler),
+		KillDelay:   2 * time.Second,
+		WaitDelay:   5 * time.Second,
+		ReadTimeout: 30 * time.Second,
+		Root:        "/",
+
+		DockerInstallURL: "https://get.docker.com",
+		ServiceStarts:    time.Minute,
+
+		Logger: slog.New(slog.DiscardHandler),
 	}
 }
 

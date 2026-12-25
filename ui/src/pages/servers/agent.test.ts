@@ -16,6 +16,7 @@ const server: Server = {
   status: "running",
   connected: false,
   attempts: 0,
+  securityUpdates: true,
   createdAt: created,
   updatedAt: created,
 };

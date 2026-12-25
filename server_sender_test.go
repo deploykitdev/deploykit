@@ -14,7 +14,7 @@ import (
 	"github.com/deploykitdev/deploykit/mock"
 )
 
-func TestAppSender_Sends(t *testing.T) {
+func TestServerSender_Sends(t *testing.T) {
 	t.Parallel()
 
 	t.Run("OnConnectOnChangeAndOnceInAWhile", func(t *testing.T) {
@@ -37,12 +37,12 @@ func TestAppSender_Sends(t *testing.T) {
 		})
 	})
 
-	t.Run("NothingToAServerWithoutApps", func(t *testing.T) {
+	t.Run("OnlyItsBaselineToAServerWithoutApps", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			f := newSenderFixture(t)
 			f.connect()
-			f.mustSend()
+			f.mustSend("no apps, docker on")
 			f.mustBeWatched(0)
 			f.want("shop:1")
 			f.sender.Wake(f.server)
@@ -101,6 +101,23 @@ func TestAppSender_Sends(t *testing.T) {
 		})
 	})
 
+	t.Run("WhatIsLeftWhenAnAppCannotBeRead", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newSenderFixture(t)
+			f.want("shop:1")
+			f.findErr = errors.New("app app_1: sealed under a key that is gone")
+			f.findsRest = true
+			f.connect()
+			f.mustSend("shop:1")
+			if f.sender.Problem(f.server) == nil {
+				t.Error("nobody is told about the app that is missing")
+			}
+			time.Sleep(5 * time.Second)
+			f.mustSend("shop:1")
+		})
+	})
+
 	t.Run("NothingOnceDisconnected", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
@@ -138,7 +155,7 @@ func TestAppSender_Sends(t *testing.T) {
 	})
 }
 
-func TestAppSender_Records(t *testing.T) {
+func TestServerSender_Records(t *testing.T) {
 	t.Parallel()
 
 	t.Run("WhatTheServerReports", func(t *testing.T) {
@@ -184,7 +201,37 @@ func TestAppSender_Records(t *testing.T) {
 	})
 }
 
-func TestAppSender_Problem(t *testing.T) {
+func TestServerSender_RecordsTheBaseline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newSenderFixture(t)
+		since := time.Now().UTC()
+		f.recordBaselineErr = errors.New("disk on fire")
+		f.latestBaseline = []*deploykit.BaselineReport{
+			{Item: deploykit.BaselineDocker, Want: deploykit.BaselineOn, State: deploykit.BaselineFailed, Since: since, Problem: "gremlins", Output: "a\nb"},
+			{Item: deploykit.BaselineTimeSync, Want: deploykit.BaselineOn, State: deploykit.BaselineOK, Since: since},
+			{Item: "firewall", Want: deploykit.BaselineOn, State: deploykit.BaselineOK},
+			{Item: deploykit.BaselineSecurityUpdates, Want: deploykit.BaselineOn, State: "exploded"},
+			{Item: deploykit.BaselineSecurityUpdates, Want: "maybe", State: deploykit.BaselineOK},
+			nil,
+		}
+		f.connect()
+		synctest.Wait()
+		f.set(func() { f.recordBaselineErr = nil })
+		time.Sleep(f.sender.RetryDelay)
+		synctest.Wait()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if len(f.baseline) != 2 {
+			t.Fatalf("recorded %+v, want only what deploykit understands, once storage answers again", f.baseline)
+		}
+		if f.baseline[0].Item != deploykit.BaselineDocker || f.baseline[1].Item != deploykit.BaselineTimeSync {
+			t.Errorf("recorded %+v", f.baseline)
+		}
+	})
+}
+
+func TestServerSender_Problem(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name     string
@@ -297,9 +344,40 @@ func TestDeployer_WakesTheAppsServer(t *testing.T) {
 	})
 }
 
+func TestClouds_ChangeServer_WakesTheServer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newSenderFixture(t)
+		var refused error
+		clouds := deploykit.NewClouds(nil, nil, &mock.ServerService{
+			UpdateServerFn: func(_ context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, upd deploykit.ServerUpdate) (*deploykit.Server, error) {
+				f.mustBeThisServer(orgID, id)
+				if upd.SecurityUpdates == nil || *upd.SecurityUpdates {
+					t.Errorf("upd=%+v, want security updates off", upd)
+				}
+				return &deploykit.Server{ID: id}, refused
+			},
+		}, nil, f.sender)
+		off := deploykit.ServerChange{SecurityUpdates: new(false)}
+		f.want("shop:1")
+		f.connect()
+		f.mustSend("shop:1")
+		if _, err := clouds.ChangeServer(t.Context(), f.org, f.server, off); err != nil {
+			t.Fatal(err)
+		}
+		f.mustSend("shop:1")
+
+		refused = errors.New("refused")
+		if _, err := clouds.ChangeServer(t.Context(), f.org, f.server, off); !errors.Is(err, refused) {
+			t.Fatalf("err=%v, want %v", err, refused)
+		}
+		f.mustSend()
+	})
+}
+
 type senderFixture struct {
 	t      *testing.T
-	sender *deploykit.AppSender
+	sender *deploykit.ServerSender
 	org    deploykit.OrganizationID
 	server deploykit.ServerID
 
@@ -315,19 +393,28 @@ type senderFixture struct {
 	watches   int
 	recordErr error
 	recorded  []deploykit.AppPhase
+
+	findsRest bool
+
+	latestBaseline    []*deploykit.BaselineReport
+	baseline          []*deploykit.BaselineReport
+	recordBaselineErr error
 }
 
 func newSenderFixture(t *testing.T) *senderFixture {
-	f := &senderFixture{t: t, org: newOrgID(), server: newServerID(), spec: &deploykit.ServerSpec{}, reports: make(chan *deploykit.AppState)}
+	f := &senderFixture{t: t, org: newOrgID(), server: newServerID(), spec: &deploykit.ServerSpec{Baseline: dockerOnly}, reports: make(chan *deploykit.AppState)}
 	agents := &mock.AgentService{AppsFn: func(orgID deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner {
 		f.mustBeThisServer(orgID, id)
 		return &mock.AppRunner{ApplyFn: f.apply, WatchAppsFn: f.watch}
-	}}
-	f.sender = deploykit.NewAppSender(agents, &mock.ServerAppService{
+	}, WatchBaselineFn: f.watchBaseline}
+	f.sender = deploykit.NewServerSender(agents, &mock.ServerAppService{
 		FindServerSpecFn: func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.ServerSpec, error) {
 			f.mustBeThisServer(orgID, id)
 			f.mu.Lock()
 			defer f.mu.Unlock()
+			if f.findErr != nil && !f.findsRest {
+				return nil, f.findErr
+			}
 			return f.spec, f.findErr
 		},
 		RecordAppStateFn: func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, state *deploykit.AppState) error {
@@ -339,8 +426,27 @@ func newSenderFixture(t *testing.T) *senderFixture {
 			}
 			return f.recordErr
 		},
-	})
+		RecordBaselineFn: func(_ context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, reports []*deploykit.BaselineReport) error {
+			f.mustBeThisServer(orgID, id)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.recordBaselineErr == nil {
+				f.baseline = reports
+			}
+			return f.recordBaselineErr
+		}})
 	return f
+}
+
+var dockerOnly = deploykit.Baseline{deploykit.BaselineDocker: deploykit.BaselineOn}
+
+func (f *senderFixture) watchBaseline(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, report func([]*deploykit.BaselineReport) error) error {
+	f.mustBeThisServer(orgID, id)
+	if err := report(f.latestBaseline); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return ctx.Err()
 }
 
 func (f *senderFixture) mustBeThisServer(orgID deploykit.OrganizationID, id deploykit.ServerID) {
@@ -352,7 +458,7 @@ func (f *senderFixture) mustBeThisServer(orgID deploykit.OrganizationID, id depl
 func (f *senderFixture) want(image string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.spec = &deploykit.ServerSpec{Apps: []*deploykit.AppSpec{{Containers: []deploykit.TemplateContainer{{Image: image}}}}}
+	f.spec = &deploykit.ServerSpec{Baseline: dockerOnly, Apps: []*deploykit.AppSpec{{Containers: []deploykit.TemplateContainer{{Image: image}}}}}
 }
 
 func (f *senderFixture) connect() (disconnect func()) {
@@ -375,7 +481,12 @@ func (f *senderFixture) apply(_ context.Context, spec *deploykit.ServerSpec) err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.sent = append(f.sent, spec.Apps[0].Containers[0].Image)
+	if len(spec.Apps) > 0 {
+		f.sent = append(f.sent, spec.Apps[0].Containers[0].Image)
+	}
+	if len(spec.Apps) == 0 {
+		f.sent = append(f.sent, fmt.Sprintf("no apps, docker %s", spec.Baseline[deploykit.BaselineDocker]))
+	}
 	return f.applyErr
 }
 

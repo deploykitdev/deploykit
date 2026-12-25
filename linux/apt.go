@@ -19,23 +19,12 @@ import (
 	"github.com/deploykitdev/deploykit"
 )
 
-const (
-	aptLockTimeoutSeconds = "600"
-	aptSuccessStamp       = "/var/lib/apt/periodic/update-success-stamp"
-	aptUpgradeTimer       = "apt-daily-upgrade.timer"
-)
+const aptSuccessStamp = "/var/lib/apt/periodic/update-success-stamp"
 
 var aptUpgrade = []string{"upgrade", "--with-new-pkgs"}
 
 func (m *Machine) InstallUpdates(ctx context.Context, stdout, stderr io.Writer) error {
-	options := []string{
-		"-y",
-		"-o", "DPkg::Lock::Timeout=" + aptLockTimeoutSeconds,
-		"-o", "Dpkg::Use-Pty=0",
-		"-o", "Dpkg::Options::=--force-confdef",
-		"-o", "Dpkg::Options::=--force-confold",
-		"-o", "APT::Update::Post-Invoke-Success::=touch " + aptSuccessStamp,
-	}
+	options := aptOptions()
 	run := func(args ...string) error {
 		cmd := exec.CommandContext(ctx, "apt-get", append(options, args...)...)
 		cmd.Env = append(os.Environ(), "LC_ALL=C.UTF-8", "DEBIAN_FRONTEND=noninteractive")
@@ -50,6 +39,32 @@ func (m *Machine) InstallUpdates(ctx context.Context, stdout, stderr io.Writer) 
 		return errors.Join(notListed, err)
 	}
 	return nil
+}
+
+var keepChangedConfig = []string{"--force-confdef", "--force-confold"}
+
+var aptSettings = [][2]string{
+	{"DPkg::Lock::Timeout", "600"},
+	{"Dpkg::Use-Pty", "0"},
+	{"Dpkg::Options::", keepChangedConfig[0]},
+	{"Dpkg::Options::", keepChangedConfig[1]},
+	{"APT::Update::Post-Invoke-Success::", "touch " + aptSuccessStamp},
+}
+
+func aptOptions() []string {
+	options := []string{"-y"}
+	for _, s := range aptSettings {
+		options = append(options, "-o", s[0]+"="+s[1])
+	}
+	return options
+}
+
+func aptConfigFile() string {
+	var file strings.Builder
+	for _, s := range aptSettings {
+		fmt.Fprintf(&file, "%s \"%s\";\n", s[0], s[1])
+	}
+	return file.String()
 }
 
 func (m *Machine) updates(ctx context.Context) (*deploykit.PendingUpdates, error) {
@@ -72,13 +87,6 @@ func (m *Machine) updates(ctx context.Context) (*deploykit.PendingUpdates, error
 			p.Security = secure[p.Name]
 		}
 	}
-	config, err := output(ctx, "apt-config", "dump")
-	if err != nil {
-		return nil, err
-	}
-	_, missing := exec.LookPath("unattended-upgrade")
-	_, timerOff := output(ctx, "systemctl", "is-enabled", aptUpgradeTimer)
-	updates.SecurityAutomatic = missing == nil && timerOff == nil && installsSecurityUpdates(string(config))
 	updates.CheckedAt, err = m.packagesListedAt()
 	return updates, err
 }
@@ -117,6 +125,7 @@ func parseSecurityUpdates(policy string) map[string]bool {
 
 var (
 	aptPeriodicUpgrade = regexp.MustCompile(`(?m)^APT::Periodic::Unattended-Upgrade "(?:[1-9]\d*[smhd]?|always)";$`)
+	aptPeriodicLists   = regexp.MustCompile(`(?m)^APT::Periodic::Update-Package-Lists "(?:[1-9]\d*[smhd]?|always)";$`)
 	aptPeriodicOff     = regexp.MustCompile(`(?m)^APT::Periodic::Enable "0";$`)
 	aptSecurityOrigin  = regexp.MustCompile(`(?m)^Unattended-Upgrade::(?:Allowed-Origins|Origins-Pattern):: ".*-security.*";$`)
 )

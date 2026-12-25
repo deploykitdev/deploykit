@@ -43,7 +43,7 @@ func TestClouds_Connect(t *testing.T) {
 			verified = creds
 			return connect(creds)
 		}
-		c := deploykit.NewClouds(deploykit.NewProviders(provider), connections, nil, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(provider), connections, nil, nil, nil)
 
 		conn := &deploykit.Connection{Provider: "test", Name: "  Client A  "}
 		if err := c.Connect(context.Background(), orgID, conn, testCreds()); err != nil {
@@ -64,7 +64,7 @@ func TestClouds_Connect(t *testing.T) {
 	})
 
 	t.Run("ErrAll", func(t *testing.T) {
-		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(&mock.ServerCloud{})), &mock.ConnectionService{}, nil, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(&mock.ServerCloud{})), &mock.ConnectionService{}, nil, nil, nil)
 		err := c.Connect(context.Background(), newOrgID(), &deploykit.Connection{Provider: "test", Name: "  "}, deploykit.Credentials{"token": "", "region": "x"})
 		mustFields(t, err, deploykit.EINVALID,
 			fieldWant{Field: "name", Code: deploykit.FieldRequired, Message: "Enter a name."},
@@ -74,7 +74,7 @@ func TestClouds_Connect(t *testing.T) {
 	})
 
 	t.Run("ErrUnknownProvider", func(t *testing.T) {
-		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(&mock.ServerCloud{})), &mock.ConnectionService{}, nil, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(&mock.ServerCloud{})), &mock.ConnectionService{}, nil, nil, nil)
 		err := c.Connect(context.Background(), newOrgID(), &deploykit.Connection{Provider: "nope", Name: ""}, testCreds())
 		mustFields(t, err, deploykit.EINVALID,
 			fieldWant{Field: "name", Code: deploykit.FieldRequired, Message: "Enter a name."},
@@ -83,7 +83,7 @@ func TestClouds_Connect(t *testing.T) {
 	})
 
 	t.Run("ErrProviderRequired", func(t *testing.T) {
-		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(&mock.ServerCloud{})), &mock.ConnectionService{}, nil, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(&mock.ServerCloud{})), &mock.ConnectionService{}, nil, nil, nil)
 		err := c.Connect(context.Background(), newOrgID(), &deploykit.Connection{Name: "Client A"}, testCreds())
 		mustFields(t, err, deploykit.EINVALID,
 			fieldWant{Field: "provider", Code: deploykit.FieldRequired, Message: "Choose a provider."},
@@ -94,7 +94,7 @@ func TestClouds_Connect(t *testing.T) {
 		cloud := &mock.ServerCloud{VerifyFn: func(ctx context.Context) error {
 			return deploykit.Errorf(deploykit.EINVALID, "The provider refused these credentials.")
 		}}
-		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(cloud)), &mock.ConnectionService{}, nil, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(cloud)), &mock.ConnectionService{}, nil, nil, nil)
 		err := c.Connect(context.Background(), newOrgID(), &deploykit.Connection{Provider: "test", Name: "Client A"}, testCreds())
 		if code := deploykit.ErrorCode(err); code != deploykit.EINVALID {
 			t.Fatalf("code=%q, want %q", code, deploykit.EINVALID)
@@ -123,7 +123,7 @@ func TestClouds_UpdateConnection(t *testing.T) {
 			},
 		}
 		provider := &mock.Provider{InfoFn: testInfo}
-		c := deploykit.NewClouds(deploykit.NewProviders(provider), connections, nil, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(provider), connections, nil, nil, nil)
 		if _, err := c.UpdateConnection(context.Background(), orgID, conn.ID, deploykit.ConnectionUpdate{Name: &name}); err != nil {
 			t.Fatal(err)
 		}
@@ -159,7 +159,7 @@ func TestClouds_UpdateConnection(t *testing.T) {
 				return []*deploykit.Server{made, unmade}, 2, nil
 			},
 		}
-		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(cloud)), connections, servers, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(cloud)), connections, servers, nil, nil)
 
 		_, err := c.UpdateConnection(context.Background(), conn.OrganizationID, conn.ID, deploykit.ConnectionUpdate{Credentials: deploykit.Credentials{"token": "new"}})
 		if err != nil {
@@ -176,7 +176,7 @@ func TestClouds_UpdateConnection(t *testing.T) {
 	t.Run("ErrCredentials", func(t *testing.T) {
 		conn := newTestConnection()
 		provider := &mock.Provider{InfoFn: testInfo}
-		c := deploykit.NewClouds(deploykit.NewProviders(provider), findingConnection(conn), nil, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(provider), findingConnection(conn), nil, nil, nil)
 		_, err := c.UpdateConnection(context.Background(), conn.OrganizationID, conn.ID, deploykit.ConnectionUpdate{Credentials: deploykit.Credentials{"token": ""}})
 		mustFields(t, err, deploykit.EINVALID,
 			fieldWant{Field: "credentials.token", Code: deploykit.FieldRequired, Message: "Enter a value."},
@@ -188,7 +188,7 @@ func TestClouds_UpdateConnection(t *testing.T) {
 		cloud := &mock.ServerCloud{VerifyFn: func(ctx context.Context) error {
 			return deploykit.Errorf(deploykit.EINVALID, "The provider refused these credentials.")
 		}}
-		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(cloud)), findingConnection(conn), nil, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(cloud)), findingConnection(conn), nil, nil, nil)
 		_, err := c.UpdateConnection(context.Background(), conn.OrganizationID, conn.ID, deploykit.ConnectionUpdate{Credentials: testCreds()})
 		if code := deploykit.ErrorCode(err); code != deploykit.EINVALID {
 			t.Fatalf("code=%q, want %q", code, deploykit.EINVALID)
@@ -213,7 +213,7 @@ func TestClouds_UpdateConnection(t *testing.T) {
 					return []*deploykit.Server{server}, 1, nil
 				},
 			}
-			c := deploykit.NewClouds(deploykit.NewProviders(testProvider(cloud)), findingConnection(conn), servers, nil)
+			c := deploykit.NewClouds(deploykit.NewProviders(testProvider(cloud)), findingConnection(conn), servers, nil, nil)
 
 			_, err := c.UpdateConnection(context.Background(), conn.OrganizationID, conn.ID, deploykit.ConnectionUpdate{Credentials: testCreds()})
 			if code := deploykit.ErrorCode(err); code != deploykit.EINVALID {
@@ -228,7 +228,7 @@ func TestClouds_UpdateConnection(t *testing.T) {
 	t.Run("ErrProviderGone", func(t *testing.T) {
 		conn := newTestConnection()
 		conn.Provider = "gone"
-		c := deploykit.NewClouds(deploykit.NewProviders(&mock.Provider{InfoFn: testInfo}), findingConnection(conn), nil, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(&mock.Provider{InfoFn: testInfo}), findingConnection(conn), nil, nil, nil)
 		_, err := c.UpdateConnection(context.Background(), conn.OrganizationID, conn.ID, deploykit.ConnectionUpdate{Credentials: testCreds()})
 		if code := deploykit.ErrorCode(err); code != deploykit.EINVALID {
 			t.Fatalf("code=%q, want %q", code, deploykit.EINVALID)
@@ -240,7 +240,7 @@ func TestClouds_UpdateConnection(t *testing.T) {
 
 	t.Run("ErrNotFound", func(t *testing.T) {
 		conn := newTestConnection()
-		c := deploykit.NewClouds(deploykit.NewProviders(&mock.Provider{InfoFn: testInfo}), findingConnection(conn), nil, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(&mock.Provider{InfoFn: testInfo}), findingConnection(conn), nil, nil, nil)
 		_, err := c.UpdateConnection(context.Background(), newOrgID(), conn.ID, deploykit.ConnectionUpdate{Credentials: testCreds()})
 		if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
 			t.Fatalf("code=%q, want %q", code, deploykit.ENOTFOUND)
@@ -260,7 +260,7 @@ func TestClouds_ServerOptions(t *testing.T) {
 			connected = creds
 			return connect(creds)
 		}
-		c := deploykit.NewClouds(deploykit.NewProviders(provider), findingConnection(conn), nil, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(provider), findingConnection(conn), nil, nil, nil)
 
 		opts, err := c.ServerOptions(context.Background(), conn.OrganizationID, conn.ID)
 		if err != nil {
@@ -276,7 +276,7 @@ func TestClouds_ServerOptions(t *testing.T) {
 
 	t.Run("ErrNotFound", func(t *testing.T) {
 		conn := newTestConnection()
-		c := deploykit.NewClouds(deploykit.NewProviders(&mock.Provider{InfoFn: testInfo}), findingConnection(conn), nil, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(&mock.Provider{InfoFn: testInfo}), findingConnection(conn), nil, nil, nil)
 		_, err := c.ServerOptions(context.Background(), newOrgID(), conn.ID)
 		if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
 			t.Fatalf("code=%q, want %q", code, deploykit.ENOTFOUND)
@@ -290,7 +290,7 @@ func TestClouds_ServerOptions(t *testing.T) {
 			info.Capabilities = nil
 			return info
 		}}
-		c := deploykit.NewClouds(deploykit.NewProviders(provider), findingConnection(conn), nil, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(provider), findingConnection(conn), nil, nil, nil)
 		_, err := c.ServerOptions(context.Background(), conn.OrganizationID, conn.ID)
 		if code := deploykit.ErrorCode(err); code != deploykit.EINVALID {
 			t.Fatalf("code=%q, want %q", code, deploykit.EINVALID)
@@ -324,7 +324,7 @@ func TestClouds_CreateServer(t *testing.T) {
 					return nil
 				},
 			}
-			c := deploykit.NewClouds(deploykit.NewProviders(testProvider(optionsCloud())), findingConnection(conn), servers, agents)
+			c := deploykit.NewClouds(deploykit.NewProviders(testProvider(optionsCloud())), findingConnection(conn), servers, agents, nil)
 			c.PollInterval = time.Hour
 			mustOpenClouds(t, c)
 			mustReceive(t, ticks, "the first tick")
@@ -376,7 +376,7 @@ func TestClouds_CreateServer(t *testing.T) {
 				return nil
 			},
 		}
-		c := deploykit.NewClouds(deploykit.NewProviders(), nil, nil, agents)
+		c := deploykit.NewClouds(deploykit.NewProviders(), nil, nil, agents, nil)
 		server := &deploykit.Server{
 			Name:       " db-1 ",
 			Region:     "fsn1",
@@ -406,7 +406,7 @@ func TestClouds_CreateServer(t *testing.T) {
 	})
 
 	t.Run("ErrBrought", func(t *testing.T) {
-		c := deploykit.NewClouds(deploykit.NewProviders(), nil, nil, &mock.AgentService{})
+		c := deploykit.NewClouds(deploykit.NewProviders(), nil, nil, &mock.AgentService{}, nil)
 		err := c.CreateServer(context.Background(), newOrgID(), &deploykit.Server{Name: "Web 1", SSHPort: 70000, ListenPort: -1})
 		mustFields(t, err, deploykit.EINVALID,
 			fieldWant{Field: "name", Code: deploykit.FieldInvalid, Message: "Use lower-case letters, digits and hyphens, starting and ending with a letter or digit."},
@@ -416,7 +416,7 @@ func TestClouds_CreateServer(t *testing.T) {
 	})
 
 	t.Run("ErrAll", func(t *testing.T) {
-		c := deploykit.NewClouds(deploykit.NewProviders(&mock.Provider{InfoFn: testInfo}), &mock.ConnectionService{}, &mock.ServerService{}, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(&mock.Provider{InfoFn: testInfo}), &mock.ConnectionService{}, &mock.ServerService{}, nil, nil)
 		conn := newTestConnection()
 		err := c.CreateServer(context.Background(), conn.OrganizationID, &deploykit.Server{ConnectionID: conn.ID, Name: " "})
 		mustFields(t, err, deploykit.EINVALID,
@@ -430,7 +430,7 @@ func TestClouds_CreateServer(t *testing.T) {
 		for _, name := range []string{"Web-1", "web_1", "-web", "web-", strings.Repeat("a", 64)} {
 			t.Run(name, func(t *testing.T) {
 				conn := newTestConnection()
-				c := deploykit.NewClouds(deploykit.NewProviders(&mock.Provider{InfoFn: testInfo}), &mock.ConnectionService{}, &mock.ServerService{}, nil)
+				c := deploykit.NewClouds(deploykit.NewProviders(&mock.Provider{InfoFn: testInfo}), &mock.ConnectionService{}, &mock.ServerService{}, nil, nil)
 				err := c.CreateServer(context.Background(), conn.OrganizationID, &deploykit.Server{ConnectionID: conn.ID, Name: name, Region: "fsn1", Size: "cx22"})
 				if code := deploykit.ErrorCode(err); code != deploykit.EINVALID {
 					t.Fatalf("code=%q, want %q", code, deploykit.EINVALID)
@@ -445,7 +445,7 @@ func TestClouds_CreateServer(t *testing.T) {
 
 	t.Run("ErrRegion", func(t *testing.T) {
 		conn := newTestConnection()
-		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(optionsCloud())), findingConnection(conn), &mock.ServerService{}, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(optionsCloud())), findingConnection(conn), &mock.ServerService{}, nil, nil)
 		err := c.CreateServer(context.Background(), conn.OrganizationID, &deploykit.Server{ConnectionID: conn.ID, Name: "web-1", Region: "nyc1", Size: "cx22"})
 		mustFields(t, err, deploykit.EINVALID,
 			fieldWant{Field: "region", Code: deploykit.FieldInvalid, Message: "Choose a region from the list."},
@@ -454,7 +454,7 @@ func TestClouds_CreateServer(t *testing.T) {
 
 	t.Run("ErrSize", func(t *testing.T) {
 		conn := newTestConnection()
-		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(optionsCloud())), findingConnection(conn), &mock.ServerService{}, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(optionsCloud())), findingConnection(conn), &mock.ServerService{}, nil, nil)
 		for _, tt := range []struct{ region, size string }{{"hel1", "cx22"}, {"fsn1", "cx99"}} {
 			err := c.CreateServer(context.Background(), conn.OrganizationID, &deploykit.Server{ConnectionID: conn.ID, Name: "web-1", Region: tt.region, Size: tt.size})
 			mustFields(t, err, deploykit.EINVALID,
@@ -465,7 +465,7 @@ func TestClouds_CreateServer(t *testing.T) {
 
 	t.Run("ErrSoldOut", func(t *testing.T) {
 		conn := newTestConnection()
-		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(optionsCloud())), findingConnection(conn), &mock.ServerService{}, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(optionsCloud())), findingConnection(conn), &mock.ServerService{}, nil, nil)
 		err := c.CreateServer(context.Background(), conn.OrganizationID, &deploykit.Server{ConnectionID: conn.ID, Name: "web-1", Region: "fsn1", Size: "cx42"})
 		mustFields(t, err, deploykit.EINVALID,
 			fieldWant{Field: "size", Code: deploykit.FieldInvalid, Message: "This size is out of stock in this region right now. Choose another."},
@@ -474,7 +474,7 @@ func TestClouds_CreateServer(t *testing.T) {
 
 	t.Run("ErrNotFound", func(t *testing.T) {
 		conn := newTestConnection()
-		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(optionsCloud())), findingConnection(conn), &mock.ServerService{}, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(optionsCloud())), findingConnection(conn), &mock.ServerService{}, nil, nil)
 		err := c.CreateServer(context.Background(), newOrgID(), &deploykit.Server{ConnectionID: conn.ID, Name: "web-1", Region: "fsn1", Size: "cx22"})
 		if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
 			t.Fatalf("code=%q, want %q", code, deploykit.ENOTFOUND)
@@ -507,7 +507,7 @@ func TestClouds_DeleteServer(t *testing.T) {
 					return &s, nil
 				},
 			}
-			c := deploykit.NewClouds(deploykit.NewProviders(), &mock.ConnectionService{}, servers, nil)
+			c := deploykit.NewClouds(deploykit.NewProviders(), &mock.ConnectionService{}, servers, nil, nil)
 			c.PollInterval = time.Hour
 			mustOpenClouds(t, c)
 			mustReceive(t, ticks, "the first tick")
@@ -529,7 +529,7 @@ func TestClouds_DeleteServer(t *testing.T) {
 				return nil, deploykit.Errorf(deploykit.ECONFLICT, "Remove the server's apps first.")
 			},
 		}
-		c := deploykit.NewClouds(deploykit.NewProviders(), &mock.ConnectionService{}, servers, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(), &mock.ConnectionService{}, servers, nil, nil)
 		_, err := c.DeleteServer(context.Background(), newOrgID(), newServerID())
 		if code := deploykit.ErrorCode(err); code != deploykit.ECONFLICT {
 			t.Fatalf("code=%q, want %q", code, deploykit.ECONFLICT)
@@ -565,7 +565,7 @@ func TestClouds_ForgetServer(t *testing.T) {
 			disconnected = true
 		}}
 		// No connection service: forgetting never asks the provider.
-		c := deploykit.NewClouds(deploykit.NewProviders(), nil, servers, agents)
+		c := deploykit.NewClouds(deploykit.NewProviders(), nil, servers, agents, nil)
 		if err := c.ForgetServer(context.Background(), conn.OrganizationID, server.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -583,7 +583,7 @@ func TestClouds_ForgetServer(t *testing.T) {
 						return newTestServer(conn, status), nil
 					},
 				}
-				c := deploykit.NewClouds(deploykit.NewProviders(), nil, servers, nil)
+				c := deploykit.NewClouds(deploykit.NewProviders(), nil, servers, nil, nil)
 				err := c.ForgetServer(context.Background(), conn.OrganizationID, newServerID())
 				if code := deploykit.ErrorCode(err); code != deploykit.ECONFLICT {
 					t.Fatalf("code=%q, want %q", code, deploykit.ECONFLICT)
@@ -598,7 +598,7 @@ func TestClouds_ForgetServer(t *testing.T) {
 				return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
 			},
 		}
-		c := deploykit.NewClouds(deploykit.NewProviders(), nil, servers, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(), nil, servers, nil, nil)
 		err := c.ForgetServer(context.Background(), newOrgID(), newServerID())
 		if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
 			t.Fatalf("code=%q, want %q", code, deploykit.ENOTFOUND)
@@ -1253,7 +1253,7 @@ func newWorker(tb testing.TB) *worker {
 		defer w.mu.Unlock()
 		w.disconnected = append(w.disconnected, id)
 	}}
-	w.clouds = deploykit.NewClouds(deploykit.NewProviders(testProvider(w.cloud)), findingConnection(w.conn), w.servers, w.agents)
+	w.clouds = deploykit.NewClouds(deploykit.NewProviders(testProvider(w.cloud)), findingConnection(w.conn), w.servers, w.agents, nil)
 	w.clouds.PollInterval = time.Millisecond
 	w.clouds.Now = w.clock.now
 	w.clouds.Logger = slog.New(slog.NewTextHandler(w.log, nil))

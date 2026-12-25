@@ -30,9 +30,10 @@ func TestAgent_SetupAgain(t *testing.T) {
 	ctx := context.Background()
 	key, _ := os.ReadFile(a.paths.Key)
 	a.paths.Metrics, a.paths.AppSpecs = filepath.Join(t.TempDir(), "metrics.v1"), t.TempDir()
+	a.paths.Baseline = filepath.Join(t.TempDir(), "baseline.json")
 	a.Agent.paths = a.paths
 	appSpec := filepath.Join(a.paths.AppSpecs, "app.json")
-	if err := errors.Join(os.WriteFile(a.paths.Metrics, []byte("minutes"), 0o600), os.WriteFile(appSpec, []byte("{}"), 0o600)); err != nil {
+	if err := errors.Join(os.WriteFile(a.paths.Metrics, []byte("minutes"), 0o600), os.WriteFile(appSpec, []byte("{}"), 0o600), os.WriteFile(a.paths.Baseline, []byte("{}"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -76,6 +77,9 @@ func TestAgent_SetupAgain(t *testing.T) {
 	}
 	if _, err := os.Stat(appSpec); !os.IsNotExist(err) {
 		t.Fatalf("another server would run the apps of the one before: %v", err)
+	}
+	if _, err := os.Stat(a.paths.Baseline); !os.IsNotExist(err) {
+		t.Fatalf("another server kept the baseline: %v", err)
 	}
 }
 

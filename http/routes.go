@@ -150,6 +150,7 @@ func addRoutes(
 	organization.Handle("GET /api/organizations/{organization}/servers", handleServerIndex(logger, servers))
 	organization.Handle("POST /api/organizations/{organization}/servers", handleServerCreate(logger, clouds, agents))
 	organization.Handle("GET /api/organizations/{organization}/servers/{server}", handleServerView(logger, servers))
+	organization.Handle("PATCH /api/organizations/{organization}/servers/{server}", handleServerUpdate(logger, clouds))
 	organization.Handle("DELETE /api/organizations/{organization}/servers/{server}", handleServerDelete(logger, clouds))
 	organization.Handle("POST /api/organizations/{organization}/servers/{server}/forget", handleServerForget(logger, clouds))
 	organization.Handle("POST /api/organizations/{organization}/servers/{server}/join", handleServerJoinCreate(logger, agents))

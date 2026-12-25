@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ApiError, type AgentInfo, type AgentInstall, type Connection, type Provider, type Server, type ServerMetrics, type ServerOptions, type Upkeep, type User } from "../api";
+import { ApiError, type AgentInfo, type AgentInstall, type BaselineReport, type Connection, type Provider, type Server, type ServerMetrics, type ServerOptions, type Upkeep, type User } from "../api";
 import { screenOrganization } from "../mocks/data";
 import { NewServerView } from "../pages/servers/NewServer";
 import { ServerView } from "../pages/servers/Server";
@@ -24,10 +24,25 @@ const server = (id: string, name: string, minutes: number, s: Partial<Server>): 
   status: "ready",
   connected: true,
   attempts: 0,
+  securityUpdates: true,
   createdAt: ago(minutes),
   updatedAt: ago(minutes),
   ...s,
 });
+
+const kept = (item: BaselineReport["item"], r: Partial<BaselineReport> = {}): BaselineReport => ({ item, want: "on", state: "ok", since: ago(3 * 1440), ...r });
+const inOrder = [kept("docker"), kept("security_updates"), kept("time_sync")];
+const settingUp = [kept("docker", { state: "fixing" })];
+const withoutApt = [kept("docker"), kept("security_updates", { state: "unsupported" }), kept("time_sync")];
+const dockerFailure = `Err:3 https://download.docker.com/linux/ubuntu noble InRelease
+  Could not resolve 'download.docker.com'
+E: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?
+`;
+const dockerFailed = [
+  kept("docker", { state: "failed", problem: { code: "install_failed", message: "The server couldn't install it." }, output: dockerFailure, nextAttemptAt: ago(-16) }),
+  kept("security_updates", { want: "off" }),
+  kept("time_sync", { state: "not_needed" }),
+];
 
 const web1 = server("01mabt5jjjev4rjy9xrjq2nbq1", "web-1", 40 * 1440, {
   ipv4: "203.0.113.10",
@@ -36,6 +51,7 @@ const web1 = server("01mabt5jjjev4rjy9xrjq2nbq1", "web-1", 40 * 1440, {
   connectedAt: ago(3 * 1440 + 200),
   via: "direct",
   agentVersion: "0.4.1",
+  baseline: inOrder,
   carriers: [
     { carrier: "direct", available: true },
     { carrier: "ssh", available: true },
@@ -51,6 +67,8 @@ const db1 = server("01mabt5jjjev4rjy9xrjq2nbq2", "db-1", 12 * 1440, {
   connected: false,
   via: "ssh",
   agentVersion: "0.4.1",
+  securityUpdates: false,
+  baseline: inOrder,
   carriers: [
     { carrier: "direct", available: false, problem: { code: "conflict", message: "The agent can't reach deploykit's address." } },
     { carrier: "ssh", available: false, problem: { code: "conflict", message: "The server refused the connection on port 2222." } },
@@ -74,7 +92,8 @@ const failed = server("01mabt5jjjev4rjy9xrjq2nbq6", "worker-1", 30, {
   size: "cax11",
   problem: { code: "conflict", message: "Hetzner has no cax11 left in Helsinki right now." },
 });
-const servers = [web1, db1, web2, web3, edge1, failed];
+const web4 = server("01mabt5jjjev4rjy9xrjq2nbq7", "web-4", 2 * 1440, { ...web1, id: "srv_01mabt5jjjev4rjy9xrjq2nbq7", name: "web-4", securityUpdates: false, baseline: dockerFailed });
+const servers = [web1, web4, db1, web2, web3, edge1, failed];
 
 const join = "dkj_01mabt5jjjev4rjy9xrjq2nbq5.Q7ZA5JQ2W7XMBR4TNVK3HC6YDPN4BD";
 const install: AgentInstall = {
@@ -131,7 +150,6 @@ const upkeep: Upkeep = {
   rebootPackages: ["linux-image-6.8.0-88-generic", "libc6"],
   updates: {
     checkedAt: ago(130),
-    securityAutomatic: true,
     packages: [
       updated("base-files", "13ubuntu10.2", "13ubuntu10.3"),
       updated("containerd.io", "2.1.4-1", "2.2.0-1"),
@@ -169,12 +187,11 @@ const upkeep: Upkeep = {
   ],
 };
 const quietUpkeep: Upkeep = { ...upkeep, rebootNeeded: false, rebootPackages: [], updates: { ...upkeep.updates!, packages: [] } };
-const oldLists: Upkeep = { ...quietUpkeep, updates: { ...quietUpkeep.updates!, checkedAt: ago(40 * 1440), securityAutomatic: false } };
+const oldLists: Upkeep = { ...quietUpkeep, updates: { ...quietUpkeep.updates!, checkedAt: ago(40 * 1440) } };
 const exposedUpkeep: Upkeep = {
   ...upkeep,
   rebootNeeded: false,
   rebootPackages: [],
-  updates: { ...upkeep.updates!, securityAutomatic: false },
   sshLogins: [
     {
       user: "ubuntu",
@@ -274,8 +291,14 @@ export function serverScreens(user: User): Record<string, { page: ReactNode; val
     "server-install-offline": { page: page({ server: edge1, connection: undefined, install: offline }) },
     "server-install-reload": { page: page({ server: edge1, connection: undefined }) },
     "server-install-expired": { page: page({ server: { ...edge1, joinExpiresAt: ago(5) }, connection: undefined, install }) },
+    "server-ready-docker-failed": { page: page({ server: web4, agent: { info: { ...info, docker: undefined } }, usage, upkeep: { report: quietUpkeep } }) },
+    "server-upkeep-docker-failed": { page: page({ place: "upkeep", server: web4, upkeep: { report: quietUpkeep } }) },
+    "server-upkeep-setting-up": { page: page({ place: "upkeep", server: { ...web1, baseline: settingUp }, upkeep: { report: quietUpkeep } }) },
+    "server-upkeep-without-apt": { page: page({ place: "upkeep", server: { ...web1, baseline: withoutApt }, upkeep: { report: { ...quietUpkeep, updates: null } } }) },
+    "server-upkeep-turning-off": { page: page({ place: "upkeep", server: { ...web1, securityUpdates: false }, upkeep: { report: quietUpkeep } }) },
+    "server-upkeep-before-baseline": { page: page({ place: "upkeep", server: { ...web1, baseline: [] }, upkeep: { report: upkeep } }) },
     "server-joined": {
-      page: page({ server: { ...edge1, status: "ready", connected: true, via: "direct", agentVersion: "0.5.0", connectedAt: ago(0.2) }, connection: undefined, joined: true }),
+      page: page({ server: { ...edge1, status: "ready", connected: true, via: "direct", agentVersion: "0.5.0", connectedAt: ago(0.2), baseline: settingUp }, connection: undefined, joined: true }),
     },
     "server-ready": { page: page({ server: web1, agent: { info }, usage, upkeep: { report: upkeep } }) },
     "server-ready-member": { page: page({ server: web1, agent: { info }, role: "member", usage, upkeep: { report: quietUpkeep } }) },
@@ -294,7 +317,7 @@ export function serverScreens(user: User): Record<string, { page: ReactNode; val
     "server-upkeep-unread": { page: page({ place: "upkeep", server: web1, upkeep: { report: unreadUpkeep } }) },
     "server-upkeep-loading": { page: page({ place: "upkeep", server: web1 }) },
     "server-upkeep-old-agent": {
-      page: page({ place: "upkeep", server: web1, upkeep: { error: new ApiError(409, "The server's agent is too old to do this. Upgrade it first.") } }),
+      page: page({ place: "upkeep", server: { ...web1, baseline: [] }, upkeep: { error: new ApiError(409, "The server's agent is too old to do this. Upgrade it first.") } }),
     },
     "server-upkeep-disconnected": { page: page({ place: "upkeep", server: db1, connection: undefined }) },
     "server-update": { page: page({ place: "upkeep", server: web1, upkeep: { report: upkeep }, confirming: { server: web1, action: "update" } }) },

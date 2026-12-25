@@ -129,7 +129,7 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	default:
 		agents.Builds = builds
 	}
-	sender := deploykit.NewAppSender(agents, sqlite.NewServerAppService(db, planSealer))
+	sender := deploykit.NewServerSender(agents, sqlite.NewServerAppService(db, planSealer))
 	sender.Logger = logger
 	agents.OnSession = sender.ServeSession
 	if err := agents.Open(); err != nil {
@@ -152,7 +152,7 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 		mp.Path = path
 		providers = append(providers, mp)
 	}
-	clouds := deploykit.NewClouds(deploykit.NewProviders(providers...), connections, servers, agents)
+	clouds := deploykit.NewClouds(deploykit.NewProviders(providers...), connections, servers, agents, sender)
 	clouds.Logger = logger
 	if err := clouds.Open(); err != nil {
 		return fmt.Errorf("open clouds: %w", err)

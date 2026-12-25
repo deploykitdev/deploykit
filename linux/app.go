@@ -92,26 +92,39 @@ func (f appFiles) find() ([]deploykit.AppID, error) {
 	return ids, nil
 }
 
-func (f appFiles) load(id deploykit.AppID, v any) error {
-	b, err := os.ReadFile(f.path(id))
+func (f appFiles) load(id deploykit.AppID, v any) error { return loadJSON(f.path(id), v) }
+
+func (f appFiles) save(id deploykit.AppID, v any) error { return saveJSON(f.path(id), v) }
+
+func (f appFiles) delete(id deploykit.AppID) error {
+	err := os.Remove(f.path(id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func loadJSON(path string, v any) error {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
 	return json.Unmarshal(b, v)
 }
 
-func (f appFiles) save(id deploykit.AppID, v any) error {
+func saveJSON(path string, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	if saved, err := os.ReadFile(f.path(id)); err == nil && bytes.Equal(saved, b) {
+	if saved, err := os.ReadFile(path); err == nil && bytes.Equal(saved, b) {
 		return nil
 	}
-	if err := os.MkdirAll(f.dir, 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(f.dir, ".app-*")
+	tmp, err := os.CreateTemp(dir, ".saving-*")
 	if err != nil {
 		return err
 	}
@@ -120,16 +133,8 @@ func (f appFiles) save(id deploykit.AppID, v any) error {
 	if err = errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), f.path(id)); err != nil {
+	if err := os.Rename(tmp.Name(), path); err != nil {
 		return err
 	}
-	return syncDir(f.dir)
-}
-
-func (f appFiles) delete(id deploykit.AppID) error {
-	err := os.Remove(f.path(id))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	return err
+	return syncDir(dir)
 }

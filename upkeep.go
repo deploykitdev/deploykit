@@ -12,9 +12,8 @@ type Upkeep struct {
 }
 
 type PendingUpdates struct {
-	CheckedAt         time.Time         `json:"checkedAt,omitzero"`
-	SecurityAutomatic bool              `json:"securityAutomatic"`
-	Packages          []*PackageUpgrade `json:"packages"`
+	CheckedAt time.Time         `json:"checkedAt,omitzero"`
+	Packages  []*PackageUpgrade `json:"packages"`
 }
 
 type PackageUpgrade struct {
