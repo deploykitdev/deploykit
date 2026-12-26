@@ -258,6 +258,7 @@ func TestServerSender_RecordsNoNetworkItDoesNotUnderstand(t *testing.T) {
 		f.latestNetwork = &deploykit.NetworkReport{Key: "not a key"}
 		f.connect()
 		time.Sleep(time.Minute)
+		synctest.Wait()
 		f.set(func() {
 			if f.network != nil {
 				t.Errorf("recorded %+v", f.network)
@@ -518,7 +519,6 @@ type senderFixture struct {
 
 	latestNetwork    *deploykit.NetworkReport
 	network          *deploykit.NetworkReport
-	othersMustKnow   bool
 	recordNetworkErr error
 }
 
@@ -563,7 +563,7 @@ func newSenderFixture(t *testing.T) *senderFixture {
 			if f.recordNetworkErr == nil {
 				f.network = report
 			}
-			return f.othersMustKnow, f.recordNetworkErr
+			return false, f.recordNetworkErr
 		}})
 	return f
 }

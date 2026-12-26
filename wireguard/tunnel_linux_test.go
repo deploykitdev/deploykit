@@ -2,6 +2,7 @@ package wireguard_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"errors"
 	"net"
@@ -186,6 +187,61 @@ func TestTunnel_ChangesNothingThatIsRight(t *testing.T) {
 	}
 }
 
+func TestTunnel_KeepsItsSessionWhenNothingChanged(t *testing.T) {
+	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	a.ping(b.address)
+
+	b.run("nft", `table inet no_new_sessions {
+		chain in { type filter hook input priority -300; udp dport 51830 @th,64,8 { 1, 2 } drop; }
+	}`)
+	a.set()
+	a.ping(b.address)
+}
+
+func TestTunnel_IsDownWithoutProtection(t *testing.T) {
+	for name, tt := range map[string]struct {
+		change func(s *server)
+		want   deploykit.NetworkProblem
+	}{
+		"no nftables": {func(s *server) {
+			s.run("nft", "delete", "table", "inet", "deploykit0")
+			s.t.Setenv("PATH", s.t.TempDir())
+		}, deploykit.NetworkNoFirewall},
+		"addresses in use": {useThePrivateRange, deploykit.NetworkAddressTaken},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := os.Getenv("PATH")
+			a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+			a.ping(b.address)
+			tt.change(a)
+			var problem *deploykit.NetworkError
+			if err := a.trySet(); !errors.As(err, &problem) || problem.Problem != tt.want {
+				t.Fatalf("err=%v, want %s", err, tt.want)
+			}
+			t.Setenv("PATH", path)
+			if left := a.setup(); strings.Contains(left, "deploykit0") {
+				t.Fatalf("left behind:\n%s", left)
+			}
+			if tt.want == deploykit.NetworkNoFirewall {
+				a.set()
+				a.ping(b.address)
+			}
+		})
+	}
+}
+
+func TestTunnel_StaysUpWhenTheAgentStops(t *testing.T) {
+	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	a.do(func() {
+		if err := a.tunnel.SetTunnel(stopped, a.config()); err == nil {
+			t.Error("set after the agent was stopped")
+		}
+	})
+	a.ping(b.address)
+}
+
 func TestTunnel_PutsBackWhatWasChangedByHand(t *testing.T) {
 	for name, change := range map[string][]string{
 		"rules deleted":      {"nft", "delete", "table", "inet", "deploykit0"},
@@ -266,6 +322,15 @@ func TestTunnel_Delete(t *testing.T) {
 			t.Fatalf("peers=%+v, want none", peers)
 		}
 	}
+	a.set()
+	a.do(func() {
+		if err := a.tunnel.DeleteTunnel(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if left := a.setup(); strings.Contains(left, "deploykit0") {
+		t.Fatalf("left behind once set again:\n%s", left)
+	}
 }
 
 func TestTunnel_Problems(t *testing.T) {
@@ -279,12 +344,8 @@ func TestTunnel_Problems(t *testing.T) {
 				s.t.Cleanup(func() { conn.Close() })
 			})
 		}, deploykit.NetworkPortTaken},
-		"addresses in use": {func(s *server) {
-			s.run("ip", "link", "add", "lan0", "type", "dummy")
-			s.run("ip", "addr", "add", "10.93.200.1/24", "dev", "lan0")
-			s.run("ip", "link", "set", "lan0", "up")
-		}, deploykit.NetworkAddressTaken},
-		"no nftables": {func(s *server) { s.t.Setenv("PATH", s.t.TempDir()) }, deploykit.NetworkNoFirewall},
+		"addresses in use": {useThePrivateRange, deploykit.NetworkAddressTaken},
+		"no nftables":      {func(s *server) { s.t.Setenv("PATH", s.t.TempDir()) }, deploykit.NetworkNoFirewall},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newServer(t, "a")
@@ -305,6 +366,12 @@ func TestTunnel_Problems(t *testing.T) {
 	}
 }
 
+func useThePrivateRange(s *server) {
+	s.run("ip", "link", "add", "lan0", "type", "dummy")
+	s.run("ip", "addr", "add", "10.93.200.1/24", "dev", "lan0")
+	s.run("ip", "link", "set", "lan0", "up")
+}
+
 func TestTunnel_FindLocalAddresses(t *testing.T) {
 	a, b := newServer(t, "a"), newServer(t, "b")
 	connect(t, a, b, "192.0.2.1/24", "192.0.2.2/24")
@@ -312,6 +379,10 @@ func TestTunnel_FindLocalAddresses(t *testing.T) {
 	a.run("ip", "link", "add", "docker0", "type", "bridge")
 	a.run("ip", "addr", "add", "172.17.0.1/16", "dev", "docker0")
 	a.run("ip", "link", "set", "docker0", "up")
+	a.run("sh", "-c", "[ -e /dev/net/tun ] || { mkdir -p /dev/net && mknod /dev/net/tun c 10 200; }")
+	a.run("ip", "tuntap", "add", "dev", "tailscale0", "mode", "tun")
+	a.run("ip", "addr", "add", "100.64.0.7/32", "dev", "tailscale0")
+	a.run("ip", "link", "set", "tailscale0", "up")
 
 	a.do(func() {
 		found, err := a.tunnel.FindLocalAddresses(t.Context())
@@ -395,12 +466,16 @@ func connect(t testing.TB, a, b *server, addressOfA, addressOfB string) {
 	}
 }
 
-func (s *server) trySet() (err error) {
+func (s *server) config() *deploykit.TunnelConfig {
 	config := &deploykit.TunnelConfig{Secret: s.secret, Address: s.address}
 	if s.other != nil {
 		config.Peers = []deploykit.TunnelPeerConfig{{Key: s.other.key, Address: s.other.address, TryAt: s.other.endpoint}}
 	}
-	s.do(func() { err = s.tunnel.SetTunnel(s.t.Context(), config) })
+	return config
+}
+
+func (s *server) trySet() (err error) {
+	s.do(func() { err = s.tunnel.SetTunnel(s.t.Context(), s.config()) })
 	return err
 }
 

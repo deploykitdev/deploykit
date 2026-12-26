@@ -3,7 +3,6 @@ package wireguard
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -28,11 +27,12 @@ const (
 	addressLen = 32
 )
 
-var virtualLinks = []string{"bridge", "veth", "wireguard", "tun", "dummy", "vxlan", "ipip", "gre", "sit"}
+var virtualLinks = []string{"bridge", "veth", "wireguard", "tuntap", "dummy", "vxlan", "ipip", "gre", "sit"}
 
 type Tunnel struct {
 	wg       *wgctrl.Client
 	firewall []byte
+	deleted  bool
 }
 
 var _ deploykit.Tunnel = (*Tunnel)(nil)
@@ -63,10 +63,15 @@ func noWireGuard(err error) error {
 }
 
 func (t *Tunnel) SetTunnel(ctx context.Context, want *deploykit.TunnelConfig) error {
-	if err := checkRangeIsFree(); err != nil {
-		return err
+	err := checkRangeIsFree()
+	if err == nil {
+		t.deleted = false
+		err = t.setFirewall(ctx)
 	}
-	if err := t.setFirewall(ctx); err != nil {
+	if errors.As(err, new(*deploykit.NetworkError)) && ctx.Err() == nil {
+		return errors.Join(err, t.DeleteTunnel(ctx))
+	}
+	if err != nil {
 		return err
 	}
 	link, err := setLink()
@@ -83,30 +88,32 @@ func (t *Tunnel) SetTunnel(ctx context.Context, want *deploykit.TunnelConfig) er
 	if err := setAddress(link, want.Address); err != nil {
 		return err
 	}
-	if link.Attrs().Flags&net.FlagUp == 0 {
-		err := netlink.LinkSetUp(link)
-		if errors.Is(err, unix.EADDRINUSE) {
-			return portTaken(err)
-		}
-		if err != nil {
-			return fmt.Errorf("turn on %s: %w", deploykit.NetworkInterface, err)
-		}
+	err = netlink.LinkSetUp(link)
+	if errors.Is(err, unix.EADDRINUSE) {
+		return portTaken(err)
+	}
+	if err != nil {
+		return fmt.Errorf("turn on %s: %w", deploykit.NetworkInterface, err)
 	}
 	return setRoute(link, want.Address)
 }
 
 func (t *Tunnel) DeleteTunnel(ctx context.Context) error {
+	if t.deleted {
+		return nil
+	}
 	link, err := netlink.LinkByName(deploykit.NetworkInterface)
-	if isNoLink(err) {
-		return deleteFirewall(ctx)
+	if err == nil {
+		err = netlink.LinkDel(link)
 	}
-	if err != nil {
-		return err
-	}
-	if err := netlink.LinkDel(link); err != nil && !isNoLink(err) {
+	if err != nil && !isNoLink(err) {
 		return fmt.Errorf("delete %s: %w", deploykit.NetworkInterface, err)
 	}
-	return deleteFirewall(ctx)
+	if err := deleteFirewall(ctx); err != nil {
+		return err
+	}
+	t.deleted = true
+	return nil
 }
 
 func (t *Tunnel) FindTunnelPeers(context.Context) ([]deploykit.TunnelPeer, error) {
@@ -137,13 +144,13 @@ func (t *Tunnel) FindLocalAddresses(context.Context) ([]netip.Addr, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list interfaces: %w", err)
 	}
-	leadsOut, err := linksWithDefaultRoute()
+	defaults, err := defaultRoutes()
 	if err != nil {
 		return nil, err
 	}
 	var addresses []netip.Addr
 	for _, link := range links {
-		if slices.Contains(virtualLinks, link.Type()) && !leadsOut[link.Attrs().Index] {
+		if slices.Contains(virtualLinks, link.Type()) && !slices.ContainsFunc(defaults, func(r netlink.Route) bool { return r.LinkIndex == link.Attrs().Index }) {
 			continue
 		}
 		found, err := netlink.AddrList(link, netlink.FAMILY_ALL)
@@ -162,18 +169,12 @@ func (t *Tunnel) FindLocalAddresses(context.Context) ([]netip.Addr, error) {
 	return addresses, nil
 }
 
-func linksWithDefaultRoute() (map[int]bool, error) {
+func defaultRoutes() ([]netlink.Route, error) {
 	routes, err := netlink.RouteList(nil, netlink.FAMILY_ALL)
 	if err != nil {
 		return nil, fmt.Errorf("list routes: %w", err)
 	}
-	leadsOut := map[int]bool{}
-	for _, r := range routes {
-		if isDefault(r) {
-			leadsOut[r.LinkIndex] = true
-		}
-	}
-	return leadsOut, nil
+	return slices.DeleteFunc(routes, func(r netlink.Route) bool { return !isDefault(r) }), nil
 }
 
 func isDefault(r netlink.Route) bool {
@@ -234,15 +235,12 @@ func setLink() (netlink.Link, error) {
 func isNoLink(err error) bool { return errors.As(err, new(netlink.LinkNotFoundError)) }
 
 func outboundMTU() int {
-	routes, err := netlink.RouteList(nil, netlink.FAMILY_ALL)
+	routes, err := defaultRoutes()
 	if err != nil {
 		return usualMTU
 	}
 	smallest := 0
 	for _, r := range routes {
-		if !isDefault(r) {
-			continue
-		}
 		link, err := netlink.LinkByIndex(r.LinkIndex)
 		if err != nil {
 			continue
@@ -259,6 +257,7 @@ func setPeers(wg *wgctrl.Client, want *deploykit.TunnelConfig) error {
 	if err != nil {
 		return err
 	}
+	secret = asTheKernelKeepsIt(secret)
 	device, err := wg.Device(deploykit.NetworkInterface)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", deploykit.NetworkInterface, err)
@@ -275,7 +274,7 @@ func setPeers(wg *wgctrl.Client, want *deploykit.TunnelConfig) error {
 		surplus[p.PublicKey] = p
 	}
 	for _, p := range want.Peers {
-		key, err := parseKey(p.Key)
+		key, err := wgtypes.ParseKey(string(p.Key))
 		if err != nil {
 			return err
 		}
@@ -301,16 +300,14 @@ func setPeers(wg *wgctrl.Client, want *deploykit.TunnelConfig) error {
 	return nil
 }
 
-func portTaken(err error) error {
-	return &deploykit.NetworkError{Problem: deploykit.NetworkPortTaken, Err: err}
+func asTheKernelKeepsIt(k wgtypes.Key) wgtypes.Key {
+	k[0] &= 248
+	k[31] = k[31]&127 | 64
+	return k
 }
 
-func parseKey(k deploykit.NetworkKey) (wgtypes.Key, error) {
-	b, err := base64.StdEncoding.DecodeString(string(k))
-	if err != nil {
-		return wgtypes.Key{}, err
-	}
-	return wgtypes.NewKey(b)
+func portTaken(err error) error {
+	return &deploykit.NetworkError{Problem: deploykit.NetworkPortTaken, Err: err}
 }
 
 func changeOf(key wgtypes.Key, want deploykit.TunnelPeerConfig, now wgtypes.Peer, exists bool) (change wgtypes.PeerConfig, differs bool) {
@@ -361,15 +358,6 @@ func setAddress(link netlink.Link, want netip.Addr) error {
 
 func setRoute(link netlink.Link, from netip.Addr) error {
 	network := &net.IPNet{IP: deploykit.PrivateRange.Addr().AsSlice(), Mask: net.CIDRMask(deploykit.PrivateRange.Bits(), addressLen)}
-	have, err := netlink.RouteList(link, netlink.FAMILY_V4)
-	if err != nil {
-		return fmt.Errorf("list routes of %s: %w", deploykit.NetworkInterface, err)
-	}
-	for _, r := range have {
-		if r.Dst != nil && r.Dst.String() == network.String() && r.Src.Equal(from.AsSlice()) {
-			return nil
-		}
-	}
 	route := &netlink.Route{LinkIndex: link.Attrs().Index, Scope: netlink.SCOPE_LINK, Dst: network, Src: from.AsSlice()}
 	if err := netlink.RouteReplace(route); err != nil {
 		return fmt.Errorf("add the route to %s: %w", network, err)

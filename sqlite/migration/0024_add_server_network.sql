@@ -8,3 +8,4 @@ UPDATE servers SET network_address = (
 );
 
 CREATE UNIQUE INDEX servers_network_address ON servers (organization_id, network_address);
+CREATE UNIQUE INDEX servers_network_key ON servers (organization_id, network ->> 'key');

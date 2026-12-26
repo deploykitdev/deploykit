@@ -71,6 +71,21 @@ func TestNewNetworkSpec(t *testing.T) {
 	}
 }
 
+func TestNewNetworkSpec_KeepsItsOwnEndpointsHoweverManyServersSeeItElsewhere(t *testing.T) {
+	t.Parallel()
+	home := &deploykit.Server{ID: deploykit.ServerID{1}, IPv4: netip.MustParseAddr("192.0.2.2"), Network: &deploykit.NetworkReport{Key: newNetworkKey(t), Endpoints: endpointsAt(privateB)}}
+	servers := []*deploykit.Server{home}
+	for i := range 20 {
+		seenAt := netip.AddrPortFrom(netip.MustParseAddr("203.0.113.9"), uint16(40000+i))
+		servers = append(servers, &deploykit.Server{ID: deploykit.ServerID{byte(10 + i)}, Network: &deploykit.NetworkReport{Peers: []deploykit.PeerReport{{ServerID: home.ID, Endpoint: seenAt}}}})
+	}
+	got := deploykit.NewNetworkSpec(&deploykit.Server{ID: deploykit.ServerID{2}}, servers).Peers[0].Endpoints
+	want := endpointsAt(publicB, "203.0.113.9:40000", "203.0.113.9:40001", "203.0.113.9:40002", privateB)
+	if !slices.Equal(got, want) {
+		t.Errorf("endpoints=%v, want %v", got, want)
+	}
+}
+
 func TestNetworkSpec_Validate(t *testing.T) {
 	t.Parallel()
 	b := deploykit.NetworkPeer{ServerID: deploykit.ServerID{2}, Address: serverAddress(2), Key: newNetworkKey(t)}
@@ -142,7 +157,6 @@ func TestNetworkReport_Understood(t *testing.T) {
 	}{
 		{"Fine", &deploykit.NetworkReport{Key: key, Peers: []deploykit.PeerReport{{State: deploykit.PeerConnected}}}, true},
 		{"NewerProblem", &deploykit.NetworkReport{Key: key, Problem: "gremlins"}, true},
-		{"Nothing", nil, false},
 		{"NoKey", &deploykit.NetworkReport{Key: "x"}, false},
 		{"NewerState", &deploykit.NetworkReport{Key: key, Peers: []deploykit.PeerReport{{State: "relayed"}}}, false},
 	} {

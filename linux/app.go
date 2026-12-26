@@ -23,15 +23,7 @@ var _ deploykit.AppRecordStore = (*AppRecordStore)(nil)
 func NewAppRecordStore(dir string) *AppRecordStore { return &AppRecordStore{appFiles{dir}} }
 
 func (s *AppRecordStore) LoadAppRecord(id deploykit.AppID) (*deploykit.AppRecord, error) {
-	var record deploykit.AppRecord
-	err := s.files.load(id, &record)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &record, nil
+	return loadSaved[deploykit.AppRecord](s.files.path(id))
 }
 
 func (s *AppRecordStore) SaveAppRecord(id deploykit.AppID, record *deploykit.AppRecord) error {
@@ -110,6 +102,18 @@ func loadJSON(path string, v any) error {
 		return err
 	}
 	return json.Unmarshal(b, v)
+}
+
+func loadSaved[T any](path string) (*T, error) {
+	var v T
+	err := loadJSON(path, &v)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &v, nil
 }
 
 func saveJSON(path string, v any) error {

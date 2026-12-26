@@ -67,6 +67,8 @@ func TestSchemaViolations(t *testing.T) {
 		CREATE TABLE fk_not_indexed (server_id TEXT NOT NULL REFERENCES ok_servers (id) CHECK (server_id GLOB 'srv_*' AND length(server_id) = 30)) STRICT;
 		CREATE TABLE fk_not_first (name TEXT NOT NULL, server_id TEXT NOT NULL REFERENCES ok_servers (id) CHECK (server_id GLOB 'srv_*' AND length(server_id) = 30)) STRICT;
 		CREATE INDEX fk_not_first_name_server_id ON fk_not_first (name, server_id);
+		CREATE TABLE fk_in_expression (server_id TEXT NOT NULL REFERENCES ok_servers (id) CHECK (server_id GLOB 'srv_*' AND length(server_id) = 30)) STRICT;
+		CREATE INDEX fk_in_expression_server_id ON fk_in_expression (lower(server_id));
 	`)
 	want := []string{
 		"table not_strict: not STRICT",
@@ -81,6 +83,7 @@ func TestSchemaViolations(t *testing.T) {
 		"fk_other_prefix.server_id: ID prefix is site, but it references ok_servers.id with prefix srv",
 		"fk_not_indexed (server_id): foreign key has no index starting with its columns",
 		"fk_not_first (server_id): foreign key has no index starting with its columns",
+		"fk_in_expression (server_id): foreign key has no index starting with its columns",
 	}
 	got := schemaViolations(t, tx)
 	slices.Sort(got)
@@ -298,7 +301,7 @@ func isIndexed(tb testing.TB, tx *sqlite.Tx, table string, cols []string) bool {
 	}
 
 	for _, index := range mustQueryStrings(tb, tx, `SELECT name FROM pragma_index_list(?)`, table) {
-		indexCols := mustQueryStrings(tb, tx, `SELECT name FROM pragma_index_info(?) ORDER BY seqno`, index)
+		indexCols := mustQueryStrings(tb, tx, `SELECT coalesce(name, '') FROM pragma_index_info(?) ORDER BY seqno`, index)
 		if len(indexCols) < len(want) {
 			continue
 		}

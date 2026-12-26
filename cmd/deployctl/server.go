@@ -278,7 +278,11 @@ func describeNetwork(s *http.ServerResponse) string {
 			connected++
 		}
 	}
-	return fmt.Sprintf("%s, connected to %d of %s", s.NetworkAddress, connected, plural(len(s.Network.Peers), "other server"))
+	was := "connected"
+	if !s.Connected {
+		was = "last connected"
+	}
+	return fmt.Sprintf("%s, %s to %d of %s", s.NetworkAddress, was, connected, plural(len(s.Network.Peers), "other server"))
 }
 
 func baselineTask(item deploykit.BaselineItem, want deploykit.BaselineWant) string {

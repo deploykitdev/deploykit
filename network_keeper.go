@@ -51,11 +51,13 @@ var _ NetworkRunner = (*NetworkKeeper)(nil)
 
 func NewNetworkKeeper(tunnel Tunnel, store NetworkStore) *NetworkKeeper {
 	return &NetworkKeeper{
-		CheckInterval:    15 * time.Second,
-		ConnectInterval:  2 * time.Second,
-		TryEndpointFor:   10 * time.Second,
-		ConnectTimeout:   time.Minute,
-		HandshakeExpires: 3 * time.Minute,
+		CheckInterval:   15 * time.Second,
+		ConnectInterval: 2 * time.Second,
+		TryEndpointFor:  10 * time.Second,
+		ConnectTimeout:  time.Minute,
+		// The kernel can let an idle tunnel's handshake get 190 seconds old: it renews it with the first packet after
+		// REJECT_AFTER_TIME - KEEPALIVE_TIMEOUT - REKEY_TIMEOUT (165), and they come 25 apart (drivers/net/wireguard/receive.c).
+		HandshakeExpires: 4 * time.Minute,
 		Logger:           slog.New(slog.DiscardHandler),
 		tunnel:           tunnel,
 		store:            store,
@@ -74,11 +76,7 @@ func (k *NetworkKeeper) Open() error {
 		k.Logger.Error("saved network not read", "err", err)
 	}
 	if record != nil {
-		if _, err := record.Secret.Key(); err != nil {
-			k.Logger.Error("saved network not used", "err", err)
-		} else {
-			k.record = *record
-		}
+		k.record = *record
 	}
 	k.ctx, k.cancel = context.WithCancel(context.Background())
 	k.task.Go(k.run)
@@ -158,7 +156,7 @@ func (k *NetworkKeeper) run() {
 
 func (k *NetworkKeeper) keep(record *NetworkRecord) (wait time.Duration) {
 	err := k.keepTunnel(record)
-	if k.ctx.Err() != nil || record.Spec == nil {
+	if record.Spec == nil {
 		return k.CheckInterval
 	}
 	key, keyErr := record.Secret.Key()
@@ -176,7 +174,7 @@ func (k *NetworkKeeper) keep(record *NetworkRecord) (wait time.Duration) {
 			wait = k.ConnectInterval
 		}
 	}
-	if err := errors.Join(err, keyErr, addressesErr); err != nil && k.ctx.Err() == nil {
+	if err := errors.Join(err, keyErr, addressesErr); err != nil {
 		report.Problem, report.Output = NetworkNotSet, err.Error()
 		var known *NetworkError
 		if errors.As(err, &known) {
@@ -204,8 +202,8 @@ func (k *NetworkKeeper) publish(report *NetworkReport) {
 }
 
 func (k *NetworkKeeper) keepTunnel(record *NetworkRecord) error {
-	k.forgetPeersNotIn(record.Spec)
 	if record.Spec == nil || len(record.Spec.Peers) == 0 {
+		clear(k.peers)
 		return k.tunnel.DeleteTunnel(k.ctx)
 	}
 	found, err := k.tunnel.FindTunnelPeers(k.ctx)
@@ -221,22 +219,16 @@ func (k *NetworkKeeper) keepTunnel(record *NetworkRecord) error {
 	return k.tunnel.SetTunnel(k.ctx, config)
 }
 
-func (k *NetworkKeeper) forgetPeersNotIn(spec *NetworkSpec) {
-	for key := range k.peers {
-		if spec == nil || !slices.ContainsFunc(spec.Peers, func(p NetworkPeer) bool { return p.Key == key }) {
-			delete(k.peers, key)
-		}
-	}
-}
-
 func (k *NetworkKeeper) lookAt(peers []NetworkPeer, found []TunnelPeer) {
 	now := time.Now().UTC()
+	before := k.peers
+	k.peers = map[NetworkKey]*keptPeer{}
 	for _, p := range peers {
-		kept := k.peers[p.Key]
+		kept := before[p.Key]
 		if kept == nil {
 			kept = &keptPeer{state: PeerConnecting, since: now}
-			k.peers[p.Key] = kept
 		}
+		k.peers[p.Key] = kept
 		state := kept.state
 		i := slices.IndexFunc(found, func(x TunnelPeer) bool { return x.Key == p.Key })
 		switch {

@@ -112,10 +112,26 @@ func TestNetworkKeeper_AloneItReportsItsKeyWithoutATunnel(t *testing.T) {
 	})
 }
 
-func TestNetworkKeeper_TouchesNothingAndSaysNothingUntilTold(t *testing.T) {
+func TestNetworkKeeper_AnIdleTunnelStaysConnected(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const oldestHandshakeTheKernelAllows = 190 * time.Second
+		f := newNetworkFixture(t)
+		f.answer(publicB)
+		f.apply(f.peer(2, publicB))
+		time.Sleep(f.keeper.ConnectInterval)
+		f.mustBe("2 connected at " + publicB)
+		f.answer()
+		time.Sleep(oldestHandshakeTheKernelAllows + f.keeper.CheckInterval)
+		f.mustBe("2 connected at " + publicB)
+	})
+}
+
+func TestNetworkKeeper_UntilToldItOnlyDeletesTheTunnelOfTheServerItWasBefore(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newNetworkFixture(t)
+		f.set(func() { f.config = &deploykit.TunnelConfig{} })
 		time.Sleep(time.Hour)
 		if r := f.latest(); r != nil {
 			t.Errorf("reported %+v", r)

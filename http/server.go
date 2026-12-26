@@ -71,15 +71,9 @@ func newBaselineResponses(reports []*deploykit.BaselineReport) []BaselineRespons
 }
 
 type NetworkResponse struct {
-	Problem *networkProblem `json:"problem,omitempty"`
-	Output  string          `json:"output,omitempty"`
-	Peers   []peerResponse  `json:"peers"`
-}
-
-type networkProblem struct {
-	Code    deploykit.NetworkProblem `json:"code"`
-	Message string                   `json:"message"`
-	Params  map[string]any           `json:"params,omitempty"`
+	Problem *errorBody     `json:"problem,omitempty"`
+	Output  string         `json:"output,omitempty"`
+	Peers   []peerResponse `json:"peers"`
 }
 
 type peerResponse struct {
@@ -95,7 +89,7 @@ func newNetworkResponse(r *deploykit.NetworkReport) *NetworkResponse {
 	resp := &NetworkResponse{Output: r.Output, Peers: make([]peerResponse, len(r.Peers))}
 	if r.Problem != "" {
 		text, params := r.Problem.Message()
-		resp.Problem = &networkProblem{Code: r.Problem, Message: text.Format(params), Params: wireParams(params)}
+		resp.Problem = &errorBody{Code: string(r.Problem), Message: text.Format(params), Params: wireParams(params)}
 	}
 	for i, p := range r.Peers {
 		resp.Peers[i] = peerResponse{ServerID: p.ServerID, State: p.State, Since: p.Since}

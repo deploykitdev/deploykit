@@ -17,7 +17,10 @@ const (
 	NetworkPort      = 51830
 )
 
-const MaxNetworkEndpoints = 8
+const (
+	MaxNetworkEndpoints  = 8
+	maxObservedEndpoints = 3
+)
 
 var (
 	PrivateRange = netip.MustParsePrefix("10.93.0.0/16")
@@ -68,28 +71,29 @@ func NewNetworkSpec(server *Server, others []*Server) *NetworkSpec {
 
 func endpointsOf(server *Server, others []*Server) []netip.AddrPort {
 	var endpoints []netip.AddrPort
-	add := func(e netip.AddrPort) {
-		if e.IsValid() && !slices.Contains(endpoints, e) && len(endpoints) < MaxNetworkEndpoints {
+	add := func(e netip.AddrPort, most int) {
+		if e.IsValid() && !slices.Contains(endpoints, e) && len(endpoints) < most {
 			endpoints = append(endpoints, e)
 		}
 	}
 	for _, a := range []netip.Addr{server.IPv4, server.IPv6} {
 		if a.IsValid() {
-			add(netip.AddrPortFrom(a, NetworkPort))
+			add(netip.AddrPortFrom(a, NetworkPort), MaxNetworkEndpoints)
 		}
 	}
+	public := len(endpoints)
 	for _, x := range others {
 		if x.Network == nil || x.ID == server.ID {
 			continue
 		}
 		for _, p := range x.Network.Peers {
 			if p.ServerID == server.ID {
-				add(p.Endpoint)
+				add(p.Endpoint, public+maxObservedEndpoints)
 			}
 		}
 	}
 	for _, e := range server.Network.Endpoints {
-		add(e)
+		add(e, MaxNetworkEndpoints)
 	}
 	return endpoints
 }
@@ -150,7 +154,7 @@ type PeerReport struct {
 }
 
 func (r *NetworkReport) Understood() bool {
-	return r != nil && r.Key.Valid() && !slices.ContainsFunc(r.Peers, func(p PeerReport) bool { return !p.State.Valid() })
+	return r.Key.Valid() && !slices.ContainsFunc(r.Peers, func(p PeerReport) bool { return !p.State.Valid() })
 }
 
 func (r *NetworkReport) TellsOthersTheSameAs(last *NetworkReport) bool {

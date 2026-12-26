@@ -533,6 +533,18 @@ func TestServerShow(t *testing.T) {
 	}
 }
 
+func TestServerShow_NetworkOfADisconnectedServerIsFromBefore(t *testing.T) {
+	t.Parallel()
+	d, org, c := startWithServers(t)
+	s := d.mustServer(t, org, &deploykit.Server{Name: "nas", Status: deploykit.ServerReady})
+	if _, err := d.baselines.RecordNetwork(t.Context(), org.ID, s.ID, &deploykit.NetworkReport{Peers: []deploykit.PeerReport{{ServerID: deploykit.ServerID{1}, State: deploykit.PeerConnected}}}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := c.run(t, "server", "show", "nas"); err != nil || !strings.Contains(out, "Network  10.93.0.1, last connected to 1 of 1 other server\n") {
+		t.Errorf("err=%v\n%s", err, out)
+	}
+}
+
 func TestServerShow_Disconnected(t *testing.T) {
 	t.Parallel()
 	d, org, c := startWithServers(t)

@@ -32,10 +32,14 @@ func recordNetwork(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, 
 	if err != nil {
 		return false, fmt.Errorf("encode network: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		UPDATE servers SET network = ?
 		WHERE id = ? AND organization_id = ? AND network IS NOT ?
-	`, string(encoded), nullID(&serverID), nullID(&orgID), string(encoded)); err != nil {
+	`, string(encoded), nullID(&serverID), nullID(&orgID), string(encoded))
+	if isUniqueViolation(err) {
+		return false, deploykit.Errorf(deploykit.ECONFLICT, "Another server of the organization has this network key.")
+	}
+	if err != nil {
 		return false, fmt.Errorf("update network: %w", err)
 	}
 	return !report.TellsOthersTheSameAs(server.Network), nil

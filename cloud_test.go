@@ -574,6 +574,27 @@ func TestClouds_ForgetServer(t *testing.T) {
 		}
 	})
 
+	t.Run("TellsTheOthers", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			conn := newTestConnection()
+			server := newTestServer(conn, deploykit.ServerFailed)
+			servers := &mock.ServerService{
+				FindServerByIDFn: func(context.Context, deploykit.OrganizationID, deploykit.ServerID) (*deploykit.Server, error) {
+					return server, nil
+				},
+				DeleteServerFn: func(context.Context, deploykit.OrganizationID, deploykit.ServerID, deploykit.ServerStatus) error {
+					return nil
+				},
+			}
+			n := newNeighbour(t, conn.OrganizationID)
+			c := deploykit.NewClouds(deploykit.NewProviders(), nil, servers, n.agents, n.sender)
+			if err := c.ForgetServer(t.Context(), conn.OrganizationID, server.ID); err != nil {
+				t.Fatal(err)
+			}
+			n.mustHaveBeenToldAgain(t)
+		})
+	})
+
 	t.Run("ErrNotFailed", func(t *testing.T) {
 		for _, status := range []deploykit.ServerStatus{deploykit.ServerCreating, deploykit.ServerStarting, deploykit.ServerRunning, deploykit.ServerDeleting} {
 			t.Run(string(status), func(t *testing.T) {
@@ -1034,6 +1055,21 @@ func TestClouds_Worker(t *testing.T) {
 		})
 	})
 
+	t.Run("DeletingTellsTheOthers", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			w.cloud.DeleteServerFn = func(context.Context, deploykit.ServerID) error { return nil }
+			n := newNeighbour(t, w.conn.OrganizationID)
+			w.clouds = deploykit.NewClouds(deploykit.NewProviders(testProvider(w.cloud)), findingConnection(w.conn), w.servers, n.agents, n.sender)
+			s := w.add(deploykit.ServerDeleting)
+			w.open(t)
+
+			w.servers.waitFor(t, s.ID, "forgotten", forgotten)
+			w.close()
+			n.mustHaveBeenToldAgain(t)
+		})
+	})
+
 	t.Run("DeletesBroughtWithoutAskingTheProvider", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			w := newWorker(t)
@@ -1221,6 +1257,51 @@ func TestClouds_Worker(t *testing.T) {
 			w.mustLogNothing(t)
 		})
 	})
+}
+
+type neighbour struct {
+	agents *mock.AgentService
+	sender *deploykit.ServerSender
+	told   atomic.Int32
+}
+
+func newNeighbour(t *testing.T, orgID deploykit.OrganizationID) *neighbour {
+	t.Helper()
+	n := &neighbour{}
+	n.agents = &mock.AgentService{
+		AppsFn: func(deploykit.OrganizationID, deploykit.ServerID) deploykit.AppRunner {
+			return &mock.AppRunner{ApplyFn: func(context.Context, *deploykit.ServerSpec) error {
+				n.told.Add(1)
+				return nil
+			}}
+		},
+		WatchBaselineFn: func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ func([]*deploykit.BaselineReport) error) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+		WatchNetworkFn: func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ func(*deploykit.NetworkReport) error) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+		DisconnectFn: func(deploykit.OrganizationID, deploykit.ServerID) {},
+	}
+	n.sender = deploykit.NewServerSender(n.agents, &mock.ServerAppService{
+		FindServerSpecFn: func(context.Context, deploykit.OrganizationID, deploykit.ServerID) (*deploykit.ServerSpec, error) {
+			return &deploykit.ServerSpec{}, nil
+		},
+	})
+	n.sender.ResendInterval = 1000 * time.Hour
+	go n.sender.ServeSession(t.Context(), orgID, newServerID())
+	synctest.Wait()
+	return n
+}
+
+func (n *neighbour) mustHaveBeenToldAgain(t *testing.T) {
+	t.Helper()
+	synctest.Wait()
+	if told := n.told.Load(); told != 2 {
+		t.Fatalf("told what to run %d times, want again after the other server was gone", told)
+	}
 }
 
 type worker struct {

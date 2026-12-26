@@ -75,6 +75,10 @@ Another server in this organization has this name.
   in: sqlite/server.go
   → Another server in this organization has this name.
 
+Another server of the organization has this network key.
+  in: sqlite/network.go
+  → Another server of the organization has this network key.
+
 Another server's agent has this key.
   in: sqlite/server.go
   → Another server's agent has this key.

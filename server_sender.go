@@ -30,6 +30,13 @@ type serverLine struct {
 	orgID   OrganizationID
 }
 
+func (l *serverLine) wake() {
+	select {
+	case l.changed <- struct{}{}:
+	default:
+	}
+}
+
 func (l *serverLine) forgetChanges() {
 	select {
 	case <-l.changed:
@@ -59,23 +66,16 @@ func (s *ServerSender) line(id ServerID) *serverLine {
 }
 
 func (s *ServerSender) Wake(id ServerID) {
-	select {
-	case s.line(id).changed <- struct{}{}:
-	default:
-	}
+	s.line(id).wake()
 }
 
 func (s *ServerSender) WakeOthers(orgID OrganizationID, id ServerID) {
 	s.mu.Lock()
-	var others []ServerID
+	defer s.mu.Unlock()
 	for other, line := range s.lines {
 		if other != id && line.orgID == orgID {
-			others = append(others, other)
+			line.wake()
 		}
-	}
-	s.mu.Unlock()
-	for _, other := range others {
-		s.Wake(other)
 	}
 }
 

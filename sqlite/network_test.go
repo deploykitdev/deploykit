@@ -52,6 +52,28 @@ func TestServerAppService_RecordNetwork(t *testing.T) {
 	record(&deploykit.NetworkReport{Key: "k2"}, true)
 }
 
+func TestServerAppService_RecordNetwork_ErrKeyOfAnotherServer(t *testing.T) {
+	t.Parallel()
+	f := newAppFixture(t)
+	other := f.mustOtherOrganization(t)
+	web2 := mustServer(t, f.db, f.org.ID, f.connection.ID, "web-2")
+	stranger := mustBroughtServer(t, f.db, other.ID, "stranger", []byte("n"), storedNow())
+	record := func(orgID deploykit.OrganizationID, id deploykit.ServerID) error {
+		_, err := f.serverApps.RecordNetwork(t.Context(), orgID, id, &deploykit.NetworkReport{Key: "k"})
+		return err
+	}
+	if err := record(f.org.ID, f.server.ID); err != nil {
+		t.Fatal(err)
+	}
+	mustCode(t, record(f.org.ID, web2.ID), deploykit.ECONFLICT)
+	if err := record(other.ID, stranger.ID); err != nil {
+		t.Errorf("another organization's server with the same key: %v", err)
+	}
+	if server, err := f.servers.FindServerByID(t.Context(), f.org.ID, web2.ID); err != nil || server.Network != nil {
+		t.Errorf("err=%v network=%+v, want nothing recorded", err, server.Network)
+	}
+}
+
 func TestServerAppService_FindServerSpec_Network(t *testing.T) {
 	t.Parallel()
 	f := newAppFixture(t)
