@@ -119,7 +119,8 @@ type NetworkKey string
 
 func (k NetworkKey) Valid() bool {
 	b, err := base64.StdEncoding.DecodeString(string(k))
-	return err == nil && len(b) == networkKeyLen
+	spelledItsOnlyWay := base64.StdEncoding.EncodeToString(b) == string(k)
+	return err == nil && len(b) == networkKeyLen && spelledItsOnlyWay
 }
 
 const networkKeyLen = 32

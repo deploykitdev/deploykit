@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os/exec"
 	"slices"
 	"time"
 
@@ -109,11 +110,12 @@ func (t *Tunnel) DeleteTunnel(ctx context.Context) error {
 	if err != nil && !isNoLink(err) {
 		return fmt.Errorf("delete %s: %w", deploykit.NetworkInterface, err)
 	}
-	if err := deleteFirewall(ctx); err != nil {
-		return err
+	err = deleteFirewall(ctx)
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil
 	}
-	t.deleted = true
-	return nil
+	t.deleted = err == nil
+	return err
 }
 
 func (t *Tunnel) FindTunnelPeers(context.Context) ([]deploykit.TunnelPeer, error) {
@@ -191,8 +193,11 @@ func checkRangeIsFree() error {
 		return fmt.Errorf("list routes: %w", err)
 	}
 	ours := 0
-	if link, err := netlink.LinkByName(deploykit.NetworkInterface); err == nil {
+	link, err := netlink.LinkByName(deploykit.NetworkInterface)
+	if err == nil {
 		ours = link.Attrs().Index
+	} else if !isNoLink(err) {
+		return err
 	}
 	for _, r := range routes {
 		if isDefault(r) || r.LinkIndex == ours && ours != 0 {

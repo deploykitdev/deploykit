@@ -230,6 +230,24 @@ func TestTunnel_IsDownWithoutProtection(t *testing.T) {
 	}
 }
 
+func TestTunnel_DeletesItsRulesOnceNftablesIsBack(t *testing.T) {
+	path := os.Getenv("PATH")
+	a, _ := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	t.Setenv("PATH", t.TempDir())
+	if err := a.trySet(); err == nil {
+		t.Fatal("set without nftables")
+	}
+	t.Setenv("PATH", path)
+	a.do(func() {
+		if err := a.tunnel.DeleteTunnel(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if left := a.setup(); strings.Contains(left, "deploykit0") {
+		t.Fatalf("left behind:\n%s", left)
+	}
+}
+
 func TestTunnel_StaysUpWhenTheAgentStops(t *testing.T) {
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	stopped, stop := context.WithCancel(t.Context())

@@ -3,7 +3,6 @@ package wireguard
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -58,9 +57,6 @@ func noFirewall(err error) error {
 
 func deleteFirewall(ctx context.Context) error {
 	_, err := nft(ctx, firewallTable+"\ndelete "+firewallTable+"\n", "-f", "-")
-	if errors.Is(err, exec.ErrNotFound) {
-		return nil
-	}
 	return err
 }
 

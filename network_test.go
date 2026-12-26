@@ -158,6 +158,8 @@ func TestNetworkReport_Understood(t *testing.T) {
 		{"Fine", &deploykit.NetworkReport{Key: key, Peers: []deploykit.PeerReport{{State: deploykit.PeerConnected}}}, true},
 		{"NewerProblem", &deploykit.NetworkReport{Key: key, Problem: "gremlins"}, true},
 		{"NoKey", &deploykit.NetworkReport{Key: "x"}, false},
+		{"KeySpelledAnotherWay", &deploykit.NetworkReport{Key: deploykit.NetworkKey(strings.Repeat("A", 42) + "B=")}, false},
+		{"KeyWithNewline", &deploykit.NetworkReport{Key: key + "\n"}, false},
 		{"NewerState", &deploykit.NetworkReport{Key: key, Peers: []deploykit.PeerReport{{State: "relayed"}}}, false},
 	} {
 		if got := tt.report.Understood(); got != tt.want {

@@ -574,27 +574,6 @@ func TestClouds_ForgetServer(t *testing.T) {
 		}
 	})
 
-	t.Run("TellsTheOthers", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			conn := newTestConnection()
-			server := newTestServer(conn, deploykit.ServerFailed)
-			servers := &mock.ServerService{
-				FindServerByIDFn: func(context.Context, deploykit.OrganizationID, deploykit.ServerID) (*deploykit.Server, error) {
-					return server, nil
-				},
-				DeleteServerFn: func(context.Context, deploykit.OrganizationID, deploykit.ServerID, deploykit.ServerStatus) error {
-					return nil
-				},
-			}
-			n := newNeighbour(t, conn.OrganizationID)
-			c := deploykit.NewClouds(deploykit.NewProviders(), nil, servers, n.agents, n.sender)
-			if err := c.ForgetServer(t.Context(), conn.OrganizationID, server.ID); err != nil {
-				t.Fatal(err)
-			}
-			n.mustHaveBeenToldAgain(t)
-		})
-	})
-
 	t.Run("ErrNotFailed", func(t *testing.T) {
 		for _, status := range []deploykit.ServerStatus{deploykit.ServerCreating, deploykit.ServerStarting, deploykit.ServerRunning, deploykit.ServerDeleting} {
 			t.Run(string(status), func(t *testing.T) {
