@@ -51,7 +51,7 @@ func TestNewNetworkSpec(t *testing.T) {
 	deleting := server(5, &deploykit.NetworkReport{Key: newNetworkKey(t)})
 	deleting.Status = deploykit.ServerDeleting
 
-	got := deploykit.NewNetworkSpec(a, []*deploykit.Server{a, b, c, notReported, deleting})
+	got := deploykit.NewNetworkSpec(a, []*deploykit.Server{a, b, c, notReported, deleting}, nil)
 	want := &deploykit.NetworkSpec{Address: a.NetworkAddress, Peers: []deploykit.NetworkPeer{
 		{ServerID: b.ID, Address: b.NetworkAddress, Key: b.Network.Key, Endpoints: endpointsAt(publicB, observedB, privateB)},
 		{ServerID: c.ID, Address: c.NetworkAddress, Key: c.Network.Key},
@@ -66,7 +66,7 @@ func TestNewNetworkSpec(t *testing.T) {
 	for i := range 20 {
 		b.Network.Endpoints = append(b.Network.Endpoints, netip.AddrPortFrom(netip.AddrFrom4([4]byte{10, 0, 1, byte(i)}), 1))
 	}
-	if n := len(deploykit.NewNetworkSpec(a, []*deploykit.Server{b}).Peers[0].Endpoints); n != deploykit.MaxNetworkEndpoints {
+	if n := len(deploykit.NewNetworkSpec(a, []*deploykit.Server{b}, nil).Peers[0].Endpoints); n != deploykit.MaxNetworkEndpoints {
 		t.Errorf("%d endpoints, want at most %d", n, deploykit.MaxNetworkEndpoints)
 	}
 }
@@ -79,10 +79,54 @@ func TestNewNetworkSpec_KeepsItsOwnEndpointsHoweverManyServersSeeItElsewhere(t *
 		seenAt := netip.AddrPortFrom(netip.MustParseAddr("203.0.113.9"), uint16(40000+i))
 		servers = append(servers, &deploykit.Server{ID: deploykit.ServerID{byte(10 + i)}, Network: &deploykit.NetworkReport{Peers: []deploykit.PeerReport{{ServerID: home.ID, Endpoint: seenAt}}}})
 	}
-	got := deploykit.NewNetworkSpec(&deploykit.Server{ID: deploykit.ServerID{2}}, servers).Peers[0].Endpoints
+	got := deploykit.NewNetworkSpec(&deploykit.Server{ID: deploykit.ServerID{2}}, servers, nil).Peers[0].Endpoints
 	want := endpointsAt(publicB, "203.0.113.9:40000", "203.0.113.9:40001", "203.0.113.9:40002", privateB)
 	if !slices.Equal(got, want) {
 		t.Errorf("endpoints=%v, want %v", got, want)
+	}
+}
+
+func TestNewNetworkSpec_TriesWhereDeploykitSeesAServerFirstAmongWhatWasSeen(t *testing.T) {
+	t.Parallel()
+	home := &deploykit.Server{ID: deploykit.ServerID{1}, IPv4: netip.MustParseAddr("192.0.2.2"), NetworkSighting: netip.MustParseAddrPort(observedB), Network: &deploykit.NetworkReport{Key: newNetworkKey(t), Endpoints: endpointsAt(privateB)}}
+	servers := []*deploykit.Server{home}
+	for i := range 3 {
+		seenAt := netip.AddrPortFrom(netip.MustParseAddr("203.0.113.9"), uint16(40000+i))
+		servers = append(servers, &deploykit.Server{ID: deploykit.ServerID{byte(10 + i)}, Network: &deploykit.NetworkReport{Peers: []deploykit.PeerReport{{ServerID: home.ID, Endpoint: seenAt}}}})
+	}
+	got := deploykit.NewNetworkSpec(&deploykit.Server{ID: deploykit.ServerID{2}}, servers, nil).Peers[0].Endpoints
+	if want := endpointsAt(publicB, observedB, "203.0.113.9:40000", "203.0.113.9:40001", privateB); !slices.Equal(got, want) {
+		t.Errorf("endpoints=%v, want %v", got, want)
+	}
+}
+
+func TestNewNetworkSpec_LeavesOutAServerThatClaimsToBeTheObserver(t *testing.T) {
+	t.Parallel()
+	observer := &deploykit.NetworkObserver{Key: newNetworkKey(t), Address: ":51831"}
+	liar := &deploykit.Server{ID: deploykit.ServerID{1}, NetworkAddress: serverAddress(1), Network: &deploykit.NetworkReport{Key: observer.Key}}
+	honest := &deploykit.Server{ID: deploykit.ServerID{2}, NetworkAddress: serverAddress(2), Network: &deploykit.NetworkReport{Key: newNetworkKey(t)}}
+	spec := deploykit.NewNetworkSpec(&deploykit.Server{ID: deploykit.ServerID{3}, NetworkAddress: serverAddress(3)}, []*deploykit.Server{liar, honest}, observer)
+	if err := spec.Validate(); err != nil {
+		t.Error(err)
+	}
+	if len(spec.Peers) != 1 || spec.Peers[0].ServerID != honest.ID || spec.Observer != observer {
+		t.Errorf("spec=%+v, want the honest server and the observer", spec)
+	}
+}
+
+func TestNetworkObserver_ReachedLike(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ address, url, want string }{
+		{":51831", "https://deploykit.example.com", "deploykit.example.com:51831"},
+		{":51831", "http://192.0.2.1:8080", "192.0.2.1:51831"},
+		{":51831", "http://[2001:db8::1]:8080", "[2001:db8::1]:51831"},
+		{"vps.example.com:7", "https://deploykit.example.com", "vps.example.com:7"},
+		{":51831", "", ":51831"},
+	} {
+		o := deploykit.NetworkObserver{Key: "k", Address: tt.address}
+		if got, want := o.ReachedLike(tt.url), (deploykit.NetworkObserver{Key: "k", Address: tt.want}); *got != want {
+			t.Errorf("%s with %q: %+v, want %+v", tt.address, tt.url, *got, want)
+		}
 	}
 }
 
@@ -97,7 +141,7 @@ func TestNewNetworkSpec_BelievesEachServerOnceAboutWhereAnotherIs(t *testing.T) 
 		return &deploykit.Server{ID: deploykit.ServerID{by}, Network: report}
 	}
 	liar, honest := seen(10, "203.0.113.1:9", "203.0.113.2:9", "203.0.113.3:9"), seen(11, "198.51.100.7:40001")
-	got := deploykit.NewNetworkSpec(&deploykit.Server{ID: deploykit.ServerID{2}}, []*deploykit.Server{home, liar, honest}).Peers[0].Endpoints
+	got := deploykit.NewNetworkSpec(&deploykit.Server{ID: deploykit.ServerID{2}}, []*deploykit.Server{home, liar, honest}, nil).Peers[0].Endpoints
 	if want := endpointsAt("203.0.113.1:9", "198.51.100.7:40001", privateB); !slices.Equal(got, want) {
 		t.Errorf("endpoints=%v, want %v", got, want)
 	}
@@ -119,13 +163,16 @@ func TestNetworkSpec_Validate(t *testing.T) {
 		"SameAddressTwice":   {Address: serverAddress(1), Peers: with(func(p *deploykit.NetworkPeer) { p.Address = b.Address })},
 		"SameKeyTwice":       {Address: serverAddress(1), Peers: with(func(p *deploykit.NetworkPeer) { p.Key = b.Key })},
 		"NoKey":              {Address: serverAddress(1), Peers: with(func(p *deploykit.NetworkPeer) { p.Key = "" })},
+		"ObserverWithoutKey": {Address: serverAddress(1), Observer: &deploykit.NetworkObserver{Address: ":51831"}},
+		"ObserverIsAPeer":    {Address: serverAddress(1), Peers: with(func(*deploykit.NetworkPeer) {}), Observer: &deploykit.NetworkObserver{Key: b.Key, Address: ":51831"}},
+		"ObserverNowhere":    {Address: serverAddress(1), Observer: &deploykit.NetworkObserver{Key: newNetworkKey(t), Address: "deploykit.example.com"}},
 		"ShortKey":           {Address: serverAddress(1), Peers: with(func(p *deploykit.NetworkPeer) { p.Key = "c2hvcnQ=" })},
 	} {
 		if err := spec.Validate(); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	fine := deploykit.NetworkSpec{Address: serverAddress(1), Peers: with(func(*deploykit.NetworkPeer) {})}
+	fine := deploykit.NetworkSpec{Address: serverAddress(1), Peers: with(func(*deploykit.NetworkPeer) {}), Observer: &deploykit.NetworkObserver{Key: newNetworkKey(t), Address: ":51831"}}
 	if err := fine.Validate(); err != nil {
 		t.Error(err)
 	}

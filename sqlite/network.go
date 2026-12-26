@@ -37,12 +37,43 @@ func recordNetwork(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, 
 		WHERE id = ? AND organization_id = ? AND network IS NOT ?
 	`, string(encoded), nullID(&serverID), nullID(&orgID), string(encoded))
 	if isUniqueViolation(err) {
-		return false, deploykit.Errorf(deploykit.ECONFLICT, "Another server of the organization has this network key.")
+		return false, deploykit.Errorf(deploykit.ECONFLICT, "Another server has this network key.")
 	}
 	if err != nil {
 		return false, fmt.Errorf("update network: %w", err)
 	}
 	return !report.TellsOthersTheSameAs(server.Network), nil
+}
+
+func (s *ServerAppService) RecordSighting(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID, key deploykit.NetworkKey, from netip.AddrPort) (othersMustKnow bool, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	othersMustKnow, err = recordSighting(ctx, tx, orgID, serverID, key, from)
+	if err != nil {
+		return false, err
+	}
+	return othersMustKnow, tx.Commit()
+}
+
+func recordSighting(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, serverID deploykit.ServerID, key deploykit.NetworkKey, from netip.AddrPort) (othersMustKnow bool, err error) {
+	server, err := findServerByID(ctx, tx, orgID, serverID)
+	if err != nil {
+		return false, err
+	}
+	if server.Network == nil || server.Network.Key != key || server.NetworkSighting == from {
+		return false, nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE servers SET network_sighting = ?
+		WHERE id = ? AND organization_id = ?
+	`, from.String(), nullID(&serverID), nullID(&orgID)); err != nil {
+		return false, fmt.Errorf("update network sighting: %w", err)
+	}
+	return true, nil
 }
 
 func nextServerAddress(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID) (netip.Addr, error) {

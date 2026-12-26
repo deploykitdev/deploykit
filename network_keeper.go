@@ -212,7 +212,7 @@ func (k *NetworkKeeper) keepTunnel(record *NetworkRecord) error {
 		return err
 	}
 	k.lookAt(record.Spec.Peers, found)
-	config := &TunnelConfig{Secret: record.Secret, Address: record.Spec.Address}
+	config := &TunnelConfig{Secret: record.Secret, Address: record.Spec.Address, Observer: record.Spec.Observer}
 	for _, p := range record.Spec.Peers {
 		config.Peers = append(config.Peers, TunnelPeerConfig{Key: p.Key, Address: p.Address, TryAt: k.endpointToTry(p)})
 	}

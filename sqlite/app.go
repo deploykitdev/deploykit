@@ -98,7 +98,8 @@ func (s *AppService) ForgetApp(ctx context.Context, orgID deploykit.Organization
 }
 
 type ServerAppService struct {
-	PrivateNetwork bool
+	PrivateNetwork  bool
+	NetworkObserver *deploykit.NetworkObserver
 
 	db     *DB
 	sealer *deploykit.Sealer
@@ -132,7 +133,7 @@ func (s *ServerAppService) FindServerSpec(ctx context.Context, orgID deploykit.O
 	}
 	spec := &deploykit.ServerSpec{
 		Baseline: deploykit.NewBaseline(server),
-		Network:  deploykit.NewNetworkSpec(server, organizationServers),
+		Network:  deploykit.NewNetworkSpec(server, organizationServers, s.NetworkObserver),
 	}
 	var unreadable []error
 	for _, app := range apps {

@@ -65,8 +65,11 @@ func TestAgent_SetupAgain(t *testing.T) {
 	if _, err := os.Stat(appSpec); err != nil {
 		t.Fatalf("the same server forgot its apps: %v", err)
 	}
-	if _, err := os.Stat(a.paths.Network); err != nil {
-		t.Fatalf("the same server lost its network key: %v", err)
+	if _, err := os.Stat(a.paths.Network); !os.IsNotExist(err) {
+		t.Fatalf("err=%v, want a new network key, since another server may have claimed the old one meanwhile", err)
+	}
+	if err := os.WriteFile(a.paths.Network, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 
 	j.ServerID = "srv_b"

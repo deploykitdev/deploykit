@@ -106,7 +106,7 @@ func startServerLogging(t *testing.T, dataDir string, getenv func(string) string
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		args := append([]string{"--http", "127.0.0.1:0", "--data", dataDir, "--agent-dist", agentDist, "--catalog-url", unreachableCatalog}, flags...)
+		args := append([]string{"--http", "127.0.0.1:0", "--data", dataDir, "--agent-dist", agentDist, "--catalog-url", unreachableCatalog, "--network-observer", ":0"}, flags...)
 		err := runServe(ctx, args, getenv, pw, newStoppedRateLimiter(), giveRequestsTime)
 		pw.CloseWithError(fmt.Errorf("runServe returned: %v", err))
 		done <- err
@@ -125,14 +125,11 @@ func startServerLogging(t *testing.T, dataDir string, getenv func(string) string
 	go func() {
 		sc := bufio.NewScanner(pr)
 		for sc.Scan() {
+			if log != nil {
+				log(sc.Text())
+			}
 			if _, u, ok := strings.Cut(sc.Text(), "msg=listening url="); ok {
 				urls <- u
-				break
-			}
-		}
-		if log != nil {
-			for sc.Scan() {
-				log(sc.Text())
 			}
 		}
 		io.Copy(io.Discard, pr) // keep later log lines from blocking the server

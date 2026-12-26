@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"path/filepath"
@@ -247,6 +248,40 @@ func TestServe_ErrTrustedProxy(t *testing.T) {
 			t.Fatalf("err=%q, want %q", got, want)
 		}
 	})
+}
+
+func TestServe_ErrNetworkObserver(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []string{"", "51831", "deploykit.example.com", ":udp", ":70000"} {
+		err := run(context.Background(), []string{"deploykit", "serve", "--data", t.TempDir(), "--network-observer", value}, noEnv, io.Discard, io.Discard)
+		if err == nil || !strings.HasPrefix(err.Error(), "--network-observer: want a port") {
+			t.Errorf("%q: err=%v", value, err)
+		}
+	}
+	for _, value := range []string{"0.0.0.0:51831", "[::]:51831"} {
+		err := run(context.Background(), []string{"deploykit", "serve", "--data", t.TempDir(), "--network-observer", value}, noEnv, io.Discard, io.Discard)
+		if err == nil || !strings.HasPrefix(err.Error(), "--network-observer: servers can't reach deploykit at ") {
+			t.Errorf("%q: err=%v", value, err)
+		}
+	}
+}
+
+func TestServe_RunsWhenAnotherProgramHasTheObserversPort(t *testing.T) {
+	t.Parallel()
+
+	taken, err := net.ListenUDP("udp", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	warned := make(chan struct{}, 1)
+	startServerLogging(t, newDataDir(t), noEnv, func(line string) {
+		if strings.Contains(line, "two servers behind different routers may not find each other") {
+			warned <- struct{}{}
+		}
+	}, "--network-observer", fmt.Sprintf(":%d", taken.LocalAddr().(*net.UDPAddr).Port))
+	<-warned
 }
 
 func TestSessionView_ErrUnknownToken(t *testing.T) {

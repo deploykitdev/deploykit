@@ -33,6 +33,14 @@ func TestAgentService_Apps_Apply_Network(t *testing.T) {
 		t.Errorf("applied %+v, want %+v", a.network.applied, want)
 	}
 
+	spec.Network.Observer = &deploykit.NetworkObserver{Key: "o", Address: ":51831"}
+	if err := apps.Apply(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if o := a.network.applied[1].Observer; o == nil || o.Key != "o" || o.Address != "127.0.0.1:51831" {
+		t.Errorf("observer=%+v, want it at the host the agent dials", o)
+	}
+
 	applied := len(a.apps.applied)
 	a.network.set(func() { a.network.err = errors.New("no space left on device") })
 	if err := apps.Apply(t.Context(), spec); deploykit.ErrorCode(err) != deploykit.EINTERNAL {

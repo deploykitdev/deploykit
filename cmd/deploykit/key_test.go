@@ -148,7 +148,7 @@ func serveErr(t *testing.T, dataDir string, getenv func(string) string, flags ..
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	var buf bytes.Buffer
-	args := append([]string{"deploykit", "serve", "--http", "127.0.0.1:0", "--data", dataDir}, flags...)
+	args := append([]string{"deploykit", "serve", "--http", "127.0.0.1:0", "--network-observer", ":0", "--data", dataDir}, flags...)
 	err = run(ctx, args, getenv, &buf, &buf)
 	if err == nil {
 		t.Fatal("serve ran until stopped, want it to fail")

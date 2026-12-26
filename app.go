@@ -201,6 +201,8 @@ type ServerAppService interface {
 	RecordBaseline(ctx context.Context, orgID OrganizationID, serverID ServerID, reports []*BaselineReport) error
 
 	RecordNetwork(ctx context.Context, orgID OrganizationID, serverID ServerID, report *NetworkReport) (othersMustKnow bool, err error)
+
+	RecordSighting(ctx context.Context, orgID OrganizationID, serverID ServerID, key NetworkKey, from netip.AddrPort) (othersMustKnow bool, err error)
 }
 
 type AppRunner interface {
