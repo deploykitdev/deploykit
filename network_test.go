@@ -86,6 +86,23 @@ func TestNewNetworkSpec_KeepsItsOwnEndpointsHoweverManyServersSeeItElsewhere(t *
 	}
 }
 
+func TestNewNetworkSpec_BelievesEachServerOnceAboutWhereAnotherIs(t *testing.T) {
+	t.Parallel()
+	home := &deploykit.Server{ID: deploykit.ServerID{1}, Network: &deploykit.NetworkReport{Key: newNetworkKey(t), Endpoints: endpointsAt(privateB)}}
+	seen := func(by byte, at ...string) *deploykit.Server {
+		report := &deploykit.NetworkReport{}
+		for _, e := range endpointsAt(at...) {
+			report.Peers = append(report.Peers, deploykit.PeerReport{ServerID: home.ID, Endpoint: e})
+		}
+		return &deploykit.Server{ID: deploykit.ServerID{by}, Network: report}
+	}
+	liar, honest := seen(10, "203.0.113.1:9", "203.0.113.2:9", "203.0.113.3:9"), seen(11, "198.51.100.7:40001")
+	got := deploykit.NewNetworkSpec(&deploykit.Server{ID: deploykit.ServerID{2}}, []*deploykit.Server{home, liar, honest}).Peers[0].Endpoints
+	if want := endpointsAt("203.0.113.1:9", "198.51.100.7:40001", privateB); !slices.Equal(got, want) {
+		t.Errorf("endpoints=%v, want %v", got, want)
+	}
+}
+
 func TestNetworkSpec_Validate(t *testing.T) {
 	t.Parallel()
 	b := deploykit.NetworkPeer{ServerID: deploykit.ServerID{2}, Address: serverAddress(2), Key: newNetworkKey(t)}

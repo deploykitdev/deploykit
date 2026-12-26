@@ -638,7 +638,7 @@ func refusal(err error) error {
 		code = deploykit.ProblemPortTaken
 	case strings.Contains(said, "no space left on device"):
 		code = deploykit.ProblemDiskFull
-	case strings.Contains(said, "address pools have been fully subnetted"):
+	case strings.Contains(said, "address pools have been fully subnetted"), strings.Contains(said, "non-overlapping IPv4 address pool"):
 		code = deploykit.ProblemNoNetworkLeft
 	case strings.Contains(said, "No such image"):
 		code = deploykit.ProblemImageNotFound

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -20,6 +21,7 @@ const (
 const (
 	MaxNetworkEndpoints  = 8
 	maxObservedEndpoints = 3
+	maxNetworkOutputLen  = 4 << 10
 )
 
 var (
@@ -89,6 +91,7 @@ func endpointsOf(server *Server, others []*Server) []netip.AddrPort {
 		for _, p := range x.Network.Peers {
 			if p.ServerID == server.ID {
 				add(p.Endpoint, public+maxObservedEndpoints)
+				break
 			}
 		}
 	}
@@ -156,6 +159,12 @@ type PeerReport struct {
 
 func (r *NetworkReport) Understood() bool {
 	return r.Key.Valid() && !slices.ContainsFunc(r.Peers, func(p PeerReport) bool { return !p.State.Valid() })
+}
+
+func (r *NetworkReport) cutOutput() {
+	if len(r.Output) > maxNetworkOutputLen {
+		r.Output = strings.ToValidUTF8(r.Output[:maxNetworkOutputLen], "")
+	}
 }
 
 func (r *NetworkReport) TellsOthersTheSameAs(last *NetworkReport) bool {

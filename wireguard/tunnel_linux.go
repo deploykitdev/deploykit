@@ -96,7 +96,7 @@ func (t *Tunnel) SetTunnel(ctx context.Context, want *deploykit.TunnelConfig) er
 	if err != nil {
 		return fmt.Errorf("turn on %s: %w", deploykit.NetworkInterface, err)
 	}
-	return setRoute(link, want.Address)
+	return setRoutes(link, want)
 }
 
 func (t *Tunnel) DeleteTunnel(ctx context.Context) error {
@@ -142,7 +142,7 @@ func (t *Tunnel) FindTunnelPeers(context.Context) ([]deploykit.TunnelPeer, error
 }
 
 func (t *Tunnel) FindLocalAddresses(context.Context) ([]netip.Addr, error) {
-	links, err := netlink.LinkList()
+	links, err := list(netlink.LinkList)
 	if err != nil {
 		return nil, fmt.Errorf("list interfaces: %w", err)
 	}
@@ -155,7 +155,7 @@ func (t *Tunnel) FindLocalAddresses(context.Context) ([]netip.Addr, error) {
 		if slices.Contains(virtualLinks, link.Type()) && !slices.ContainsFunc(defaults, func(r netlink.Route) bool { return r.LinkIndex == link.Attrs().Index }) {
 			continue
 		}
-		found, err := netlink.AddrList(link, netlink.FAMILY_ALL)
+		found, err := list(func() ([]netlink.Addr, error) { return netlink.AddrList(link, netlink.FAMILY_ALL) })
 		if err != nil {
 			return nil, fmt.Errorf("list addresses of %s: %w", link.Attrs().Name, err)
 		}
@@ -171,8 +171,17 @@ func (t *Tunnel) FindLocalAddresses(context.Context) ([]netip.Addr, error) {
 	return addresses, nil
 }
 
+func list[T any](read func() ([]T, error)) (found []T, err error) {
+	for range 5 {
+		if found, err = read(); !errors.Is(err, netlink.ErrDumpInterrupted) {
+			break
+		}
+	}
+	return found, err
+}
+
 func defaultRoutes() ([]netlink.Route, error) {
-	routes, err := netlink.RouteList(nil, netlink.FAMILY_ALL)
+	routes, err := list(func() ([]netlink.Route, error) { return netlink.RouteList(nil, netlink.FAMILY_ALL) })
 	if err != nil {
 		return nil, fmt.Errorf("list routes: %w", err)
 	}
@@ -188,7 +197,10 @@ func isDefault(r netlink.Route) bool {
 }
 
 func checkRangeIsFree() error {
-	routes, err := netlink.RouteList(nil, netlink.FAMILY_V4)
+	routes, err := list(func() ([]netlink.Route, error) {
+		inAnyTable := &netlink.Route{Table: unix.RT_TABLE_UNSPEC}
+		return netlink.RouteListFiltered(netlink.FAMILY_V4, inAnyTable, netlink.RT_FILTER_TABLE)
+	})
 	if err != nil {
 		return fmt.Errorf("list routes: %w", err)
 	}
@@ -338,7 +350,7 @@ func only(a netip.Addr) net.IPNet {
 }
 
 func setAddress(link netlink.Link, want netip.Addr) error {
-	have, err := netlink.AddrList(link, netlink.FAMILY_ALL)
+	have, err := list(func() ([]netlink.Addr, error) { return netlink.AddrList(link, netlink.FAMILY_ALL) })
 	if err != nil {
 		return fmt.Errorf("list addresses of %s: %w", deploykit.NetworkInterface, err)
 	}
@@ -361,11 +373,29 @@ func setAddress(link netlink.Link, want netip.Addr) error {
 	return nil
 }
 
-func setRoute(link netlink.Link, from netip.Addr) error {
-	network := &net.IPNet{IP: deploykit.PrivateRange.Addr().AsSlice(), Mask: net.CIDRMask(deploykit.PrivateRange.Bits(), addressLen)}
-	route := &netlink.Route{LinkIndex: link.Attrs().Index, Scope: netlink.SCOPE_LINK, Dst: network, Src: from.AsSlice()}
-	if err := netlink.RouteReplace(route); err != nil {
-		return fmt.Errorf("add the route to %s: %w", network, err)
+func setRoutes(link netlink.Link, want *deploykit.TunnelConfig) error {
+	have, err := list(func() ([]netlink.Route, error) { return netlink.RouteList(link, netlink.FAMILY_V4) })
+	if err != nil {
+		return fmt.Errorf("list routes of %s: %w", deploykit.NetworkInterface, err)
+	}
+	missing := map[string]netlink.Route{}
+	for _, p := range want.Peers {
+		to := only(p.Address)
+		missing[to.String()] = netlink.Route{LinkIndex: link.Attrs().Index, Scope: netlink.SCOPE_LINK, Dst: &to, Src: want.Address.AsSlice()}
+	}
+	for _, r := range have {
+		if wanted, ok := missing[r.Dst.String()]; ok && r.Src.Equal(wanted.Src) {
+			delete(missing, r.Dst.String())
+			continue
+		}
+		if err := netlink.RouteDel(&r); err != nil {
+			return fmt.Errorf("delete the route to %s: %w", r.Dst, err)
+		}
+	}
+	for to, r := range missing {
+		if err := netlink.RouteReplace(&r); err != nil {
+			return fmt.Errorf("add the route to %s: %w", to, err)
+		}
 	}
 	return nil
 }

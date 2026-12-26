@@ -232,7 +232,7 @@ func (k *NetworkKeeper) lookAt(peers []NetworkPeer, found []TunnelPeer) {
 		state := kept.state
 		i := slices.IndexFunc(found, func(x TunnelPeer) bool { return x.Key == p.Key })
 		switch {
-		case i >= 0 && now.Sub(found[i].LastHandshake) < k.HandshakeExpires:
+		case i >= 0 && now.Sub(found[i].LastHandshake).Abs() < k.HandshakeExpires:
 			state, kept.endpoint = PeerConnected, found[i].Endpoint
 		case kept.state == PeerConnected, now.Sub(kept.since) >= k.ConnectTimeout:
 			state, kept.endpoint = PeerUnreachable, netip.AddrPort{}

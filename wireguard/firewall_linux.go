@@ -22,7 +22,7 @@ var firewallRules = strings.NewReplacer("IFACE", deploykit.NetworkInterface, "RA
   }
   chain from_containers_and_neighbours {
     type filter hook forward priority -10; policy accept;
-    ip daddr RANGE jump only_replies
+    oifname "IFACE" jump only_replies
   }
   chain to_this_server {
     type filter hook input priority -10; policy accept;

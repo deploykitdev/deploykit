@@ -176,6 +176,23 @@ func TestTunnel_LeavesOtherForwardedTrafficAlone(t *testing.T) {
 	left.reaches("[2001:db8:2::2]:80")
 }
 
+func TestTunnel_LeavesTheRestOfItsAddressesToAnotherNetwork(t *testing.T) {
+	a, _ := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	container, office := newServer(t, "container"), newServer(t, "office")
+	connect(t, a, container, "172.30.0.1/24", "172.30.0.2/24")
+	connect(t, a, office, "198.51.100.1/24", "198.51.100.2/24")
+	container.run("ip", "route", "add", "default", "via", "172.30.0.1")
+	a.run("ip", "route", "add", "default", "via", "198.51.100.2")
+	office.run("ip", "route", "add", "default", "via", "198.51.100.1")
+	office.run("ip", "addr", "add", "10.93.5.5/32", "dev", "lo")
+	a.run("sysctl", "-qw", "net.ipv4.ip_forward=1")
+	a.set()
+
+	office.do(func() { serve(t, "tcp", ":80") })
+	a.reaches("10.93.5.5:80")
+	container.reaches("10.93.5.5:80")
+}
+
 func TestTunnel_ChangesNothingThatIsRight(t *testing.T) {
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	a.ping(b.address)
@@ -264,7 +281,8 @@ func TestTunnel_PutsBackWhatWasChangedByHand(t *testing.T) {
 	for name, change := range map[string][]string{
 		"rules deleted":      {"nft", "delete", "table", "inet", "deploykit0"},
 		"rules flushed":      {"nft", "flush", "table", "inet", "deploykit0"},
-		"route deleted":      {"ip", "route", "del", "10.93.0.0/16"},
+		"route deleted":      {"ip", "route", "del", "10.93.0.2"},
+		"route added":        {"ip", "route", "add", "10.93.77.0/24", "dev", "deploykit0"},
 		"address deleted":    {"ip", "addr", "del", "10.93.0.1/32", "dev", "deploykit0"},
 		"address added":      {"ip", "addr", "add", "10.93.0.77/32", "dev", "deploykit0"},
 		"turned off":         {"ip", "link", "set", "deploykit0", "down"},
@@ -305,6 +323,9 @@ func TestTunnel_FollowsItsPeers(t *testing.T) {
 	a.set()
 	if peers := a.peers(); len(peers) != 0 {
 		t.Fatalf("peers=%+v, want none", peers)
+	}
+	if routes := a.run("ip", "route"); strings.Contains(routes, "deploykit0") {
+		t.Fatalf("routes left:\n%s", routes)
 	}
 }
 
@@ -363,7 +384,15 @@ func TestTunnel_Problems(t *testing.T) {
 			})
 		}, deploykit.NetworkPortTaken},
 		"addresses in use": {useThePrivateRange, deploykit.NetworkAddressTaken},
-		"no nftables":      {func(s *server) { s.t.Setenv("PATH", s.t.TempDir()) }, deploykit.NetworkNoFirewall},
+		"addresses in use by another table": {func(s *server) {
+			s.run("ip", "link", "add", "vpn0", "type", "dummy")
+			s.run("ip", "link", "set", "vpn0", "up")
+			s.run("ip", "route", "add", "10.0.0.0/8", "dev", "vpn0", "table", "52")
+		}, deploykit.NetworkAddressTaken},
+		"an address of its own": {func(s *server) {
+			s.run("ip", "addr", "add", "10.93.5.5/32", "dev", "lo")
+		}, deploykit.NetworkAddressTaken},
+		"no nftables": {func(s *server) { s.t.Setenv("PATH", s.t.TempDir()) }, deploykit.NetworkNoFirewall},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newServer(t, "a")

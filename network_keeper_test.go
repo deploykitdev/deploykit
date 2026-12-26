@@ -127,6 +127,25 @@ func TestNetworkKeeper_AnIdleTunnelStaysConnected(t *testing.T) {
 	})
 }
 
+func TestNetworkKeeper_NoticesAPeerIsGoneWhenTheClockWasSetBack(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newNetworkFixture(t)
+		f.answer(publicB)
+		f.apply(f.peer(2, publicB))
+		time.Sleep(f.keeper.ConnectInterval)
+		f.mustBe("2 connected at " + publicB)
+		f.answer()
+		f.set(func() {
+			for key, at := range f.handshakes {
+				f.handshakes[key] = at.Add(24 * time.Hour)
+			}
+		})
+		time.Sleep(f.keeper.CheckInterval)
+		f.mustBe("2 unreachable")
+	})
+}
+
 func TestNetworkKeeper_UntilToldItOnlyDeletesTheTunnelOfTheServerItWasBefore(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/mock"
@@ -248,6 +251,73 @@ func TestServerSender_RecordsTheNetwork(t *testing.T) {
 				t.Errorf("recorded %+v once storage answered again, want %+v", f.network, f.latestNetwork)
 			}
 		})
+	})
+}
+
+func TestServerSender_CutsWhatAServerSaysWentWrongWithItsNetwork(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newSenderFixture(t)
+		f.latestNetwork = &deploykit.NetworkReport{Key: newNetworkKey(t), Problem: deploykit.NetworkNotSet, Output: strings.Repeat("ü", 1<<19)}
+		f.connect()
+		synctest.Wait()
+		f.set(func() {
+			if n := len(f.network.Output); n > 4<<10 || n < 4000 || !utf8.ValidString(f.network.Output) {
+				t.Errorf("%d bytes kept, want about 4 KB of whole characters", n)
+			}
+		})
+	})
+}
+
+func TestServerSender_TellsTheOthersOnlySoOften(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		org, flooding, other := newOrgID(), newServerID(), newServerID()
+		const sessions, reportsEach = 20, 50
+		var told atomic.Int64
+		sender := deploykit.NewServerSender(&mock.AgentService{
+			AppsFn: func(_ deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner {
+				return &mock.AppRunner{ApplyFn: func(context.Context, *deploykit.ServerSpec) error {
+					if id == other {
+						told.Add(1)
+					}
+					return nil
+				}}
+			},
+			WatchBaselineFn: func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ func([]*deploykit.BaselineReport) error) error {
+				<-ctx.Done()
+				return ctx.Err()
+			},
+			WatchNetworkFn: func(ctx context.Context, _ deploykit.OrganizationID, id deploykit.ServerID, report func(*deploykit.NetworkReport) error) error {
+				for i := 0; id == flooding && i < reportsEach; i++ {
+					if err := report(&deploykit.NetworkReport{Key: newNetworkKey(t)}); err != nil {
+						return err
+					}
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			},
+		}, &mock.ServerAppService{
+			FindServerSpecFn: func(context.Context, deploykit.OrganizationID, deploykit.ServerID) (*deploykit.ServerSpec, error) {
+				return &deploykit.ServerSpec{}, nil
+			},
+			RecordNetworkFn: func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ *deploykit.NetworkReport) (bool, error) {
+				return true, ctx.Err()
+			},
+		})
+		go sender.ServeSession(t.Context(), org, other)
+		synctest.Wait()
+		atConnect := told.Load()
+		for range sessions {
+			ctx, disconnect := context.WithCancel(t.Context())
+			go sender.ServeSession(ctx, org, flooding)
+			time.Sleep(time.Second)
+			disconnect()
+			synctest.Wait()
+		}
+		if n, most := told.Load()-atConnect, int64(sessions*time.Second/sender.TellOthersWait)+1; n < 1 || n > most {
+			t.Errorf("told %d times in %d s, want 1 to %d", n, sessions, most)
+		}
 	})
 }
 

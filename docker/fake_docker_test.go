@@ -198,10 +198,11 @@ func TestEngine_FindContainers_DeletedMeanwhile(t *testing.T) {
 func TestEngine_StartContainer_NetworkGone(t *testing.T) {
 	t.Parallel()
 	const (
-		full        = "all predefined address pools have been fully subnetted"
-		wrongSize   = "invalid address pool"
-		dockersPick = ""
-		smallOne    = "0.0.0.0/24"
+		full         = "all predefined address pools have been fully subnetted"
+		wrongSize    = "invalid address pool"
+		fullBefore27 = "could not find an available, non-overlapping IPv4 address pool among the defaults to assign to the network"
+		dockersPick  = ""
+		smallOne     = "0.0.0.0/24"
 	)
 	made := answers(http.StatusCreated, network.CreateResponse{ID: "made"})
 	for _, tt := range []struct {
@@ -213,6 +214,7 @@ func TestEngine_StartContainer_NetworkGone(t *testing.T) {
 	}{
 		{"BeforeDocker29", "1.51", map[string]http.HandlerFunc{dockersPick: made}, []string{dockersPick}, ""},
 		{"BeforeDocker29_ErrFull", "1.51", map[string]http.HandlerFunc{dockersPick: refuses(http.StatusBadRequest, full)}, []string{dockersPick}, deploykit.ProblemNoNetworkLeft},
+		{"BeforeDocker27_ErrFull", "1.45", map[string]http.HandlerFunc{dockersPick: refuses(http.StatusNotFound, fullBefore27)}, []string{dockersPick}, deploykit.ProblemNoNetworkLeft},
 		{"Docker29", "1.52", map[string]http.HandlerFunc{smallOne: made}, []string{smallOne}, ""},
 		{"Docker29_ErrFull", "1.52", map[string]http.HandlerFunc{smallOne: refuses(http.StatusBadRequest, full), dockersPick: refuses(http.StatusBadRequest, full)}, []string{smallOne, dockersPick}, deploykit.ProblemNoNetworkLeft},
 		{"Docker29_SmallerPools", "1.52", map[string]http.HandlerFunc{smallOne: refuses(http.StatusBadRequest, wrongSize), dockersPick: made}, []string{smallOne, dockersPick}, ""},
