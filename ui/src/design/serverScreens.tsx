@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ApiError, type AgentInfo, type AgentInstall, type BaselineReport, type Connection, type Provider, type Server, type ServerMetrics, type ServerOptions, type Upkeep, type User } from "../api";
+import { ApiError, type AgentInfo, type AgentInstall, type BaselineReport, type Connection, type Network, type PeerState, type Provider, type Server, type ServerMetrics, type ServerOptions, type Upkeep, type User } from "../api";
 import { screenOrganization } from "../mocks/data";
 import { NewServerView } from "../pages/servers/NewServer";
 import { ServerView } from "../pages/servers/Server";
@@ -93,6 +93,7 @@ const failed = server("01mabt5jjjev4rjy9xrjq2nbq6", "worker-1", 30, {
   problem: { code: "conflict", message: "Hetzner has no cax11 left in Helsinki right now." },
 });
 const web4 = server("01mabt5jjjev4rjy9xrjq2nbq7", "web-4", 2 * 1440, { ...web1, id: "srv_01mabt5jjjev4rjy9xrjq2nbq7", name: "web-4", securityUpdates: false, baseline: dockerFailed });
+const joinedTo = (...peers: [Server, PeerState][]): Network => ({ peers: peers.map(([s, state]) => ({ serverId: s.id, state, since: ago(40) })) });
 const servers = [web1, web4, db1, web2, web3, edge1, failed];
 
 const join = "dkj_01mabt5jjjev4rjy9xrjq2nbq5.Q7ZA5JQ2W7XMBR4TNVK3HC6YDPN4BD";
@@ -301,6 +302,23 @@ export function serverScreens(user: User): Record<string, { page: ReactNode; val
       page: page({ server: { ...edge1, status: "ready", connected: true, via: "direct", agentVersion: "0.5.0", connectedAt: ago(0.2), baseline: settingUp }, connection: undefined, joined: true }),
     },
     "server-ready": { page: page({ server: web1, agent: { info }, usage, upkeep: { report: upkeep } }) },
+    "server-network": { page: page({ server: { ...web1, networkAddress: "10.93.0.1", network: joinedTo([web4, "connected"], [db1, "unreachable"], [web2, "connecting"]) }, agent: { info }, usage, upkeep: { report: quietUpkeep } }) },
+    "server-network-failed": {
+      page: page({
+        server: {
+          ...web1,
+          networkAddress: "10.93.0.1",
+          network: {
+            ...joinedTo([web4, "unreachable"], [db1, "unreachable"]),
+            problem: { code: "port_taken", message: "Another program on the server uses UDP port 51830, which the private network needs." },
+            output: "address already in use",
+          },
+        },
+        agent: { info },
+        usage,
+        upkeep: { report: quietUpkeep },
+      }),
+    },
     "server-ready-member": { page: page({ server: web1, agent: { info }, role: "member", usage, upkeep: { report: quietUpkeep } }) },
     "server-exposed": { page: page({ server: web1, agent: { info }, usage, upkeep: { report: exposedUpkeep } }) },
     "server-rebooting": { page: page({ server: { ...web1, connected: false }, rebooting: true, usage: stoppedUsage }) },

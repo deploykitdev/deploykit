@@ -565,7 +565,7 @@ func TestClouds_ForgetServer(t *testing.T) {
 			disconnected = true
 		}}
 		// No connection service: forgetting never asks the provider.
-		c := deploykit.NewClouds(deploykit.NewProviders(), nil, servers, agents, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(), nil, servers, agents, deploykit.NewServerSender(nil, nil))
 		if err := c.ForgetServer(context.Background(), conn.OrganizationID, server.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -1253,7 +1253,7 @@ func newWorker(tb testing.TB) *worker {
 		defer w.mu.Unlock()
 		w.disconnected = append(w.disconnected, id)
 	}}
-	w.clouds = deploykit.NewClouds(deploykit.NewProviders(testProvider(w.cloud)), findingConnection(w.conn), w.servers, w.agents, nil)
+	w.clouds = deploykit.NewClouds(deploykit.NewProviders(testProvider(w.cloud)), findingConnection(w.conn), w.servers, w.agents, deploykit.NewServerSender(nil, nil))
 	w.clouds.PollInterval = time.Millisecond
 	w.clouds.Now = w.clock.now
 	w.clouds.Logger = slog.New(slog.NewTextHandler(w.log, nil))

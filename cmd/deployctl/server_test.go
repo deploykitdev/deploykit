@@ -439,6 +439,40 @@ func TestServerShow_Baseline(t *testing.T) {
 	}
 }
 
+func TestServerShow_Network(t *testing.T) {
+	t.Parallel()
+	d, org, c := startWithServers(t)
+	s := d.mustServer(t, org, &deploykit.Server{Name: "nas", Status: deploykit.ServerRunning})
+	d.mustJoin(t, s.ID, "0.5.0")
+	d.agents.InfoFn = func(context.Context, deploykit.OrganizationID, deploykit.ServerID) (*deploykit.AgentInfo, error) {
+		return &deploykit.AgentInfo{OS: "Debian 13", Arch: "amd64"}, nil
+	}
+	peer := func(n byte, state deploykit.PeerState) deploykit.PeerReport {
+		return deploykit.PeerReport{ServerID: deploykit.ServerID{n}, State: state}
+	}
+	for _, tt := range []struct {
+		name   string
+		report *deploykit.NetworkReport
+		want   string
+		not    string
+	}{
+		{"Alone", &deploykit.NetworkReport{}, "✓ nas  Ready\n", "Network"},
+		{"One", &deploykit.NetworkReport{Peers: []deploykit.PeerReport{peer(1, deploykit.PeerConnected)}}, "Network  10.93.0.1, connected to 1 of 1 other server\n", "couldn't"},
+		{"NotAll", &deploykit.NetworkReport{Peers: []deploykit.PeerReport{peer(1, deploykit.PeerConnected), peer(2, deploykit.PeerUnreachable), peer(3, deploykit.PeerConnecting)}}, "Network  10.93.0.1, connected to 1 of 3 other servers\n", "couldn't"},
+		{"Problem", &deploykit.NetworkReport{Problem: deploykit.NetworkPortTaken, Output: "in use\x1b[31m", Peers: []deploykit.PeerReport{peer(1, deploykit.PeerUnreachable)}}, "! Deploykit couldn't connect it to your other servers. Another program on the server uses UDP port 51830, which the private network needs, and it keeps trying\nin use\n", "\x1b"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := d.baselines.RecordNetwork(t.Context(), org.ID, s.ID, tt.report); err != nil {
+				t.Fatal(err)
+			}
+			out, err := c.run(t, "server", "show", "nas")
+			if err != nil || !strings.HasPrefix(out, "✓ nas  Ready\n") || !strings.Contains(out, tt.want) || strings.Contains(out, tt.not) {
+				t.Errorf("err=%v\n%s", err, out)
+			}
+		})
+	}
+}
+
 func TestServerShow(t *testing.T) {
 	t.Parallel()
 	d, org, c := startWithServers(t)

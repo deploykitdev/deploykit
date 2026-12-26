@@ -59,6 +59,8 @@ const (
 	opAppsLogs  = "apps.logs"
 
 	opBaselineWatch = "baseline.watch"
+
+	opNetworkWatch = "network.watch"
 )
 
 const codeUnknownOp = "unknown_op"

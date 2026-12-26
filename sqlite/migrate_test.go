@@ -360,13 +360,15 @@ func TestDB_migrate_ServerAgents(t *testing.T) {
 			ID: running, OrganizationID: orgA, ConnectionID: connA, Name: "web-1", Region: "fsn1", Size: "cx22",
 			Status: deploykit.ServerRunning, CloudID: "4711", SecurityUpdates: true,
 			IPv4: netip.MustParseAddr("203.0.113.7"), IPv6: netip.MustParseAddr("2001:db8::1"),
-			CreatedAt: created, UpdatedAt: created,
+			NetworkAddress: netip.MustParseAddr("10.93.0.1"),
+			CreatedAt:      created, UpdatedAt: created,
 		},
 		{
 			ID: failed, OrganizationID: orgA, ConnectionID: connA, Name: "web-2", Region: "fsn1", Size: "cx22",
 			Status: deploykit.ServerFailed, Problem: &deploykit.Error{Code: deploykit.EINVALID, Text: "Refused."},
 			Attempts: 2, NextAttemptAt: next, SecurityUpdates: true,
-			CreatedAt: created, UpdatedAt: created,
+			NetworkAddress: netip.MustParseAddr("10.93.0.2"),
+			CreatedAt:      created, UpdatedAt: created,
 		},
 	}
 	if !reflect.DeepEqual(servers, want) {
@@ -389,7 +391,7 @@ func TestDB_migrate_ServerAgents(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"servers_agent_key", "servers_connection_id", "servers_status"}; !slices.Equal(indexes, want) {
+	if want := []string{"servers_agent_key", "servers_connection_id", "servers_network_address", "servers_status"}; !slices.Equal(indexes, want) {
 		t.Fatalf("indexes=%q, want %q", indexes, want)
 	}
 

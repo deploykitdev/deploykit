@@ -178,7 +178,7 @@ The catalog is a public Git repository of apps, one folder each: `catalog.yaml` 
 
 ## Agent
 
-Every server runs `deploykit-agent` (`cmd/agentd`, with `linux` and `systemd` behind the root's `Machine`, `JobRunner`, `AgentUpdater` and `MetricRecorder`, and the `Reconciler` with `docker` for its apps). Deploykit reaches it only through the root `AgentService`, which `ssh` implements, both ends of the session in that one package.
+Every server runs `deploykit-agent` (`cmd/agentd`, with `linux`, `systemd` and `wireguard` behind the root's `Machine`, `JobRunner`, `AgentUpdater`, `MetricRecorder` and `Tunnel`, and the `Reconciler` with `docker` for its apps). Deploykit reaches it only through the root `AgentService`, which `ssh` implements, both ends of the session in that one package.
 
 - **One SSH session per server, whoever dials.** The agent is always the SSH client and deploykit always the server, so the protocol is the same on every **carrier**: `direct` (the agent dials a WebSocket at `--agent-url`), `ssh` (deploykit logs into the server's sshd as the restricted user `deploykit`, whose forced command bridges to the agent) and `listen` (deploykit dials the agent's port). No carrier is ranked: the agent dials direct whenever it has no session, deploykit dials ssh or listen after `DialAfter`, and the newest session wins. A carrier only makes a `net.Conn`; a new one adds nothing else.
 - **A session costs little while nothing happens.** The agent pings, and only a session that has gone silent; deploykit does so itself only when those pings stop, and either end drops one that stays silent. What an op streams goes in packets of at most `packetSize` (8 KB), since `x/crypto/ssh` keeps a buffer as large as the largest packet for as long as the connection lives. An op's result is one packet, so a new op whose answer can be long streams it as lines.
@@ -210,6 +210,20 @@ A `Baseline` is what deploykit keeps in order on a server beside its apps: Docke
 - **A fix is a job.** It runs as `deploykit-agent fix-baseline <item> <want>`, a systemd unit of its own, so an agent that restarts finds it again and never starts a second. A server that went down in the middle is left with half-installed packages, so every fix that turns something on finishes those first. One runs at a time, Docker first, with its folder apart from deploykit's jobs, which never see it. Updates and a reboot are refused while one runs. What went wrong comes back as an exit code (`BaselineExitCode`).
 - **It never competes for packages.** While something else holds the package lock, an item is `waiting`, not `failed`. A failed fix is tried again after a minute, doubled each time up to an hour, and the other items go on.
 - **Only the latest state of each item is stored,** on the server's row, for the dashboard to show while the server is away. A report whose `Want` isn't the current setting is from before the change, so it is shown as changing. Reissuing a join forgets them, since another machine may use it.
+
+## Private network
+
+All servers of an organization are joined by WireGuard tunnels, each to each, before any app needs them. `NetworkKeeper` keeps a server's part as the `BaselineKeeper` keeps the baseline, and `wireguard` implements the `Tunnel` it needs from the kernel. An app can't use the network yet: it is what apps on several servers will be built on.
+
+- **Joined isn't trusted.** Everything that arrives from another server is refused but pings and replies, and so is everything from a server's own containers and its neighbours towards the network. What an app may reach will be let in by name. The firewall goes up before the interface, so a tunnel is never up without it, and without `nftables` there is no tunnel.
+- **A server has one private address** for as long as it exists (`NetworkAddress`), from 10.93.0.0/20 and unique in its organization. The rest of `PrivateRange`, 10.93.0.0/16, is for what runs on servers. A server that already has a route into the range is left alone and says so.
+- **Its secret never leaves it.** The agent makes its WireGuard key and reports the public half, which deploykit tells the others. Setting the agent up for another server deletes it.
+- **Deploykit only introduces them.** It is in no server's path. The peers and the secret are saved on the server, so tunnels come back after a reboot while deploykit is away.
+- **A peer's endpoints are tried in turn,** `TryEndpointFor` (10 seconds) each until one answers: its public addresses, the ones other servers see it at, then its own. The second kind is what joins two servers behind different routers, through a third that both reach. There is no relay, so two servers behind routers that give every connection a port of its own stay `unreachable` to each other.
+- **What changes for the others is told to them at once.** `RecordNetwork` says whether a report did, and `ServerSender.WakeOthers` sends the organization's other servers their specs. Reissuing a join doesn't, so the old key can stay known to the others for up to `ResendInterval`.
+- **A server that is alone has no interface,** but still reports its key, so the next server joins it at once.
+- **A broken tunnel doesn't make a server need attention** while no app uses the network. The server's page and `deployctl server show` say it.
+- **`wireguard`'s tests need root,** since each server in them is a network namespace. CI runs them with `sudo`; elsewhere they are skipped.
 
 ## Containers
 

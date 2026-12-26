@@ -121,7 +121,14 @@ func (s *ServerAppService) FindServerSpec(ctx context.Context, orgID deploykit.O
 	if err != nil {
 		return nil, err
 	}
-	spec := &deploykit.ServerSpec{Baseline: deploykit.NewBaseline(server)}
+	organizationServers, _, err := findServers(ctx, tx, []string{"organization_id = ?"}, []any{nullID(&orgID)}, deploykit.ServerFilter{})
+	if err != nil {
+		return nil, err
+	}
+	spec := &deploykit.ServerSpec{
+		Baseline: deploykit.NewBaseline(server),
+		Network:  deploykit.NewNetworkSpec(server, organizationServers),
+	}
 	var unreadable []error
 	for _, app := range apps {
 		appSpec, err := findAppSpec(ctx, tx, s.sealer, app)

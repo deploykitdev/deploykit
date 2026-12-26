@@ -47,10 +47,24 @@ func (r *serverApps) Apply(ctx context.Context, spec *deploykit.ServerSpec) erro
 		return err
 	}
 	err := r.apply(ctx, spec)
-	if spec.Baseline != nil && errors.Is(err, errAgentTooOld) {
-		return r.apply(ctx, &deploykit.ServerSpec{Apps: spec.Apps})
+	for _, older := range specsForOlderAgents(spec) {
+		if !errors.Is(err, errAgentTooOld) {
+			break
+		}
+		err = r.apply(ctx, older)
 	}
 	return err
+}
+
+func specsForOlderAgents(spec *deploykit.ServerSpec) []*deploykit.ServerSpec {
+	var older []*deploykit.ServerSpec
+	if spec.Network != nil {
+		older = append(older, &deploykit.ServerSpec{Baseline: spec.Baseline, Apps: spec.Apps})
+	}
+	if spec.Baseline != nil {
+		older = append(older, &deploykit.ServerSpec{Apps: spec.Apps})
+	}
+	return older
 }
 
 func (r *serverApps) apply(ctx context.Context, spec *deploykit.ServerSpec) error {
@@ -97,11 +111,14 @@ func (a *Agent) applySpec(ctx context.Context, body io.Reader) error {
 	if err != nil {
 		return &opError{Code: codeSpecNotUnderstood, Message: err.Error()}
 	}
-	var baselineErr error
+	var baselineErr, networkErr error
 	if spec.Baseline != nil {
 		baselineErr = a.baseline.ApplyBaseline(spec.Baseline)
 	}
-	return errors.Join(a.apps.Apply(ctx, &spec), baselineErr)
+	if spec.Network != nil {
+		networkErr = a.network.ApplyNetwork(spec.Network)
+	}
+	return errors.Join(a.apps.Apply(ctx, &spec), baselineErr, networkErr)
 }
 
 func (a *Agent) sendAppStates(ctx context.Context, ch ssh.Channel) error {

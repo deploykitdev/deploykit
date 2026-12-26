@@ -131,15 +131,19 @@ func createServer(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, s
 	if err != nil {
 		return err
 	}
+	if server.NetworkAddress, err = nextServerAddress(ctx, tx, orgID); err != nil {
+		return err
+	}
+	server.Network = nil
 	server.ID = newID[deploykit.Server](tx)
 
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO servers (
 			id, organization_id, connection_id, name, region, size, status, cloud_id, ipv4, ipv6, problem, attempts, next_attempt_at,
 			ssh_port, listen_port, agent_version, failed_agent_version, connected_at, via, carriers, agent_key, agent_pins, join_nonce, join_expires_at,
-			ssh_host_key, security_updates, created_at, updated_at
+			ssh_host_key, security_updates, network_address, created_at, updated_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		nullID(&server.ID),
 		nullID(&server.OrganizationID),
@@ -167,6 +171,7 @@ func createServer(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, s
 		(*NullTime)(&server.JoinExpiresAt),
 		server.SSHHostKey,
 		server.SecurityUpdates,
+		(*nullAddr)(&server.NetworkAddress),
 		(*NullTime)(&server.CreatedAt),
 		(*NullTime)(&server.UpdatedAt),
 	)
@@ -195,7 +200,7 @@ func findServers(ctx context.Context, tx *Tx, where []string, args []any, filter
 		SELECT
 			id, organization_id, connection_id, name, region, size, status, cloud_id, ipv4, ipv6, problem, attempts, next_attempt_at,
 			ssh_port, listen_port, agent_version, failed_agent_version, connected_at, via, carriers, agent_key, agent_pins, join_nonce, join_expires_at,
-			ssh_host_key, security_updates, baseline, created_at, updated_at, COUNT(*) OVER()
+			ssh_host_key, security_updates, baseline, network_address, network, created_at, updated_at, COUNT(*) OVER()
 		FROM servers
 		WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY id ASC
@@ -211,7 +216,7 @@ func findServers(ctx context.Context, tx *Tx, where []string, args []any, filter
 	var n int
 	for rows.Next() {
 		var server deploykit.Server
-		var problem, baseline sql.NullString
+		var problem, baseline, network sql.NullString
 		var carriers, pins string
 		if err := rows.Scan(
 			nullID(&server.ID),
@@ -241,6 +246,8 @@ func findServers(ctx context.Context, tx *Tx, where []string, args []any, filter
 			&server.SSHHostKey,
 			&server.SecurityUpdates,
 			&baseline,
+			(*nullAddr)(&server.NetworkAddress),
+			&network,
 			(*NullTime)(&server.CreatedAt),
 			(*NullTime)(&server.UpdatedAt),
 			&n,
@@ -259,6 +266,11 @@ func findServers(ctx context.Context, tx *Tx, where []string, args []any, filter
 		if baseline.Valid {
 			if err := json.Unmarshal([]byte(baseline.String), &server.Baseline); err != nil {
 				return nil, 0, fmt.Errorf("server %s: baseline: %w", server.ID, err)
+			}
+		}
+		if network.Valid {
+			if err := json.Unmarshal([]byte(network.String), &server.Network); err != nil {
+				return nil, 0, fmt.Errorf("server %s: network: %w", server.ID, err)
 			}
 		}
 		servers = append(servers, &server)
@@ -662,7 +674,7 @@ func reissueJoin(ctx context.Context, tx *Tx, orgID deploykit.OrganizationID, id
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE servers SET join_nonce = ?, join_expires_at = ?, agent_key = NULL, baseline = NULL, updated_at = ?
+		UPDATE servers SET join_nonce = ?, join_expires_at = ?, agent_key = NULL, baseline = NULL, network = NULL, updated_at = ?
 		WHERE id = ? AND organization_id = ?
 	`, nullBytes(nonce), (*NullTime)(&expires), (*NullTime)(&tx.now), nullID(&id), nullID(&orgID)); err != nil {
 		return nil, fmt.Errorf("reissue join: %w", err)

@@ -30,6 +30,10 @@ jobs:
           test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
+      - name: go test ./wireguard (as root, in network namespaces of its own)
+        run: |
+          go test -c -o wireguard.test ./wireguard
+          sudo ./wireguard.test
       - name: go test -run TestSimulator (more scenarios than with -race)
         run: go test -run '^TestSimulator$' -scenarios 5000 .
       - name: go test ./ximage (memory test, left out with -race)

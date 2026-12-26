@@ -1,0 +1,499 @@
+package wireguard_test
+
+import (
+	"bytes"
+	"crypto/rand"
+	"errors"
+	"net"
+	"net/netip"
+	"os"
+	"os/exec"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/vishvananda/netlink"
+	"github.com/vishvananda/netns"
+
+	"github.com/deploykitdev/deploykit"
+	"github.com/deploykitdev/deploykit/wireguard"
+)
+
+var (
+	addressA = netip.MustParseAddr("10.93.0.1")
+	addressB = netip.MustParseAddr("10.93.0.2")
+)
+
+func TestTunnel_JoinsTwoServers(t *testing.T) {
+	for name, cable := range map[string][2]string{
+		"IPv4": {"192.0.2.1/24", "192.0.2.2/24"},
+		"IPv6": {"2001:db8::1/64", "2001:db8::2/64"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, b := joined(t, cable)
+			a.ping(b.address)
+			b.ping(a.address)
+
+			for _, s := range []*server{a, b} {
+				peers := s.peers()
+				if len(peers) != 1 || peers[0].Key != s.other.key || time.Since(peers[0].LastHandshake) > time.Hour {
+					t.Fatalf("%s: peers=%+v, want one that answered", s.name, peers)
+				}
+				if peers[0].Endpoint != s.other.endpoint {
+					t.Fatalf("%s: endpoint=%s, want %s", s.name, peers[0].Endpoint, s.other.endpoint)
+				}
+			}
+		})
+	}
+}
+
+func TestTunnel_JoinsTwoServersBehindDifferentRouters(t *testing.T) {
+	observer, routerA, routerB := newServer(t, "observer"), newServer(t, "router-a"), newServer(t, "router-b")
+	a, b := newServer(t, "a"), newServer(t, "b")
+	connect(t, observer, routerA, "192.0.2.1/30", "192.0.2.2/30")
+	connect(t, observer, routerB, "192.0.2.5/30", "192.0.2.6/30")
+	observer.run("sysctl", "-qw", "net.ipv4.ip_forward=1")
+	for i, router := range []*server{routerA, routerB} {
+		connect(t, router, []*server{a, b}[i], "192.168.1.1/24", "192.168.1.2/24")
+		router.run("ip", "route", "add", "default", "via", []string{"192.0.2.1", "192.0.2.5"}[i])
+		[]*server{a, b}[i].run("ip", "route", "add", "default", "via", "192.168.1.1")
+		router.run("sysctl", "-qw", "net.ipv4.ip_forward=1")
+		router.run("nft", `table ip router {
+			chain out { type nat hook postrouting priority srcnat; ip saddr 192.168.1.0/24 ip daddr 192.0.2.0/24 udp sport 51830 masquerade to :`+[]string{"40001", "40002"}[i]+`; }
+			chain through { type filter hook forward priority filter; policy drop; ip saddr 192.168.1.0/24 accept; ct state established,related accept; }
+			chain in { type filter hook input priority filter; policy drop; ip saddr 192.168.1.0/24 accept; ct state established,related accept; }
+		}`)
+	}
+
+	addresses := map[*server]netip.Addr{a: addressA, b: addressB, observer: netip.MustParseAddr("10.93.0.3")}
+	set := func(s *server, peers map[*server]netip.AddrPort) {
+		t.Helper()
+		config := &deploykit.TunnelConfig{Secret: s.secret, Address: addresses[s]}
+		for peer, tryAt := range peers {
+			config.Peers = append(config.Peers, deploykit.TunnelPeerConfig{Key: peer.key, Address: addresses[peer], TryAt: tryAt})
+		}
+		s.do(func() {
+			if err := s.tunnel.SetTunnel(t.Context(), config); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	unknown := netip.AddrPort{}
+	set(observer, map[*server]netip.AddrPort{a: unknown, b: unknown})
+	set(a, map[*server]netip.AddrPort{observer: netip.MustParseAddrPort("192.0.2.1:51830")})
+	set(b, map[*server]netip.AddrPort{observer: netip.MustParseAddrPort("192.0.2.5:51830")})
+	a.ping(addresses[observer])
+	b.ping(addresses[observer])
+
+	observed := map[deploykit.NetworkKey]netip.AddrPort{}
+	for _, p := range observer.peers() {
+		observed[p.Key] = p.Endpoint
+	}
+	if observed[a.key] != netip.MustParseAddrPort("192.0.2.2:40001") || observed[b.key] != netip.MustParseAddrPort("192.0.2.6:40002") {
+		t.Fatalf("observed %v, want each server at its router", observed)
+	}
+	set(a, map[*server]netip.AddrPort{observer: unknown, b: observed[b.key]})
+	set(b, map[*server]netip.AddrPort{observer: unknown, a: observed[a.key]})
+	a.ping(addressB)
+	b.ping(addressA)
+}
+
+func TestTunnel_RefusesEverythingButPings(t *testing.T) {
+	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+
+	var listener *net.UDPConn
+	b.do(func() { listener = must(net.ListenUDP("udp4", &net.UDPAddr{Port: 5000}))(t) })
+	defer listener.Close()
+
+	send := func(to string) {
+		a.do(func() {
+			conn := must(net.Dial("udp4", net.JoinHostPort(to, "5000")))(t)
+			defer conn.Close()
+			must(conn.Write([]byte(to)))(t)
+		})
+	}
+	send(b.address.String())
+	a.ping(b.address)
+	send("192.0.2.2")
+
+	got := make([]byte, 100)
+	listener.SetReadDeadline(time.Now().Add(time.Minute))
+	n, _, err := listener.ReadFromUDP(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(got[:n]); s != "192.0.2.2" {
+		t.Fatalf("a packet for %s got through the tunnel", s)
+	}
+}
+
+func TestTunnel_RefusesContainersAndNeighbours(t *testing.T) {
+	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	container := newServer(t, "container")
+	connect(t, a, container, "172.30.0.1/24", "172.30.0.2/24")
+	connect(t, a, container, "2001:db8:1::1/64", "2001:db8:1::2/64")
+	container.run("ip", "route", "add", "default", "via", "172.30.0.1")
+	container.run("ip", "route", "add", "default", "via", "2001:db8:1::1")
+	a.run("sysctl", "-qw", "net.ipv4.ip_forward=1", "net.ipv6.conf.all.forwarding=1")
+
+	a.do(func() { serve(t, "tcp", ":80") })
+	b.do(func() { serve(t, "tcp", ":80") })
+	container.do(func() {
+		for _, address := range []netip.Addr{a.address, b.address} {
+			conn, err := net.DialTimeout("tcp", netip.AddrPortFrom(address, 80).String(), time.Minute)
+			if err == nil {
+				conn.Close()
+			}
+			if !errors.Is(err, syscall.ECONNREFUSED) {
+				t.Errorf("connect to %s: err=%v, want it refused at once", address, err)
+			}
+		}
+	})
+
+	container.reaches("172.30.0.1:80")
+	container.reaches("[2001:db8:1::1]:80")
+}
+
+func TestTunnel_LeavesOtherForwardedTrafficAlone(t *testing.T) {
+	a, _ := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	left, right := newServer(t, "left"), newServer(t, "right")
+	connect(t, a, left, "172.30.1.1/24", "172.30.1.2/24")
+	connect(t, a, left, "2001:db8:1::1/64", "2001:db8:1::2/64")
+	connect(t, a, right, "172.30.2.1/24", "172.30.2.2/24")
+	connect(t, a, right, "2001:db8:2::1/64", "2001:db8:2::2/64")
+	a.run("sysctl", "-qw", "net.ipv4.ip_forward=1", "net.ipv6.conf.all.forwarding=1")
+	for s, gateways := range map[*server][2]string{left: {"172.30.1.1", "2001:db8:1::1"}, right: {"172.30.2.1", "2001:db8:2::1"}} {
+		s.run("ip", "route", "add", "default", "via", gateways[0])
+		s.run("ip", "route", "add", "default", "via", gateways[1])
+	}
+
+	right.do(func() { serve(t, "tcp", ":80") })
+	left.reaches("172.30.2.2:80")
+	left.reaches("[2001:db8:2::2]:80")
+}
+
+func TestTunnel_ChangesNothingThatIsRight(t *testing.T) {
+	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	a.ping(b.address)
+
+	before := a.state()
+	a.set()
+	if after := a.state(); after != before {
+		t.Fatalf("state changed:\n%s\nwas\n%s", after, before)
+	}
+}
+
+func TestTunnel_PutsBackWhatWasChangedByHand(t *testing.T) {
+	for name, change := range map[string][]string{
+		"rules deleted":      {"nft", "delete", "table", "inet", "deploykit0"},
+		"rules flushed":      {"nft", "flush", "table", "inet", "deploykit0"},
+		"route deleted":      {"ip", "route", "del", "10.93.0.0/16"},
+		"address deleted":    {"ip", "addr", "del", "10.93.0.1/32", "dev", "deploykit0"},
+		"address added":      {"ip", "addr", "add", "10.93.0.77/32", "dev", "deploykit0"},
+		"turned off":         {"ip", "link", "set", "deploykit0", "down"},
+		"interface deleted":  {"ip", "link", "del", "deploykit0"},
+		"packet size":        {"ip", "link", "set", "deploykit0", "mtu", "1300"},
+		"everything deleted": {"sh", "-c", "ip link del deploykit0; nft flush ruleset"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+			a.ping(b.address)
+			before := a.setup()
+			a.run(change[0], change[1:]...)
+			if a.setup() == before {
+				t.Fatal("the change by hand changed nothing")
+			}
+			a.set()
+			if after := a.setup(); after != before {
+				t.Fatalf("setup:\n%s\nwant\n%s", after, before)
+			}
+			a.ping(b.address)
+		})
+	}
+}
+
+func TestTunnel_FollowsItsPeers(t *testing.T) {
+	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	a.ping(b.address)
+
+	b.secret, b.key = newSecret(t)
+	b.set()
+	a.set()
+	a.ping(b.address)
+	if peers := a.peers(); len(peers) != 1 || peers[0].Key != b.key {
+		t.Fatalf("peers=%+v, want only the new key", peers)
+	}
+
+	a.other = nil
+	a.set()
+	if peers := a.peers(); len(peers) != 0 {
+		t.Fatalf("peers=%+v, want none", peers)
+	}
+}
+
+func TestTunnel_KeepsTheEndpointThatWorks(t *testing.T) {
+	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	a.ping(b.address)
+	works := b.endpoint
+
+	b.endpoint = netip.AddrPort{}
+	a.set()
+	if got := a.peers()[0].Endpoint; got != works {
+		t.Fatalf("endpoint=%s, want %s kept", got, works)
+	}
+	b.endpoint = netip.MustParseAddrPort("192.0.2.99:51830")
+	a.set()
+	if got := a.peers()[0].Endpoint; got != b.endpoint {
+		t.Fatalf("endpoint=%s, want %s tried", got, b.endpoint)
+	}
+}
+
+func TestTunnel_Delete(t *testing.T) {
+	a, _ := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	for range 2 {
+		a.do(func() {
+			if err := a.tunnel.DeleteTunnel(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if left := a.setup(); strings.Contains(left, "deploykit0") || strings.Contains(left, "10.93.") {
+			t.Fatalf("left behind:\n%s", left)
+		}
+		if peers := a.peers(); len(peers) != 0 {
+			t.Fatalf("peers=%+v, want none", peers)
+		}
+	}
+}
+
+func TestTunnel_Problems(t *testing.T) {
+	for name, tt := range map[string]struct {
+		before func(s *server)
+		want   deploykit.NetworkProblem
+	}{
+		"port taken": {func(s *server) {
+			s.do(func() {
+				conn := must(net.ListenUDP("udp", &net.UDPAddr{Port: deploykit.NetworkPort}))(s.t)
+				s.t.Cleanup(func() { conn.Close() })
+			})
+		}, deploykit.NetworkPortTaken},
+		"addresses in use": {func(s *server) {
+			s.run("ip", "link", "add", "lan0", "type", "dummy")
+			s.run("ip", "addr", "add", "10.93.200.1/24", "dev", "lan0")
+			s.run("ip", "link", "set", "lan0", "up")
+		}, deploykit.NetworkAddressTaken},
+		"no nftables": {func(s *server) { s.t.Setenv("PATH", s.t.TempDir()) }, deploykit.NetworkNoFirewall},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t, "a")
+			s.other = &server{address: addressB}
+			_, s.other.key = newSecret(t)
+			tt.before(s)
+			err := s.trySet()
+			var problem *deploykit.NetworkError
+			if !errors.As(err, &problem) || problem.Problem != tt.want {
+				t.Fatalf("err=%v, want %s", err, tt.want)
+			}
+			s.do(func() {
+				if link, err := netlink.LinkByName("deploykit0"); err == nil && link.Attrs().Flags&net.FlagUp != 0 {
+					t.Fatal("the tunnel is up")
+				}
+			})
+		})
+	}
+}
+
+func TestTunnel_FindLocalAddresses(t *testing.T) {
+	a, b := newServer(t, "a"), newServer(t, "b")
+	connect(t, a, b, "192.0.2.1/24", "192.0.2.2/24")
+	a.run("ip", "route", "add", "default", "via", "192.0.2.2")
+	a.run("ip", "link", "add", "docker0", "type", "bridge")
+	a.run("ip", "addr", "add", "172.17.0.1/16", "dev", "docker0")
+	a.run("ip", "link", "set", "docker0", "up")
+
+	a.do(func() {
+		found, err := a.tunnel.FindLocalAddresses(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []netip.Addr{netip.MustParseAddr("192.0.2.1")}; !slices.Equal(found, want) {
+			t.Fatalf("addresses=%v, want %v", found, want)
+		}
+	})
+}
+
+type server struct {
+	t        testing.TB
+	name     string
+	ns       netns.NsHandle
+	tunnel   *wireguard.Tunnel
+	address  netip.Addr
+	secret   deploykit.NetworkSecret
+	key      deploykit.NetworkKey
+	endpoint netip.AddrPort
+	other    *server
+}
+
+func newServer(t testing.TB, name string) *server {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Skip("needs root, for network namespaces of its own")
+	}
+	s := &server{t: t, name: name, tunnel: wireguard.NewTunnel(), address: addressA}
+	s.secret, s.key = newSecret(t)
+	inThread(func() {
+		s.ns = must(netns.New())(t)
+	})
+	t.Cleanup(func() {
+		s.tunnel.Close()
+		s.ns.Close()
+	})
+	s.run("ip", "link", "set", "lo", "up")
+	s.run("sysctl", "-qw", "net.ipv6.conf.default.accept_dad=0")
+	return s
+}
+
+func joined(t *testing.T, cable [2]string) (a, b *server) {
+	t.Helper()
+	a, b = newServer(t, "a"), newServer(t, "b")
+	a.address, b.address = addressA, addressB
+	a.other, b.other = b, a
+	connect(t, a, b, cable[0], cable[1])
+	for i, s := range []*server{a, b} {
+		s.endpoint = netip.AddrPortFrom(netip.MustParsePrefix(cable[i]).Addr(), deploykit.NetworkPort)
+	}
+	a.set()
+	b.set()
+	return a, b
+}
+
+var cables int
+
+func connect(t testing.TB, a, b *server, addressOfA, addressOfB string) {
+	t.Helper()
+	cables++
+	nameA, nameB := "cable"+string(rune('a'+cables%26))+"0", "cable"+string(rune('a'+cables%26))+"1"
+	a.do(func() {
+		attrs := netlink.NewLinkAttrs()
+		attrs.Name = nameA
+		if err := netlink.LinkAdd(&netlink.Veth{LinkAttrs: attrs, PeerName: nameB, PeerNamespace: netlink.NsFd(b.ns)}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, end := range []struct {
+		s             *server
+		link, address string
+	}{{a, nameA, addressOfA}, {b, nameB, addressOfB}} {
+		args := []string{"addr", "add", end.address, "dev", end.link}
+		if strings.Contains(end.address, ":") {
+			args = append(args, "nodad")
+		}
+		end.s.run("ip", args...)
+		end.s.run("ip", "link", "set", end.link, "up")
+	}
+}
+
+func (s *server) trySet() (err error) {
+	config := &deploykit.TunnelConfig{Secret: s.secret, Address: s.address}
+	if s.other != nil {
+		config.Peers = []deploykit.TunnelPeerConfig{{Key: s.other.key, Address: s.other.address, TryAt: s.other.endpoint}}
+	}
+	s.do(func() { err = s.tunnel.SetTunnel(s.t.Context(), config) })
+	return err
+}
+
+func (s *server) set() {
+	s.t.Helper()
+	if err := s.trySet(); err != nil {
+		s.t.Fatalf("%s: %v", s.name, err)
+	}
+}
+
+func (s *server) peers() (peers []deploykit.TunnelPeer) {
+	s.t.Helper()
+	s.do(func() { peers = must(s.tunnel.FindTunnelPeers(s.t.Context()))(s.t) })
+	return peers
+}
+
+func (s *server) ping(to netip.Addr) {
+	s.t.Helper()
+	s.run("sh", "-c", "for i in $(seq 60); do ping -c 1 -W 1 "+to.String()+" && exit; done; exit 1")
+}
+
+func (s *server) reaches(address string) {
+	s.t.Helper()
+	s.do(func() {
+		conn, err := net.DialTimeout("tcp", address, time.Minute)
+		if err != nil {
+			s.t.Errorf("%s can't reach %s: %v", s.name, address, err)
+			return
+		}
+		conn.Close()
+	})
+}
+
+func (s *server) setup() string {
+	s.t.Helper()
+	return s.run("sh", "-c", "ip link show type wireguard | sed 's/^[0-9]*://'; ip -br addr show type wireguard; ip route; nft list ruleset; true")
+}
+
+func (s *server) state() string {
+	s.t.Helper()
+	return s.run("sh", "-c", "ip link; ip addr; ip route; nft -a list ruleset")
+}
+
+func (s *server) run(name string, args ...string) string {
+	s.t.Helper()
+	var out []byte
+	var err error
+	s.do(func() { out, err = exec.Command(name, args...).CombinedOutput() })
+	if err != nil {
+		s.t.Fatalf("%s: %s %s: %v\n%s", s.name, name, strings.Join(args, " "), err, bytes.TrimSpace(out))
+	}
+	return string(out)
+}
+
+func (s *server) do(f func()) {
+	s.t.Helper()
+	inThread(func() {
+		if err := netns.Set(s.ns); err != nil {
+			s.t.Error(err)
+			return
+		}
+		f()
+	})
+}
+
+func inThread(f func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runtime.LockOSThread()
+		f()
+	}()
+	<-done
+}
+
+func serve(t testing.TB, network, address string) {
+	listener := must(net.Listen(network, address))(t)
+	t.Cleanup(func() { listener.Close() })
+}
+
+func newSecret(t testing.TB) (deploykit.NetworkSecret, deploykit.NetworkKey) {
+	t.Helper()
+	secret := make(deploykit.NetworkSecret, 32)
+	rand.Read(secret)
+	return secret, must(secret.Key())(t)
+}
+
+func must[T any](v T, err error) func(testing.TB) T {
+	return func(t testing.TB) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+}

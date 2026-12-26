@@ -27,6 +27,7 @@ type ServerSender struct {
 type serverLine struct {
 	serving chan struct{}
 	changed chan struct{}
+	orgID   OrganizationID
 }
 
 func (l *serverLine) forgetChanges() {
@@ -64,6 +65,20 @@ func (s *ServerSender) Wake(id ServerID) {
 	}
 }
 
+func (s *ServerSender) WakeOthers(orgID OrganizationID, id ServerID) {
+	s.mu.Lock()
+	var others []ServerID
+	for other, line := range s.lines {
+		if other != id && line.orgID == orgID {
+			others = append(others, other)
+		}
+	}
+	s.mu.Unlock()
+	for _, other := range others {
+		s.Wake(other)
+	}
+}
+
 func (s *ServerSender) Problem(id ServerID) *Error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -92,12 +107,16 @@ func (s *ServerSender) ServeSession(ctx context.Context, orgID OrganizationID, i
 		return
 	}
 	defer func() { <-line.serving }()
+	s.mu.Lock()
+	line.orgID = orgID
+	s.mu.Unlock()
 	defer s.setProblem(id, nil)
 	line.forgetChanges()
 	var watch sync.WaitGroup
 	defer watch.Wait()
 
 	watch.Go(func() { s.watch(ctx, id, "baseline", s.watchBaseline(orgID, id)) })
+	watch.Go(func() { s.watch(ctx, id, "network", s.watchNetwork(orgID, id)) })
 
 	watchingApps := false
 	retry := s.newBackoff()
@@ -168,6 +187,25 @@ func (s *ServerSender) watchBaseline(orgID OrganizationID, id ServerID) watchFun
 		return s.agents.WatchBaseline(ctx, orgID, id, func(reports []*BaselineReport) error {
 			if err := s.apps.RecordBaseline(ctx, orgID, id, understoodReports(reports)); err != nil {
 				return err
+			}
+			worked()
+			return nil
+		})
+	}
+}
+
+func (s *ServerSender) watchNetwork(orgID OrganizationID, id ServerID) watchFunc {
+	return func(ctx context.Context, worked func()) error {
+		return s.agents.WatchNetwork(ctx, orgID, id, func(report *NetworkReport) error {
+			if !report.Understood() {
+				return errors.New("the server's network report isn't understood")
+			}
+			othersMustKnow, err := s.apps.RecordNetwork(ctx, orgID, id, report)
+			if err != nil {
+				return err
+			}
+			if othersMustKnow {
+				s.WakeOthers(orgID, id)
 			}
 			worked()
 			return nil

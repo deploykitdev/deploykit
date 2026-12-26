@@ -214,6 +214,8 @@ func (a *Agent) do(ctx context.Context, ch ssh.Channel, req request) (any, error
 		return nil, a.sendAppStates(ctx, ch)
 	case opBaselineWatch:
 		return nil, a.sendBaseline(ctx, smallPackets{ch})
+	case opNetworkWatch:
+		return nil, a.sendNetwork(ctx, smallPackets{ch})
 	case opAppsLogs:
 		var args logsArgs
 		if err := decode(req.Args, &args); err != nil {
