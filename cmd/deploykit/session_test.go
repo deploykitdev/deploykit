@@ -259,6 +259,12 @@ func TestServe_ErrNetworkObserver(t *testing.T) {
 			t.Errorf("%q: err=%v", value, err)
 		}
 	}
+	for _, value := range []string{"0.0.0.0:51831", "[::]:51831"} {
+		err := run(context.Background(), []string{"deploykit", "serve", "--data", t.TempDir(), "--network-observer", value}, noEnv, io.Discard, io.Discard)
+		if err == nil || !strings.HasPrefix(err.Error(), "--network-observer: servers can't reach deploykit at ") {
+			t.Errorf("%q: err=%v", value, err)
+		}
+	}
 }
 
 func TestServe_RunsWhenAnotherProgramHasTheObserversPort(t *testing.T) {

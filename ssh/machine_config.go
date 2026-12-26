@@ -123,7 +123,10 @@ func (a *Agent) Setup(ctx context.Context, joinArg string) error {
 	pins := j.Pins
 	if old, err := loadConfig(a.paths.Config); err == nil && old.ServerID == j.ServerID {
 		pins = withCurrentPin(j.Pins, old.Pins)
-	} else if err := errors.Join(removeIfExists(a.paths.Key), removeIfExists(a.paths.Metrics), removeIfExists(a.paths.Baseline), removeIfExists(a.paths.Network), os.RemoveAll(a.paths.AppSpecs)); err != nil {
+	} else if err := errors.Join(removeIfExists(a.paths.Key), removeIfExists(a.paths.Metrics), removeIfExists(a.paths.Baseline), os.RemoveAll(a.paths.AppSpecs)); err != nil {
+		return err
+	}
+	if err := removeIfExists(a.paths.Network); err != nil {
 		return err
 	}
 	cfg := &config{

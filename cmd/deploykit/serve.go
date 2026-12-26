@@ -247,6 +247,9 @@ func parseObserver(s string) (host string, port uint16, err error) {
 	if err != nil || portErr != nil {
 		return "", 0, fmt.Errorf("want a port with or without a host, such as :%d or deploykit.example.com:%d, or none, not %q", deploykit.ObserverPort, deploykit.ObserverPort, s)
 	}
+	if address, err := netip.ParseAddr(host); err == nil && address.IsUnspecified() {
+		return "", 0, fmt.Errorf("servers can't reach deploykit at %s; leave the host out to use the one their agents dial, as in :%s", host, number)
+	}
 	return host, uint16(n), nil
 }
 

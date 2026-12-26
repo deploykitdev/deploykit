@@ -420,8 +420,10 @@ func TestServerSender_RecordSighting(t *testing.T) {
 		recorded []netip.AddrPort
 		asked    int
 		err      error
-		restart  func()
-		see      func(from netip.AddrPort, sentAt time.Time)
+
+		mayReport chan struct{}
+		restart   func()
+		see       func(from netip.AddrPort, sentAt time.Time)
 	}
 	for _, tt := range []struct {
 		name string
@@ -484,6 +486,20 @@ func TestServerSender_RecordSighting(t *testing.T) {
 			time.Sleep(s.TellOthersWait)
 			s.see(first, time.Now())
 		}, []netip.AddrPort{first, first}},
+		{"BeforeANewSessionReportsItsKey", func(s *sightings) {
+			s.see(first, time.Now())
+			s.mayReport = make(chan struct{})
+			s.restart()
+			time.Sleep(s.TellOthersWait)
+			s.see(first, time.Now())
+			if len(s.recorded) != 1 {
+				t.Errorf("recorded %v for a session that hasn't given its key", s.recorded)
+			}
+			close(s.mayReport)
+			synctest.Wait()
+			time.Sleep(s.TellOthersWait)
+			s.see(first, time.Now())
+		}, []netip.AddrPort{first, first}},
 		{"OfAnotherKey", func(s *sightings) {
 			s.RecordSighting(t.Context(), &deploykit.Sighting{Key: newNetworkKey(t), From: first, SentAt: time.Now()})
 			s.RecordSighting(t.Context(), &deploykit.Sighting{From: first, SentAt: time.Now()})
@@ -520,6 +536,9 @@ func TestServerSender_RecordSighting(t *testing.T) {
 					},
 					WatchNetworkFn: func(ctx context.Context, _ deploykit.OrganizationID, id deploykit.ServerID, report func(*deploykit.NetworkReport) error) error {
 						if id == home {
+							if s.mayReport != nil {
+								<-s.mayReport
+							}
 							if err := report(&deploykit.NetworkReport{Key: key}); err != nil {
 								return err
 							}
