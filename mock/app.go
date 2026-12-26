@@ -2,6 +2,7 @@ package mock
 
 import (
 	"context"
+	"net/netip"
 
 	"github.com/deploykitdev/deploykit"
 )
@@ -47,6 +48,7 @@ type ServerAppService struct {
 	RecordAppStateFn func(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID, state *deploykit.AppState) error
 	RecordBaselineFn func(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID, reports []*deploykit.BaselineReport) error
 	RecordNetworkFn  func(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID, report *deploykit.NetworkReport) (bool, error)
+	RecordSightingFn func(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID, key deploykit.NetworkKey, from netip.AddrPort) (bool, error)
 }
 
 func (s *ServerAppService) FindServerSpec(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID) (*deploykit.ServerSpec, error) {
@@ -63,6 +65,10 @@ func (s *ServerAppService) RecordBaseline(ctx context.Context, orgID deploykit.O
 
 func (s *ServerAppService) RecordNetwork(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID, report *deploykit.NetworkReport) (bool, error) {
 	return s.RecordNetworkFn(ctx, orgID, serverID, report)
+}
+
+func (s *ServerAppService) RecordSighting(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID, key deploykit.NetworkKey, from netip.AddrPort) (bool, error) {
+	return s.RecordSightingFn(ctx, orgID, serverID, key, from)
 }
 
 type AppRunner struct {

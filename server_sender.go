@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ type ServerSender struct {
 	ResendInterval time.Duration
 	TellOthersWait time.Duration
 	RecordWait     time.Duration
+	ReplayMemory   time.Duration
 
 	Logger *slog.Logger
 
@@ -32,6 +34,12 @@ type serverLine struct {
 	orgID   OrganizationID
 
 	nextNetworkReport time.Time
+
+	networkKey   NetworkKey
+	seenFrom     netip.AddrPort
+	lastSighting time.Time
+	lastSentAt   time.Time
+	nextSighting time.Time
 }
 
 func (l *serverLine) wake() {
@@ -56,6 +64,7 @@ func NewServerSender(agents AgentService, apps ServerAppService) *ServerSender {
 		ResendInterval: 5 * time.Minute,
 		TellOthersWait: 5 * time.Second,
 		RecordWait:     time.Second,
+		ReplayMemory:   time.Minute,
 		Logger:         slog.New(slog.DiscardHandler),
 		lines:          map[ServerID]*serverLine{},
 		problems:       map[ServerID]*Error{},
@@ -115,6 +124,7 @@ func (s *ServerSender) ServeSession(ctx context.Context, orgID OrganizationID, i
 	defer func() { <-line.serving }()
 	s.mu.Lock()
 	line.orgID = orgID
+	line.networkKey, line.seenFrom = "", netip.AddrPort{}
 	s.mu.Unlock()
 	defer s.setProblem(id, nil)
 	line.forgetChanges()
@@ -217,6 +227,9 @@ func (s *ServerSender) watchNetwork(orgID OrganizationID, id ServerID) watchFunc
 			if err != nil {
 				return err
 			}
+			s.mu.Lock()
+			line.networkKey = report.Key
+			s.mu.Unlock()
 			if othersMustKnow {
 				line.nextNetworkReport = time.Now().Add(s.TellOthersWait)
 				s.WakeOthers(orgID, id)
@@ -225,6 +238,54 @@ func (s *ServerSender) watchNetwork(orgID OrganizationID, id ServerID) watchFunc
 			return nil
 		})
 	}
+}
+
+func (s *ServerSender) RecordSighting(ctx context.Context, saw *Sighting) {
+	for id, orgID := range s.newlySeen(saw) {
+		othersMustKnow, err := s.apps.RecordSighting(ctx, orgID, id, saw.Key, saw.From)
+		if ErrorCode(err) == ENOTFOUND {
+			s.mu.Lock()
+			s.lines[id].networkKey = ""
+			s.mu.Unlock()
+			continue
+		}
+		if err != nil {
+			s.Logger.Warn("where a server was seen not recorded", "server", id, "err", err)
+			s.mu.Lock()
+			s.lines[id].seenFrom = netip.AddrPort{}
+			s.mu.Unlock()
+			continue
+		}
+		if othersMustKnow {
+			s.WakeOthers(orgID, id)
+		}
+	}
+}
+
+func (s *ServerSender) newlySeen(saw *Sighting) map[ServerID]OrganizationID {
+	usable := saw.From.IsValid() && saw.From.Addr().IsGlobalUnicast()
+	if !usable || saw.Key == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	newly := map[ServerID]OrganizationID{}
+	now := time.Now()
+	for id, line := range s.lines {
+		if line.networkKey != saw.Key {
+			continue
+		}
+		replayed := !saw.SentAt.After(line.lastSentAt) && now.Sub(line.lastSighting) < s.ReplayMemory
+		if replayed {
+			continue
+		}
+		line.lastSighting, line.lastSentAt = now, saw.SentAt
+		if saw.From != line.seenFrom && !now.Before(line.nextSighting) {
+			line.seenFrom, line.nextSighting = saw.From, now.Add(s.TellOthersWait)
+			newly[id] = line.orgID
+		}
+	}
+	return newly
 }
 
 func understoodReports(reports []*BaselineReport) []*BaselineReport {

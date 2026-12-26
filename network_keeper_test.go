@@ -112,6 +112,29 @@ func TestNetworkKeeper_AloneItReportsItsKeyWithoutATunnel(t *testing.T) {
 	})
 }
 
+func TestNetworkKeeper_ShowsItselfToTheObserverAlsoAfterAReboot(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newNetworkFixture(t)
+		observer := deploykit.NetworkObserver{Key: newNetworkKey(t), Address: "deploykit.example.com:51831"}
+		if err := f.keeper.ApplyNetwork(&deploykit.NetworkSpec{Address: serverAddress(1), Peers: []deploykit.NetworkPeer{f.peer(2, publicB)}, Observer: &observer}); err != nil {
+			t.Fatal(err)
+		}
+		mustShowItself := func() {
+			t.Helper()
+			f.mustBe("2 connecting")
+			f.set(func() {
+				if f.config == nil || f.config.Observer == nil || *f.config.Observer != observer {
+					t.Errorf("tunnel=%+v, want it to have the observer", f.config)
+				}
+			})
+		}
+		mustShowItself()
+		f.reboot()
+		mustShowItself()
+	})
+}
+
 func TestNetworkKeeper_AnIdleTunnelStaysConnected(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

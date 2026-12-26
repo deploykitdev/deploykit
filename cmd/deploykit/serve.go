@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"github.com/deploykitdev/deploykit/sqlite"
 	"github.com/deploykitdev/deploykit/ssh"
 	"github.com/deploykitdev/deploykit/ui"
+	"github.com/deploykitdev/deploykit/wireguard"
 	"github.com/deploykitdev/deploykit/ximage"
 )
 
@@ -63,12 +65,17 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 		return err
 	}
 	privateNetwork := fs.Bool("private-network", privateNetworkDefault, "join each organization's servers with WireGuard tunnels, over UDP port "+strconv.Itoa(deploykit.NetworkPort)+"; turning it off takes the tunnels down")
+	networkObserver := fs.String("network-observer", envOr(getenv, "DEPLOYKIT_NETWORK_OBSERVER", ":"+strconv.Itoa(deploykit.ObserverPort)), "`[host]:port` where servers reach deploykit over UDP, to learn the addresses their routers give them; without a host it is the one their agents dial, and \"none\" turns it off")
 	catalogURL := fs.String("catalog-url", envOr(getenv, "DEPLOYKIT_CATALOG_URL", catalog.DefaultURL), "`URL` of the app catalog, as a zip archive of its repository")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if err := checkAgentURL(*agentURL); err != nil {
 		return fmt.Errorf("--agent-url: %w", err)
+	}
+	observerHost, observerPort, err := parseObserver(*networkObserver)
+	if err != nil {
+		return fmt.Errorf("--network-observer: %w", err)
 	}
 
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
@@ -140,6 +147,16 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	sender := deploykit.NewServerSender(agents, serverApps)
 	sender.Logger = logger
 	agents.OnSession = sender.ServeSession
+	if *privateNetwork && *networkObserver != noObserver {
+		observer := wireguard.NewObserver(keys.Current.Derive("network observer"), observerPort, sender.RecordSighting)
+		observer.Logger = logger
+		if err := observer.Open(); err != nil {
+			logger.Warn("two servers behind different routers may not find each other, since deploykit can't listen for them", "err", err)
+		} else {
+			defer observer.Close()
+			serverApps.NetworkObserver = observer.ReachedAt(observerHost)
+		}
+	}
 	if err := agents.Open(); err != nil {
 		return fmt.Errorf("open agents: %w", err)
 	}
@@ -217,6 +234,20 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	logger.Info("listening", "url", srv.URL())
 	<-ctx.Done()
 	return nil
+}
+
+const noObserver = "none"
+
+func parseObserver(s string) (host string, port uint16, err error) {
+	if s == noObserver {
+		return "", 0, nil
+	}
+	host, number, err := net.SplitHostPort(s)
+	n, portErr := strconv.ParseUint(number, 10, 16)
+	if err != nil || portErr != nil {
+		return "", 0, fmt.Errorf("want a port with or without a host, such as :%d or deploykit.example.com:%d, or none, not %q", deploykit.ObserverPort, deploykit.ObserverPort, s)
+	}
+	return host, uint16(n), nil
 }
 
 func checkAgentURL(s string) error {

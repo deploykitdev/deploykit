@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +18,7 @@ import (
 const (
 	NetworkInterface = "deploykit0"
 	NetworkPort      = 51830
+	ObserverPort     = 51831
 )
 
 const (
@@ -44,8 +47,29 @@ func NextServerAddress(taken []netip.Addr) (netip.Addr, error) {
 }
 
 type NetworkSpec struct {
-	Address netip.Addr    `json:"address"`
-	Peers   []NetworkPeer `json:"peers,omitempty"`
+	Address  netip.Addr       `json:"address"`
+	Peers    []NetworkPeer    `json:"peers,omitempty"`
+	Observer *NetworkObserver `json:"observer,omitempty"`
+}
+
+type NetworkObserver struct {
+	Key     NetworkKey `json:"key"`
+	Address string     `json:"address"`
+}
+
+func (o *NetworkObserver) ReachedLike(deploykitURL string) *NetworkObserver {
+	host, port, _ := net.SplitHostPort(o.Address)
+	u, err := url.Parse(deploykitURL)
+	if host != "" || err != nil {
+		return o
+	}
+	return &NetworkObserver{Key: o.Key, Address: net.JoinHostPort(u.Hostname(), port)}
+}
+
+type Sighting struct {
+	Key    NetworkKey
+	From   netip.AddrPort
+	SentAt time.Time
 }
 
 type NetworkPeer struct {
@@ -55,10 +79,14 @@ type NetworkPeer struct {
 	Endpoints []netip.AddrPort `json:"endpoints"`
 }
 
-func NewNetworkSpec(server *Server, others []*Server) *NetworkSpec {
-	spec := &NetworkSpec{Address: server.NetworkAddress}
+func NewNetworkSpec(server *Server, others []*Server, observer *NetworkObserver) *NetworkSpec {
+	spec := &NetworkSpec{Address: server.NetworkAddress, Observer: observer}
 	for _, x := range others {
 		if x.ID == server.ID || x.Network == nil || x.Network.Key == "" || x.Status == ServerDeleting {
+			continue
+		}
+		claimsToBeTheObserver := observer != nil && x.Network.Key == observer.Key
+		if claimsToBeTheObserver {
 			continue
 		}
 		spec.Peers = append(spec.Peers, NetworkPeer{
@@ -84,6 +112,7 @@ func endpointsOf(server *Server, others []*Server) []netip.AddrPort {
 		}
 	}
 	public := len(endpoints)
+	add(server.NetworkSighting, public+maxObservedEndpoints)
 	for _, x := range others {
 		if x.Network == nil || x.ID == server.ID {
 			continue
@@ -114,6 +143,14 @@ func (s *NetworkSpec) Validate() error {
 			return fmt.Errorf("network spec: %s: key %q is taken, or no key", p.ServerID, p.Key)
 		}
 		addresses[p.Address], keys[p.Key] = true, true
+	}
+	if o := s.Observer; o != nil {
+		if !o.Key.Valid() || keys[o.Key] {
+			return fmt.Errorf("network spec: observer: key %q is taken, or no key", o.Key)
+		}
+		if _, _, err := net.SplitHostPort(o.Address); err != nil {
+			return fmt.Errorf("network spec: observer: %w", err)
+		}
 	}
 	return nil
 }
@@ -251,9 +288,10 @@ type Tunnel interface {
 }
 
 type TunnelConfig struct {
-	Secret  NetworkSecret
-	Address netip.Addr
-	Peers   []TunnelPeerConfig
+	Secret   NetworkSecret
+	Address  netip.Addr
+	Peers    []TunnelPeerConfig
+	Observer *NetworkObserver
 }
 
 type TunnelPeerConfig struct {

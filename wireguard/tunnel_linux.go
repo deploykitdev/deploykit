@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os/exec"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/vishvananda/netlink"
@@ -26,6 +27,9 @@ const (
 	usualMTU   = 1500
 	smallMTU   = 1280
 	addressLen = 32
+
+	lookupInterval = time.Minute
+	lookupTimeout  = 5 * time.Second
 )
 
 var virtualLinks = []string{"bridge", "veth", "wireguard", "tuntap", "dummy", "vxlan", "ipip", "gre", "sit"}
@@ -34,6 +38,13 @@ type Tunnel struct {
 	wg       *wgctrl.Client
 	firewall []byte
 	deleted  bool
+	observer lookup
+}
+
+type lookup struct {
+	address  string
+	found    netip.AddrPort
+	lookedUp time.Time
 }
 
 var _ deploykit.Tunnel = (*Tunnel)(nil)
@@ -83,7 +94,11 @@ func (t *Tunnel) SetTunnel(ctx context.Context, want *deploykit.TunnelConfig) er
 	if err != nil {
 		return err
 	}
-	if err := setPeers(wg, want); err != nil {
+	peers := slices.Clone(want.Peers)
+	if o := want.Observer; o != nil {
+		peers = append(peers, deploykit.TunnelPeerConfig{Key: o.Key, TryAt: t.observer.at(o.Address)})
+	}
+	if err := setPeers(wg, want.Secret, peers); err != nil {
 		return err
 	}
 	if err := setAddress(link, want.Address); err != nil {
@@ -96,7 +111,50 @@ func (t *Tunnel) SetTunnel(ctx context.Context, want *deploykit.TunnelConfig) er
 	if err != nil {
 		return fmt.Errorf("turn on %s: %w", deploykit.NetworkInterface, err)
 	}
-	return setRoutes(link, want)
+	if err := setRoutes(link, want); err != nil {
+		return err
+	}
+	if o := want.Observer; o != nil {
+		t.observer.refresh(ctx, o.Address)
+	}
+	return nil
+}
+
+func (l *lookup) at(address string) netip.AddrPort {
+	if l.address != address {
+		return netip.AddrPort{}
+	}
+	return l.found
+}
+
+func (l *lookup) refresh(ctx context.Context, address string) {
+	if l.address != address {
+		*l = lookup{address: address}
+	}
+	if !l.lookedUp.IsZero() && time.Since(l.lookedUp) < lookupInterval {
+		return
+	}
+	l.lookedUp = time.Now()
+	host, port, _ := net.SplitHostPort(address)
+	number, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	for _, network := range []string{"ip4", "ip6"} {
+		addresses, err := net.DefaultResolver.LookupNetIP(ctx, network, host)
+		if err != nil || len(addresses) == 0 {
+			continue
+		}
+		for i := range addresses {
+			addresses[i] = addresses[i].Unmap()
+		}
+		if !slices.Contains(addresses, l.found.Addr()) {
+			l.found = netip.AddrPortFrom(addresses[0], uint16(number))
+		}
+		return
+	}
 }
 
 func (t *Tunnel) DeleteTunnel(ctx context.Context) error {
@@ -270,8 +328,8 @@ func outboundMTU() int {
 	return cmp.Or(smallest, usualMTU)
 }
 
-func setPeers(wg *wgctrl.Client, want *deploykit.TunnelConfig) error {
-	secret, err := wgtypes.NewKey(want.Secret)
+func setPeers(wg *wgctrl.Client, networkSecret deploykit.NetworkSecret, peers []deploykit.TunnelPeerConfig) error {
+	secret, err := wgtypes.NewKey(networkSecret)
 	if err != nil {
 		return err
 	}
@@ -291,7 +349,7 @@ func setPeers(wg *wgctrl.Client, want *deploykit.TunnelConfig) error {
 	for _, p := range device.Peers {
 		surplus[p.PublicKey] = p
 	}
-	for _, p := range want.Peers {
+	for _, p := range peers {
 		key, err := wgtypes.ParseKey(string(p.Key))
 		if err != nil {
 			return err
@@ -331,9 +389,12 @@ func portTaken(err error) error {
 func changeOf(key wgtypes.Key, want deploykit.TunnelPeerConfig, now wgtypes.Peer, exists bool) (change wgtypes.PeerConfig, differs bool) {
 	change = wgtypes.PeerConfig{PublicKey: key}
 	differs = !exists
-	allowed := only(want.Address)
-	if len(now.AllowedIPs) != 1 || now.AllowedIPs[0].String() != allowed.String() {
-		change.ReplaceAllowedIPs, change.AllowedIPs, differs = true, []net.IPNet{allowed}, true
+	var allowed []net.IPNet
+	if want.Address.IsValid() {
+		allowed = append(allowed, only(want.Address))
+	}
+	if !slices.EqualFunc(now.AllowedIPs, allowed, func(a, b net.IPNet) bool { return a.String() == b.String() }) {
+		change.ReplaceAllowedIPs, change.AllowedIPs, differs = true, allowed, true
 	}
 	if now.PersistentKeepaliveInterval != keepalive {
 		change.PersistentKeepaliveInterval, differs = new(keepalive), true

@@ -46,8 +46,9 @@ type Server struct {
 	SecurityUpdates bool              `json:"securityUpdates"`
 	Baseline        []*BaselineReport `json:"-"`
 
-	NetworkAddress netip.Addr     `json:"networkAddress"`
-	Network        *NetworkReport `json:"-"`
+	NetworkAddress  netip.Addr     `json:"networkAddress"`
+	Network         *NetworkReport `json:"-"`
+	NetworkSighting netip.AddrPort `json:"-"`
 
 	AgentKey string `json:"-"`
 

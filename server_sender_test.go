@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -406,6 +407,172 @@ func TestServerSender_WakesTheOrganizationsOtherServers(t *testing.T) {
 			if !maps.Equal(sent, want) {
 				t.Errorf("othersMustKnow=%v: sent=%v, want %v", othersMustKnow, sent, want)
 			}
+		})
+	}
+}
+
+func TestServerSender_RecordSighting(t *testing.T) {
+	t.Parallel()
+	key := newNetworkKey(t)
+	first, moved := netip.MustParseAddrPort(observedB), netip.MustParseAddrPort("203.0.113.9:1")
+	type sightings struct {
+		*deploykit.ServerSender
+		recorded []netip.AddrPort
+		asked    int
+		err      error
+		restart  func()
+		see      func(from netip.AddrPort, sentAt time.Time)
+	}
+	for _, tt := range []struct {
+		name string
+		do   func(s *sightings)
+		want []netip.AddrPort
+	}{
+		{"Once", func(s *sightings) {
+			for range 100 {
+				s.see(first, time.Now())
+				time.Sleep(5 * time.Second)
+			}
+		}, []netip.AddrPort{first}},
+		{"Moved", func(s *sightings) {
+			s.see(first, time.Now())
+			time.Sleep(s.TellOthersWait)
+			s.see(moved, time.Now())
+		}, []netip.AddrPort{first, moved}},
+		{"MovesTooOften", func(s *sightings) {
+			for i := range 20 {
+				s.see([]netip.AddrPort{first, moved}[i%2], time.Now())
+				time.Sleep(s.TellOthersWait / 5)
+			}
+		}, []netip.AddrPort{first, moved, first, moved}},
+		{"Replayed", func(s *sightings) {
+			old := time.Now()
+			s.see(first, old)
+			for range 10 {
+				time.Sleep(s.TellOthersWait)
+				s.see(first, time.Now())
+				s.see(moved, old)
+			}
+		}, []netip.AddrPort{first}},
+		{"ClockSetBack", func(s *sightings) {
+			s.see(first, time.Now())
+			for range 13 {
+				time.Sleep(s.TellOthersWait)
+				s.see(moved, time.Now().Add(-24*time.Hour))
+			}
+		}, []netip.AddrPort{first, moved}},
+		{"NotRecordedAtFirst", func(s *sightings) {
+			s.err = errors.New("disk full")
+			s.see(first, time.Now())
+			s.err = nil
+			time.Sleep(s.TellOthersWait)
+			s.see(first, time.Now())
+		}, []netip.AddrPort{first}},
+		{"DeletedMeanwhile", func(s *sightings) {
+			s.err = deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+			for i := range 10 {
+				s.see([]netip.AddrPort{first, moved}[i%2], time.Now())
+				time.Sleep(s.TellOthersWait)
+			}
+			if s.asked != 1 {
+				t.Errorf("asked storage %d times about a server it doesn't have, want once", s.asked)
+			}
+		}, nil},
+		{"AgainInANewSession", func(s *sightings) {
+			s.see(first, time.Now())
+			s.restart()
+			time.Sleep(s.TellOthersWait)
+			s.see(first, time.Now())
+		}, []netip.AddrPort{first, first}},
+		{"OfAnotherKey", func(s *sightings) {
+			s.RecordSighting(t.Context(), &deploykit.Sighting{Key: newNetworkKey(t), From: first, SentAt: time.Now()})
+			s.RecordSighting(t.Context(), &deploykit.Sighting{From: first, SentAt: time.Now()})
+		}, nil},
+		{"WhereNobodyElseCanReachIt", func(s *sightings) {
+			for _, from := range []string{"127.0.0.1:51830", "[::1]:51830", "169.254.1.1:51830", "[fe80::1]:51830"} {
+				s.see(netip.MustParseAddrPort(from), time.Now())
+			}
+			s.see(netip.AddrPort{}, time.Now())
+		}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				org, otherOrg := newOrgID(), newOrgID()
+				home, other, stranger := newServerID(), newServerID(), newServerID()
+				s := &sightings{}
+				var told atomic.Int64
+				s.ServerSender = deploykit.NewServerSender(&mock.AgentService{
+					AppsFn: func(_ deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner {
+						return &mock.AppRunner{ApplyFn: func(context.Context, *deploykit.ServerSpec) error {
+							if id == stranger {
+								told.Add(100)
+							}
+							if id == other {
+								told.Add(1)
+							}
+							return nil
+						}}
+					},
+					WatchBaselineFn: func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ func([]*deploykit.BaselineReport) error) error {
+						<-ctx.Done()
+						return ctx.Err()
+					},
+					WatchNetworkFn: func(ctx context.Context, _ deploykit.OrganizationID, id deploykit.ServerID, report func(*deploykit.NetworkReport) error) error {
+						if id == home {
+							if err := report(&deploykit.NetworkReport{Key: key}); err != nil {
+								return err
+							}
+						}
+						<-ctx.Done()
+						return ctx.Err()
+					},
+				}, &mock.ServerAppService{
+					FindServerSpecFn: func(context.Context, deploykit.OrganizationID, deploykit.ServerID) (*deploykit.ServerSpec, error) {
+						return &deploykit.ServerSpec{}, nil
+					},
+					RecordNetworkFn: func(context.Context, deploykit.OrganizationID, deploykit.ServerID, *deploykit.NetworkReport) (bool, error) {
+						return false, nil
+					},
+					RecordSightingFn: func(_ context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, k deploykit.NetworkKey, from netip.AddrPort) (bool, error) {
+						if orgID != org || id != home || k != key {
+							t.Errorf("recorded for %s of %s with key %s", id, orgID, k)
+						}
+						s.asked++
+						if s.err != nil {
+							return false, s.err
+						}
+						s.recorded = append(s.recorded, from)
+						return true, nil
+					},
+				})
+				s.ResendInterval = 24 * time.Hour
+				s.see = func(from netip.AddrPort, sentAt time.Time) {
+					s.RecordSighting(t.Context(), &deploykit.Sighting{Key: key, From: from, SentAt: sentAt})
+					synctest.Wait()
+				}
+				session, disconnect := context.WithCancel(t.Context())
+				s.restart = func() {
+					disconnect()
+					synctest.Wait()
+					session, disconnect = context.WithCancel(t.Context())
+					go s.ServeSession(session, org, home)
+					synctest.Wait()
+				}
+				s.restart()
+				go s.ServeSession(t.Context(), org, other)
+				go s.ServeSession(t.Context(), otherOrg, stranger)
+				synctest.Wait()
+				told.Store(0)
+				tt.do(s)
+				disconnect()
+				if !slices.Equal(s.recorded, tt.want) {
+					t.Errorf("recorded %v, want %v", s.recorded, tt.want)
+				}
+				if n := told.Load(); n != int64(len(tt.want)) {
+					t.Errorf("told the organization's other server %d times, want %d, and nobody else's", n, len(tt.want))
+				}
+			})
 		})
 	}
 }

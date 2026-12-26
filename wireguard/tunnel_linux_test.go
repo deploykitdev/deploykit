@@ -52,23 +52,7 @@ func TestTunnel_JoinsTwoServers(t *testing.T) {
 }
 
 func TestTunnel_JoinsTwoServersBehindDifferentRouters(t *testing.T) {
-	observer, routerA, routerB := newServer(t, "observer"), newServer(t, "router-a"), newServer(t, "router-b")
-	a, b := newServer(t, "a"), newServer(t, "b")
-	connect(t, observer, routerA, "192.0.2.1/30", "192.0.2.2/30")
-	connect(t, observer, routerB, "192.0.2.5/30", "192.0.2.6/30")
-	observer.run("sysctl", "-qw", "net.ipv4.ip_forward=1")
-	for i, router := range []*server{routerA, routerB} {
-		connect(t, router, []*server{a, b}[i], "192.168.1.1/24", "192.168.1.2/24")
-		router.run("ip", "route", "add", "default", "via", []string{"192.0.2.1", "192.0.2.5"}[i])
-		[]*server{a, b}[i].run("ip", "route", "add", "default", "via", "192.168.1.1")
-		router.run("sysctl", "-qw", "net.ipv4.ip_forward=1")
-		router.run("nft", `table ip router {
-			chain out { type nat hook postrouting priority srcnat; ip saddr 192.168.1.0/24 ip daddr 192.0.2.0/24 udp sport 51830 masquerade to :`+[]string{"40001", "40002"}[i]+`; }
-			chain through { type filter hook forward priority filter; policy drop; ip saddr 192.168.1.0/24 accept; ct state established,related accept; }
-			chain in { type filter hook input priority filter; policy drop; ip saddr 192.168.1.0/24 accept; ct state established,related accept; }
-		}`)
-	}
-
+	observer, a, b := behindDifferentRouters(t)
 	addresses := map[*server]netip.Addr{a: addressA, b: addressB, observer: netip.MustParseAddr("10.93.0.3")}
 	set := func(s *server, peers map[*server]netip.AddrPort) {
 		t.Helper()
@@ -100,6 +84,100 @@ func TestTunnel_JoinsTwoServersBehindDifferentRouters(t *testing.T) {
 	set(b, map[*server]netip.AddrPort{observer: unknown, a: observed[a.key]})
 	a.ping(addressB)
 	b.ping(addressA)
+}
+
+func TestObserver_JoinsTheOnlyTwoServersBehindDifferentRouters(t *testing.T) {
+	deploykitHost, a, b := behindDifferentRouters(t)
+	a.address, b.address = addressA, addressB
+	a.other, b.other = b, a
+	sightings := make(chan *deploykit.Sighting, 1000)
+	secret, _ := newSecret(t)
+	observer := wireguard.NewObserver(secret, 0, func(_ context.Context, saw *deploykit.Sighting) { sightings <- saw })
+	deploykitHost.do(func() {
+		if err := observer.Open(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Cleanup(func() { observer.Close() })
+	a.observer, b.observer = observer.ReachedAt("192.0.2.1"), observer.ReachedAt("192.0.2.5")
+	setOnceTheObserverIsLookedUp := func(s *server) {
+		s.set()
+		s.set()
+	}
+	setOnceTheObserverIsLookedUp(a)
+	setOnceTheObserverIsLookedUp(b)
+
+	atItsRouter := map[deploykit.NetworkKey]netip.AddrPort{a.key: netip.MustParseAddrPort("192.0.2.2:40001"), b.key: netip.MustParseAddrPort("192.0.2.6:40002")}
+	seen := map[deploykit.NetworkKey]bool{}
+	for len(seen) < 2 {
+		saw := <-sightings
+		if saw.From != atItsRouter[saw.Key] || time.Since(saw.SentAt).Abs() > time.Hour {
+			t.Fatalf("saw %+v, want each server at its router %v", saw, atItsRouter)
+		}
+		seen[saw.Key] = true
+	}
+	a.endpoint, b.endpoint = atItsRouter[a.key], atItsRouter[b.key]
+	a.set()
+	b.set()
+	a.ping(b.address)
+	b.ping(a.address)
+}
+
+func TestTunnel_KeepsTheObserverApart(t *testing.T) {
+	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	_, key := newSecret(t)
+	a.observer = &deploykit.NetworkObserver{Key: key, Address: "192.0.2.2:51831"}
+	a.set()
+	a.set()
+	if peers := a.run("sh", "-c", "ip route show dev deploykit0"); strings.Count(peers, "\n") != 1 {
+		t.Errorf("routes:\n%s\nwant only the one to b", peers)
+	}
+	find := func() (observer *deploykit.TunnelPeer) {
+		for _, p := range a.peers() {
+			if p.Key == key {
+				observer = &p
+			}
+		}
+		return observer
+	}
+	if o := find(); o == nil || o.Endpoint != netip.MustParseAddrPort("192.0.2.2:51831") {
+		t.Fatalf("observer=%+v", o)
+	}
+	a.ping(b.address)
+	a.observer = nil
+	a.set()
+	if o := find(); o != nil {
+		t.Errorf("observer=%+v, want it gone", o)
+	}
+
+	a.observer = &deploykit.NetworkObserver{Key: key, Address: "no-such-host.invalid:51831"}
+	a.set()
+	a.set()
+	a.ping(b.address)
+	if o := find(); o == nil || o.Endpoint.IsValid() {
+		t.Errorf("observer=%+v, want one without an address", o)
+	}
+}
+
+func behindDifferentRouters(t *testing.T) (public, a, b *server) {
+	t.Helper()
+	public, a, b = newServer(t, "public"), newServer(t, "a"), newServer(t, "b")
+	routerA, routerB := newServer(t, "router-a"), newServer(t, "router-b")
+	connect(t, public, routerA, "192.0.2.1/30", "192.0.2.2/30")
+	connect(t, public, routerB, "192.0.2.5/30", "192.0.2.6/30")
+	public.run("sysctl", "-qw", "net.ipv4.ip_forward=1")
+	for i, router := range []*server{routerA, routerB} {
+		connect(t, router, []*server{a, b}[i], "192.168.1.1/24", "192.168.1.2/24")
+		router.run("ip", "route", "add", "default", "via", []string{"192.0.2.1", "192.0.2.5"}[i])
+		[]*server{a, b}[i].run("ip", "route", "add", "default", "via", "192.168.1.1")
+		router.run("sysctl", "-qw", "net.ipv4.ip_forward=1")
+		router.run("nft", `table ip router {
+			chain out { type nat hook postrouting priority srcnat; ip saddr 192.168.1.0/24 ip daddr 192.0.2.0/24 udp sport 51830 masquerade to :`+[]string{"40001", "40002"}[i]+`; }
+			chain through { type filter hook forward priority filter; policy drop; ip saddr 192.168.1.0/24 accept; ct state established,related accept; }
+			chain in { type filter hook input priority filter; policy drop; ip saddr 192.168.1.0/24 accept; ct state established,related accept; }
+		}`)
+	}
+	return public, a, b
 }
 
 func TestTunnel_RefusesEverythingButPings(t *testing.T) {
@@ -463,6 +541,7 @@ type server struct {
 	key      deploykit.NetworkKey
 	endpoint netip.AddrPort
 	other    *server
+	observer *deploykit.NetworkObserver
 }
 
 func newServer(t testing.TB, name string) *server {
@@ -525,7 +604,7 @@ func connect(t testing.TB, a, b *server, addressOfA, addressOfB string) {
 }
 
 func (s *server) config() *deploykit.TunnelConfig {
-	config := &deploykit.TunnelConfig{Secret: s.secret, Address: s.address}
+	config := &deploykit.TunnelConfig{Secret: s.secret, Address: s.address, Observer: s.observer}
 	if s.other != nil {
 		config.Peers = []deploykit.TunnelPeerConfig{{Key: s.other.key, Address: s.other.address, TryAt: s.other.endpoint}}
 	}
@@ -619,14 +698,4 @@ func newSecret(t testing.TB) (deploykit.NetworkSecret, deploykit.NetworkKey) {
 	secret := make(deploykit.NetworkSecret, 32)
 	rand.Read(secret)
 	return secret, must(secret.Key())(t)
-}
-
-func must[T any](v T, err error) func(testing.TB) T {
-	return func(t testing.TB) T {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return v
-	}
 }

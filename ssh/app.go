@@ -116,6 +116,9 @@ func (a *Agent) applySpec(ctx context.Context, body io.Reader) error {
 		baselineErr = a.baseline.ApplyBaseline(spec.Baseline)
 	}
 	if spec.Network != nil {
+		if o := spec.Network.Observer; o != nil {
+			spec.Network.Observer = o.ReachedLike(a.config().URL)
+		}
 		networkErr = a.network.ApplyNetwork(spec.Network)
 	}
 	return errors.Join(a.apps.Apply(ctx, &spec), baselineErr, networkErr)

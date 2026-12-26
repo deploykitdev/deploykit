@@ -81,6 +81,7 @@ go build ./cmd/deploykit
 - **Use HTTPS.** Put deploykit behind a reverse proxy such as Caddy, and leave out `--insecure-http`, which is only for your own computer.
 - **Create your account straight away.** The first person to open a new install gets it.
 - **Tell your servers where to find it.** Set `--agent-url` to its address, such as `https://deploykit.example.com`.
+- **Open UDP port 51831** if some of your servers are at home or behind a router, so they can find each other. If your address goes through a proxy such as Cloudflare, also set `--network-observer` to one that reaches the machine directly, such as `203.0.113.7:51831`.
 - **Back up all of `deploykit_data`.** The key in it unlocks the database beside it, so you need both.
 
 </details>
