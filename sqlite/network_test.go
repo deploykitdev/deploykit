@@ -100,6 +100,11 @@ func TestServerAppService_FindServerSpec_Network(t *testing.T) {
 	if peers := spec.Network.Peers; len(peers) != 1 || peers[0].ServerID != web2.ID || peers[0].Key != "web-2" || peers[0].Address != web2.NetworkAddress {
 		t.Errorf("peers=%+v, want only web-2: neither another organization's, nor one without a key", peers)
 	}
+
+	f.serverApps.PrivateNetwork = false
+	if spec, err = f.serverApps.FindServerSpec(t.Context(), f.org.ID, f.server.ID); err != nil || spec.Network == nil || len(spec.Network.Peers) != 0 {
+		t.Errorf("network=%+v err=%v, want it without peers once turned off, so its tunnels go", spec.Network, err)
+	}
 }
 
 func TestServerService_CreateServer_NetworkAddress(t *testing.T) {

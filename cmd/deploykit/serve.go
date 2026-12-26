@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/deploykitdev/deploykit"
@@ -57,6 +58,11 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 		return err
 	}
 	upgradeAgents := fs.Bool("upgrade-agents", upgradeAgentsDefault, "upgrade servers' agents to deploykit's version on their own, one at a time")
+	privateNetworkDefault, err := envBool(getenv, "DEPLOYKIT_PRIVATE_NETWORK", true)
+	if err != nil {
+		return err
+	}
+	privateNetwork := fs.Bool("private-network", privateNetworkDefault, "join each organization's servers with WireGuard tunnels, over UDP port "+strconv.Itoa(deploykit.NetworkPort)+"; turning it off takes the tunnels down")
 	catalogURL := fs.String("catalog-url", envOr(getenv, "DEPLOYKIT_CATALOG_URL", catalog.DefaultURL), "`URL` of the app catalog, as a zip archive of its repository")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -129,7 +135,9 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	default:
 		agents.Builds = builds
 	}
-	sender := deploykit.NewServerSender(agents, sqlite.NewServerAppService(db, planSealer))
+	serverApps := sqlite.NewServerAppService(db, planSealer)
+	serverApps.PrivateNetwork = *privateNetwork
+	sender := deploykit.NewServerSender(agents, serverApps)
 	sender.Logger = logger
 	agents.OnSession = sender.ServeSession
 	if err := agents.Open(); err != nil {

@@ -269,56 +269,70 @@ func TestServerSender_CutsWhatAServerSaysWentWrongWithItsNetwork(t *testing.T) {
 	})
 }
 
-func TestServerSender_TellsTheOthersOnlySoOften(t *testing.T) {
+func TestServerSender_HoldsBackAServerThatFloodsIt(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		org, flooding, other := newOrgID(), newServerID(), newServerID()
-		const sessions, reportsEach = 20, 50
-		var told atomic.Int64
-		sender := deploykit.NewServerSender(&mock.AgentService{
-			AppsFn: func(_ deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner {
-				return &mock.AppRunner{ApplyFn: func(context.Context, *deploykit.ServerSpec) error {
-					if id == other {
-						told.Add(1)
+	for _, othersMustKnow := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			org, flooding, other := newOrgID(), newServerID(), newServerID()
+			const sessions, reportsEach = 20, 50
+			var told, recorded atomic.Int64
+			sender := deploykit.NewServerSender(&mock.AgentService{
+				AppsFn: func(_ deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner {
+					return &mock.AppRunner{ApplyFn: func(context.Context, *deploykit.ServerSpec) error {
+						if id == other {
+							told.Add(1)
+						}
+						return nil
+					}}
+				},
+				WatchBaselineFn: func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ func([]*deploykit.BaselineReport) error) error {
+					<-ctx.Done()
+					return ctx.Err()
+				},
+				WatchNetworkFn: func(ctx context.Context, _ deploykit.OrganizationID, id deploykit.ServerID, report func(*deploykit.NetworkReport) error) error {
+					for i := 0; id == flooding && i < reportsEach; i++ {
+						if err := report(&deploykit.NetworkReport{Key: newNetworkKey(t)}); err != nil {
+							return err
+						}
 					}
-					return nil
-				}}
-			},
-			WatchBaselineFn: func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ func([]*deploykit.BaselineReport) error) error {
-				<-ctx.Done()
-				return ctx.Err()
-			},
-			WatchNetworkFn: func(ctx context.Context, _ deploykit.OrganizationID, id deploykit.ServerID, report func(*deploykit.NetworkReport) error) error {
-				for i := 0; id == flooding && i < reportsEach; i++ {
-					if err := report(&deploykit.NetworkReport{Key: newNetworkKey(t)}); err != nil {
-						return err
+					<-ctx.Done()
+					return ctx.Err()
+				},
+			}, &mock.ServerAppService{
+				FindServerSpecFn: func(context.Context, deploykit.OrganizationID, deploykit.ServerID) (*deploykit.ServerSpec, error) {
+					return &deploykit.ServerSpec{}, nil
+				},
+				RecordNetworkFn: func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ *deploykit.NetworkReport) (bool, error) {
+					if err := ctx.Err(); err != nil {
+						return false, err
 					}
-				}
-				<-ctx.Done()
-				return ctx.Err()
-			},
-		}, &mock.ServerAppService{
-			FindServerSpecFn: func(context.Context, deploykit.OrganizationID, deploykit.ServerID) (*deploykit.ServerSpec, error) {
-				return &deploykit.ServerSpec{}, nil
-			},
-			RecordNetworkFn: func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ *deploykit.NetworkReport) (bool, error) {
-				return true, ctx.Err()
-			},
-		})
-		go sender.ServeSession(t.Context(), org, other)
-		synctest.Wait()
-		atConnect := told.Load()
-		for range sessions {
-			ctx, disconnect := context.WithCancel(t.Context())
-			go sender.ServeSession(ctx, org, flooding)
-			time.Sleep(time.Second)
-			disconnect()
+					recorded.Add(1)
+					return othersMustKnow, nil
+				},
+			})
+			go sender.ServeSession(t.Context(), org, other)
 			synctest.Wait()
-		}
-		if n, most := told.Load()-atConnect, int64(sessions*time.Second/sender.TellOthersWait)+1; n < 1 || n > most {
-			t.Errorf("told %d times in %d s, want 1 to %d", n, sessions, most)
-		}
-	})
+			atConnect := told.Load()
+			for range sessions {
+				ctx, disconnect := context.WithCancel(t.Context())
+				go sender.ServeSession(ctx, org, flooding)
+				time.Sleep(time.Second)
+				disconnect()
+				synctest.Wait()
+			}
+			wait, wantsTold := sender.RecordWait, int64(0)
+			if othersMustKnow {
+				wait, wantsTold = sender.TellOthersWait, 1
+			}
+			most := int64(sessions*time.Second/wait) + 1
+			if n := recorded.Load(); n < 1 || n > most {
+				t.Errorf("othersMustKnow=%v: %d reports recorded in %d s, want 1 to %d", othersMustKnow, n, sessions, most)
+			}
+			if n := told.Load() - atConnect; n < wantsTold || n > most*wantsTold {
+				t.Errorf("othersMustKnow=%v: told the other %d times in %d s, want %d to %d", othersMustKnow, n, sessions, wantsTold, most*wantsTold)
+			}
+		})
+	}
 }
 
 func TestServerSender_RecordsNoNetworkItDoesNotUnderstand(t *testing.T) {

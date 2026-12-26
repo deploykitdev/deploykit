@@ -193,7 +193,8 @@ func isDefault(r netlink.Route) bool {
 		return true
 	}
 	ones, _ := r.Dst.Mask.Size()
-	return ones == 0
+	halfOfAllAsVPNsAdd := ones == 1
+	return ones == 0 || halfOfAllAsVPNsAdd
 }
 
 func checkRangeIsFree() error {

@@ -17,6 +17,7 @@ type ServerSender struct {
 	RetryDelay     time.Duration
 	ResendInterval time.Duration
 	TellOthersWait time.Duration
+	RecordWait     time.Duration
 
 	Logger *slog.Logger
 
@@ -30,7 +31,7 @@ type serverLine struct {
 	changed chan struct{}
 	orgID   OrganizationID
 
-	toldOthers time.Time
+	nextNetworkReport time.Time
 }
 
 func (l *serverLine) wake() {
@@ -54,6 +55,7 @@ func NewServerSender(agents AgentService, apps ServerAppService) *ServerSender {
 		RetryDelay:     5 * time.Second,
 		ResendInterval: 5 * time.Minute,
 		TellOthersWait: 5 * time.Second,
+		RecordWait:     time.Second,
 		Logger:         slog.New(slog.DiscardHandler),
 		lines:          map[ServerID]*serverLine{},
 		problems:       map[ServerID]*Error{},
@@ -206,13 +208,17 @@ func (s *ServerSender) watchNetwork(orgID OrganizationID, id ServerID) watchFunc
 				return errors.New("the server's network report isn't understood")
 			}
 			report.cutOutput()
-			pause(ctx, time.Until(line.toldOthers.Add(s.TellOthersWait)))
+			pause(ctx, time.Until(line.nextNetworkReport))
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			line.nextNetworkReport = time.Now().Add(s.RecordWait)
 			othersMustKnow, err := s.apps.RecordNetwork(ctx, orgID, id, report)
 			if err != nil {
 				return err
 			}
 			if othersMustKnow {
-				line.toldOthers = time.Now()
+				line.nextNetworkReport = time.Now().Add(s.TellOthersWait)
 				s.WakeOthers(orgID, id)
 			}
 			worked()

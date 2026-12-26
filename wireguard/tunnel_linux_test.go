@@ -193,6 +193,16 @@ func TestTunnel_LeavesTheRestOfItsAddressesToAnotherNetwork(t *testing.T) {
 	container.reaches("10.93.5.5:80")
 }
 
+func TestTunnel_WorksBesideAVPNThatTakesAllTraffic(t *testing.T) {
+	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	a.run("ip", "link", "add", "vpn0", "type", "dummy")
+	a.run("ip", "link", "set", "vpn0", "up")
+	a.run("ip", "route", "add", "0.0.0.0/1", "dev", "vpn0")
+	a.run("ip", "route", "add", "128.0.0.0/1", "dev", "vpn0")
+	a.set()
+	a.ping(b.address)
+}
+
 func TestTunnel_ChangesNothingThatIsRight(t *testing.T) {
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	a.ping(b.address)
@@ -282,6 +292,7 @@ func TestTunnel_PutsBackWhatWasChangedByHand(t *testing.T) {
 		"rules deleted":      {"nft", "delete", "table", "inet", "deploykit0"},
 		"rules flushed":      {"nft", "flush", "table", "inet", "deploykit0"},
 		"route deleted":      {"ip", "route", "del", "10.93.0.2"},
+		"route's source":     {"ip", "route", "replace", "10.93.0.2", "dev", "deploykit0"},
 		"route added":        {"ip", "route", "add", "10.93.77.0/24", "dev", "deploykit0"},
 		"address deleted":    {"ip", "addr", "del", "10.93.0.1/32", "dev", "deploykit0"},
 		"address added":      {"ip", "addr", "add", "10.93.0.77/32", "dev", "deploykit0"},
