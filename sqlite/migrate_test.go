@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"net/netip"
 	"path"
@@ -360,13 +361,15 @@ func TestDB_migrate_ServerAgents(t *testing.T) {
 			ID: running, OrganizationID: orgA, ConnectionID: connA, Name: "web-1", Region: "fsn1", Size: "cx22",
 			Status: deploykit.ServerRunning, CloudID: "4711", SecurityUpdates: true,
 			IPv4: netip.MustParseAddr("203.0.113.7"), IPv6: netip.MustParseAddr("2001:db8::1"),
-			CreatedAt: created, UpdatedAt: created,
+			NetworkAddress: netip.MustParseAddr("10.93.0.1"),
+			CreatedAt:      created, UpdatedAt: created,
 		},
 		{
 			ID: failed, OrganizationID: orgA, ConnectionID: connA, Name: "web-2", Region: "fsn1", Size: "cx22",
 			Status: deploykit.ServerFailed, Problem: &deploykit.Error{Code: deploykit.EINVALID, Text: "Refused."},
 			Attempts: 2, NextAttemptAt: next, SecurityUpdates: true,
-			CreatedAt: created, UpdatedAt: created,
+			NetworkAddress: netip.MustParseAddr("10.93.0.2"),
+			CreatedAt:      created, UpdatedAt: created,
 		},
 	}
 	if !reflect.DeepEqual(servers, want) {
@@ -389,7 +392,7 @@ func TestDB_migrate_ServerAgents(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"servers_agent_key", "servers_connection_id", "servers_status"}; !slices.Equal(indexes, want) {
+	if want := []string{"servers_agent_key", "servers_connection_id", "servers_network_address", "servers_network_key", "servers_status"}; !slices.Equal(indexes, want) {
 		t.Fatalf("indexes=%q, want %q", indexes, want)
 	}
 
@@ -401,6 +404,57 @@ func TestDB_migrate_ServerAgents(t *testing.T) {
 	}
 	if err := s.CreateServer(ctx, orgA, &deploykit.Server{Name: "brought", Status: deploykit.ServerRunning}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDB_migrate_ServerNetworkAddresses(t *testing.T) {
+	t.Parallel()
+
+	db := mustOpenEmptyDB(t)
+	if err := db.migrate(migrationsBefore(t, "0024")); err != nil {
+		t.Fatal(err)
+	}
+	g := &deploykit.IDGenerator{}
+	created := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	want := map[deploykit.ServerID]string{}
+	var orgs []deploykit.OrganizationID
+	for range 2 {
+		orgs = append(orgs, deploykit.NewID[deploykit.Organization](g, created))
+		if _, err := db.write.Exec(`INSERT INTO organizations (id, name, type, created_at, updated_at) VALUES (?1, 'Acme', 'shared', ?2, ?2)`, orgs[len(orgs)-1].String(), created.Format(timeFormat)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.write.Exec(`BEGIN`); err != nil {
+		t.Fatal(err)
+	}
+	for n := 1; n <= 300; n++ {
+		for _, orgID := range orgs {
+			id := deploykit.NewID[deploykit.Server](g, created)
+			if _, err := db.write.Exec(`INSERT INTO servers (id, organization_id, name, region, size, status, cloud_id, created_at, updated_at) VALUES (?1, ?2, ?3, '', '', 'running', '', ?4, ?4)`, id.String(), orgID.String(), fmt.Sprint("web-", n), created.Format(timeFormat)); err != nil {
+				t.Fatal(err)
+			}
+			want[id] = fmt.Sprintf("10.93.%d.%d", n/256, n%256)
+		}
+	}
+	if _, err := db.write.Exec(`COMMIT`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.migrate(migrationFS); err != nil {
+		t.Fatal(err)
+	}
+	for _, orgID := range orgs {
+		servers, _, err := NewServerService(db).FindServers(t.Context(), orgID, deploykit.ServerFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(servers) != 300 {
+			t.Fatalf("%d servers, want 300", len(servers))
+		}
+		for _, s := range servers {
+			if s.NetworkAddress.String() != want[s.ID] {
+				t.Errorf("%s is at %s, want %s", s.Name, s.NetworkAddress, want[s.ID])
+			}
+		}
 	}
 }
 

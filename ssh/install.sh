@@ -31,6 +31,8 @@ reload_sshd() {
 if [ "$UNINSTALL" = 1 ]; then
   systemctl disable --now deploykit-agent.service deploykit-agent-rollback.timer 2>/dev/null || true
   systemctl stop 'dk-job-*.service' 'dk-agent-rollback-*.timer' 2>/dev/null || true
+  ip link delete {{.NetworkInterface}} 2>/dev/null || true
+  nft delete table inet {{.NetworkInterface}} 2>/dev/null || true
   rm -f "$UNIT" /etc/systemd/system/deploykit-agent-rollback.service /etc/systemd/system/deploykit-agent-rollback.timer
   rm -f "$BIN" "$BIN.prev" "$BIN.next" "$DROPIN"
   rm -rf "$ETC" "$STATE"

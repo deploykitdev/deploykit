@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -384,15 +383,7 @@ var _ deploykit.BaselineStore = (*BaselineStore)(nil)
 func NewBaselineStore(path string) *BaselineStore { return &BaselineStore{path: path} }
 
 func (s *BaselineStore) LoadBaseline() (*deploykit.BaselineRecord, error) {
-	var record deploykit.BaselineRecord
-	err := loadJSON(s.path, &record)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &record, nil
+	return loadSaved[deploykit.BaselineRecord](s.path)
 }
 
 func (s *BaselineStore) SaveBaseline(record *deploykit.BaselineRecord) error {

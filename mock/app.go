@@ -46,6 +46,7 @@ type ServerAppService struct {
 	FindServerSpecFn func(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID) (*deploykit.ServerSpec, error)
 	RecordAppStateFn func(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID, state *deploykit.AppState) error
 	RecordBaselineFn func(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID, reports []*deploykit.BaselineReport) error
+	RecordNetworkFn  func(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID, report *deploykit.NetworkReport) (bool, error)
 }
 
 func (s *ServerAppService) FindServerSpec(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID) (*deploykit.ServerSpec, error) {
@@ -58,6 +59,10 @@ func (s *ServerAppService) RecordAppState(ctx context.Context, orgID deploykit.O
 
 func (s *ServerAppService) RecordBaseline(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID, reports []*deploykit.BaselineReport) error {
 	return s.RecordBaselineFn(ctx, orgID, serverID, reports)
+}
+
+func (s *ServerAppService) RecordNetwork(ctx context.Context, orgID deploykit.OrganizationID, serverID deploykit.ServerID, report *deploykit.NetworkReport) (bool, error) {
+	return s.RecordNetworkFn(ctx, orgID, serverID, report)
 }
 
 type AppRunner struct {

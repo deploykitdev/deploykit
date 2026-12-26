@@ -63,6 +63,10 @@ Another app on this server uses this port.
   in: sqlite/app.go
   → Another app on this server uses this port.
 
+Another program on the server uses UDP port {port}, which the private network needs.
+  in: network.go
+  → Another program on the server uses UDP port ‹port›, which the private network needs.
+
 Another program on the server uses one of the app's ports.
   in: app.go
   → Another program on the server uses one of the app's ports.
@@ -70,6 +74,10 @@ Another program on the server uses one of the app's ports.
 Another server in this organization has this name.
   in: sqlite/server.go
   → Another server in this organization has this name.
+
+Another server of the organization has this network key.
+  in: sqlite/network.go
+  → Another server of the organization has this network key.
 
 Another server's agent has this key.
   in: sqlite/server.go
@@ -226,6 +234,10 @@ Deployment not found.
 Docker isn't answering on the server.
   in: app.go
   → Docker isn't answering on the server.
+
+Docker on the server has no network addresses left for another app. Remove an app to make room. From Docker 29 on, a server has room for many more.
+  in: app.go
+  → Docker on the server has no network addresses left for another app. Remove an app to make room. From Docker 29 on, a server has room for many more.
 
 Docker refused what it was asked to do for the app.
   in: app.go
@@ -739,6 +751,10 @@ The registry refused to hand out one of the app's images.
   in: app.go
   → The registry refused to hand out one of the app's images.
 
+The server can't protect the private network, because nftables is missing or refuses its rules.
+  in: network.go
+  → The server can't protect the private network, because nftables is missing or refuses its rules.
+
 The server can't reach deploykit's address.
   in: ssh/carrier.go
   → The server can't reach deploykit's address.
@@ -771,6 +787,10 @@ The server couldn't run the command.
   in: ssh/ops.go
   → The server couldn't run the command.
 
+The server couldn't set up its part of the private network.
+  in: network.go
+  → The server couldn't set up its part of the private network.
+
 The server didn't start in time.
   in: cloud.go
   → The server didn't start in time.
@@ -782,6 +802,10 @@ The server doesn't follow the setting deploykit wrote.
 The server has no record of the job.
   in: systemd/job.go
   → The server has no record of the job.
+
+The server is already connected to another network that uses the addresses {range}.
+  in: network.go
+  → The server is already connected to another network that uses the addresses ‹range›.
 
 The server is installing packages, and stopping that halfway could break it. Try again once it has finished.
   in: ssh/upkeep.go
@@ -846,6 +870,10 @@ The server's agent refused its new build.
 The server's disk is full.
   in: app.go, baseline.go
   → The server's disk is full.
+
+The server's kernel has no WireGuard, which joins it to your other servers.
+  in: network.go
+  → The server's kernel has no WireGuard, which joins it to your other servers.
 
 The server's sshd config has an error.
   in: ssh/carrier.go
@@ -970,6 +998,10 @@ This join token is no longer valid.
 This login was refused or has expired. Log in again.
   in: sqlite/device_login.go
   → This login was refused or has expired. Log in again.
+
+This organization has as many servers as its private network can hold.
+  in: network.go
+  → This organization has as many servers as its private network can hold.
 
 This port uses {protocol}.
   in: deployer.go

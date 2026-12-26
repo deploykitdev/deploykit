@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -229,6 +230,25 @@ func TestEngine_KeepsPromises(t *testing.T) {
 	}
 }
 
+func TestEngine_RoomForMoreAppsThanDockerGives(t *testing.T) {
+	t.Parallel()
+	engine, _ := mustOpenEngine(t)
+	version, err := engine.Version(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	major, _, _ := strings.Cut(version, ".")
+	if n, err := strconv.Atoi(major); err != nil || n < 29 {
+		t.Skipf("Docker %s gives every network one of its 31 ranges", version)
+	}
+	enginetest.HoldNetworkSlot(t)
+	for range 40 {
+		if _, err := engine.CreateContainer(t.Context(), newAppInHeldSlot(t, engine, "exec sleep 600"), "web"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestReconciler_FollowLogs(t *testing.T) {
 	t.Parallel()
 	engine, _ := mustOpenEngine(t)
@@ -351,6 +371,11 @@ func newID[K deploykit.IDKind]() deploykit.ID[K] { return deploykit.NewID[K](&id
 func newApp(tb testing.TB, engine *docker.Engine, script string) *deploykit.AppSpec {
 	tb.Helper()
 	enginetest.HoldNetworkSlot(tb)
+	return newAppInHeldSlot(tb, engine, script)
+}
+
+func newAppInHeldSlot(tb testing.TB, engine *docker.Engine, script string) *deploykit.AppSpec {
+	tb.Helper()
 	app := &deploykit.AppSpec{
 		AppID: newID[deploykit.App](), DeploymentID: newID[deploykit.Deployment](), Want: deploykit.WantRunning,
 		Containers: []deploykit.TemplateContainer{{Name: "web", Image: busybox, Command: []string{"sh", "-c", script}}},

@@ -199,6 +199,8 @@ type ServerAppService interface {
 	RecordAppState(ctx context.Context, orgID OrganizationID, serverID ServerID, state *AppState) error
 
 	RecordBaseline(ctx context.Context, orgID OrganizationID, serverID ServerID, reports []*BaselineReport) error
+
+	RecordNetwork(ctx context.Context, orgID OrganizationID, serverID ServerID, report *NetworkReport) (othersMustKnow bool, err error)
 }
 
 type AppRunner interface {
@@ -212,8 +214,9 @@ type AppRunner interface {
 }
 
 type ServerSpec struct {
-	Baseline Baseline   `json:"baseline,omitempty"`
-	Apps     []*AppSpec `json:"apps"`
+	Baseline Baseline     `json:"baseline,omitempty"`
+	Network  *NetworkSpec `json:"network,omitempty"`
+	Apps     []*AppSpec   `json:"apps"`
 }
 
 func (s *ServerSpec) UnmarshalJSON(b []byte) error {
@@ -455,6 +458,8 @@ func (p *AppProblem) Message() (Text, Params) {
 		return "One of the app's images couldn't be downloaded.", nil
 	case ProblemPortTaken:
 		return "Another program on the server uses one of the app's ports.", nil
+	case ProblemNoNetworkLeft:
+		return "Docker on the server has no network addresses left for another app. Remove an app to make room. From Docker 29 on, a server has room for many more.", nil
 	case ProblemDiskFull:
 		return "The server's disk is full.", nil
 	case ProblemOutOfMemory:
@@ -498,6 +503,7 @@ const (
 	ProblemImageDenied   AppProblemCode = "image_denied"
 	ProblemPullFailed    AppProblemCode = "pull_failed"
 	ProblemPortTaken     AppProblemCode = "port_taken"
+	ProblemNoNetworkLeft AppProblemCode = "no_network_left"
 	ProblemDiskFull      AppProblemCode = "disk_full"
 	ProblemOutOfMemory   AppProblemCode = "out_of_memory"
 	ProblemExited        AppProblemCode = "exited"

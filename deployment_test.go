@@ -85,7 +85,7 @@ func TestAppProblem_Message(t *testing.T) {
 	}
 	for _, code := range []deploykit.AppProblemCode{
 		deploykit.ProblemImageNotFound, deploykit.ProblemImageDenied, deploykit.ProblemPullFailed, deploykit.ProblemPortTaken,
-		deploykit.ProblemDiskFull, deploykit.ProblemOutOfMemory, deploykit.ProblemExited, deploykit.ProblemUnhealthy, deploykit.ProblemTimedOut,
+		deploykit.ProblemNoNetworkLeft, deploykit.ProblemDiskFull, deploykit.ProblemOutOfMemory, deploykit.ProblemExited, deploykit.ProblemUnhealthy, deploykit.ProblemTimedOut,
 		deploykit.ProblemRefused, deploykit.ProblemContainerGone, deploykit.ProblemNoEngine, deploykit.ProblemNoRecord, "from_a_newer_agent",
 	} {
 		text, params := (&deploykit.AppProblem{Code: code, Detail: "Docker's own words"}).Message()

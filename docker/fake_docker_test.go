@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
 	"github.com/deploykitdev/deploykit"
@@ -60,10 +62,21 @@ func (l *memoryListener) Close() error {
 
 func (l *memoryListener) Addr() net.Addr { return &net.UnixAddr{Name: "docker", Net: "memory"} }
 
-func newFakeDocker(t *testing.T, routes map[string]http.HandlerFunc) *Engine {
+type fakeDocker struct {
+	*Engine
+	apiVersion atomic.Value
+}
+
+func (d *fakeDocker) upgradeTo(apiVersion string) { d.apiVersion.Store(apiVersion) }
+
+func newFakeDocker(t *testing.T, routes map[string]http.HandlerFunc) *fakeDocker {
 	t.Helper()
+	fake := &fakeDocker{}
+	fake.upgradeTo("1.47")
 	mux := http.NewServeMux()
-	mux.HandleFunc("/_ping", func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Api-Version", "1.47") })
+	mux.HandleFunc("/_ping", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Api-Version", fake.apiVersion.Load().(string))
+	})
 	for route, handle := range routes {
 		method, path, _ := strings.Cut(route, " ")
 		mux.HandleFunc(method+" /v1.47"+path, handle)
@@ -73,13 +86,13 @@ func newFakeDocker(t *testing.T, routes map[string]http.HandlerFunc) *Engine {
 	t.Cleanup(func() { server.Close() })
 
 	const host = "tcp://docker"
-	engine := NewEngine(host, t.TempDir())
+	fake.Engine = NewEngine(host, t.TempDir())
 	var err error
-	if engine.docker, err = client.New(client.WithHost(host), client.WithDialContext(listener.Dial)); err != nil {
+	if fake.docker, err = client.New(client.WithHost(host), client.WithDialContext(listener.Dial)); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { engine.Close() })
-	return engine
+	t.Cleanup(func() { fake.Close() })
+	return fake
 }
 
 func answers(status int, body any) http.HandlerFunc {
@@ -182,19 +195,83 @@ func TestEngine_FindContainers_DeletedMeanwhile(t *testing.T) {
 	}
 }
 
-func TestEngine_StartContainer_ErrNoRoomForItsNetwork(t *testing.T) {
+func TestEngine_StartContainer_NetworkGone(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		app := deploykit.NewID[deploykit.App](&ids, time.Now())
-		const noRoom = "all predefined address pools have been fully subnetted"
-		engine := newFakeDocker(t, map[string]http.HandlerFunc{
-			"POST /containers/web/start": refuses(http.StatusNotFound, "failed to set up container networking: network "+app.String()+" not found"),
-			"GET /containers/web/json":   answers(http.StatusOK, newContainerOf(app, "web")),
-			"GET /networks/{network}":    refuses(http.StatusNotFound, "network "+app.String()+" not found"),
-			"POST /networks/create":      refuses(http.StatusBadRequest, noRoom),
+	const (
+		full         = "all predefined address pools have been fully subnetted"
+		wrongSize    = "invalid address pool"
+		fullBefore27 = "could not find an available, non-overlapping IPv4 address pool among the defaults to assign to the network"
+		dockersPick  = ""
+		smallOne     = "0.0.0.0/24"
+	)
+	made := answers(http.StatusCreated, network.CreateResponse{ID: "made"})
+	for _, tt := range []struct {
+		name          string
+		upgradedTo    string
+		answers       map[string]http.HandlerFunc
+		wantsAskedFor []string
+		wantsProblem  deploykit.AppProblemCode
+	}{
+		{"BeforeDocker29", "1.51", map[string]http.HandlerFunc{dockersPick: made}, []string{dockersPick}, ""},
+		{"BeforeDocker29_ErrFull", "1.51", map[string]http.HandlerFunc{dockersPick: refuses(http.StatusBadRequest, full)}, []string{dockersPick}, deploykit.ProblemNoNetworkLeft},
+		{"BeforeDocker27_ErrFull", "1.45", map[string]http.HandlerFunc{dockersPick: refuses(http.StatusNotFound, fullBefore27)}, []string{dockersPick}, deploykit.ProblemNoNetworkLeft},
+		{"Docker29", "1.52", map[string]http.HandlerFunc{smallOne: made}, []string{smallOne}, ""},
+		{"Docker29_ErrFull", "1.52", map[string]http.HandlerFunc{smallOne: refuses(http.StatusBadRequest, full), dockersPick: refuses(http.StatusBadRequest, full)}, []string{smallOne, dockersPick}, deploykit.ProblemNoNetworkLeft},
+		{"Docker29_SmallerPools", "1.52", map[string]http.HandlerFunc{smallOne: refuses(http.StatusBadRequest, wrongSize), dockersPick: made}, []string{smallOne, dockersPick}, ""},
+		{"Docker29_ErrOther", "1.52", map[string]http.HandlerFunc{smallOne: refuses(http.StatusInternalServerError, "boom")}, []string{smallOne}, deploykit.ProblemRefused},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				app := deploykit.NewID[deploykit.App](&ids, time.Now())
+				var askedFor []string
+				connected := false
+				engine := newFakeDocker(t, map[string]http.HandlerFunc{
+					"POST /containers/web/start": func(w http.ResponseWriter, r *http.Request) {
+						if connected {
+							w.WriteHeader(http.StatusNoContent)
+							return
+						}
+						refuses(http.StatusNotFound, "failed to set up container networking: network "+app.String()+" not found")(w, r)
+					},
+					"GET /containers/web/json":            answers(http.StatusOK, newContainerOf(app, "web")),
+					"GET /networks/{network}":             refuses(http.StatusNotFound, "network "+app.String()+" not found"),
+					"POST /networks/{network}/disconnect": answers(http.StatusOK, nil),
+					"POST /networks/{network}/connect": func(http.ResponseWriter, *http.Request) {
+						connected = true
+					},
+					"POST /networks/create": func(w http.ResponseWriter, r *http.Request) {
+						var req network.CreateRequest
+						if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+							t.Error(err)
+						}
+						subnet := dockersPick
+						if req.IPAM != nil {
+							subnet = req.IPAM.Config[0].Subnet.String()
+						}
+						if req.Name != app.String() || req.Labels[labelApp] != app.String() {
+							t.Errorf("request=%+v", req)
+						}
+						askedFor = append(askedFor, subnet)
+						tt.answers[subnet](w, r)
+					},
+				})
+				if err := engine.Ping(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				engine.upgradeTo(tt.upgradedTo)
+				err := engine.StartContainer(t.Context(), &deploykit.Container{ID: "web", AppID: app, Name: "web"})
+				if tt.wantsProblem != "" {
+					mustRefuse(t, err, tt.wantsProblem, "")
+				} else if err != nil || !connected {
+					t.Errorf("err=%v connected=%t", err, connected)
+				}
+				if !slices.Equal(askedFor, tt.wantsAskedFor) {
+					t.Errorf("asked for %q, want %q", askedFor, tt.wantsAskedFor)
+				}
+			})
 		})
-		mustRefuse(t, engine.StartContainer(t.Context(), &deploykit.Container{ID: "web", AppID: app, Name: "web"}), deploykit.ProblemRefused, noRoom)
-	})
+	}
 }
 
 func TestEngine_ReadLogs_OfADeletedContainer(t *testing.T) {
@@ -231,7 +308,7 @@ func TestEngine_PullImage(t *testing.T) {
 	t.Run("SlowIsNotStalled", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			var engine *Engine
+			var engine *fakeDocker
 			engine = newFakeDocker(t, map[string]http.HandlerFunc{
 				"GET /images/{image}/json": noImage,
 				"POST /images/create": func(w http.ResponseWriter, _ *http.Request) {

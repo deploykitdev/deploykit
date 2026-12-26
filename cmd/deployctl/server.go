@@ -179,6 +179,7 @@ func (d *serverDetails) print(t *terminal, o *organization, account, release str
 		add("Docker", describeDocker(d.ServerResponse, d.Agent))
 	}
 	add("Updates", describeSecurityUpdates(d.ServerResponse))
+	add("Network", describeNetwork(d.ServerResponse))
 	if u := d.Usage; u != nil {
 		add("CPU", fmt.Sprintf("%.0f%% of %s", u.CPU*100, plural(u.Cores, "core")))
 		add("Memory", amountOf(u.MemoryUsed, u.MemoryTotal))
@@ -193,6 +194,13 @@ func (d *serverDetails) print(t *terminal, o *organization, account, release str
 		t.block(t.marked(caution("!"), "Deploykit couldn't "+baselineTask(r.Item, r.Want)+". "+sentence(printableLines(string(r.Problem.Message)))+", and it keeps trying"))
 		if r.Output != "" {
 			t.lines(muted(printableLines(r.Output)))
+		}
+	}
+
+	if n := d.Network; n != nil && n.Problem != nil {
+		t.block(t.marked(caution("!"), "Deploykit couldn't connect it to your other servers. "+sentence(printableLines(n.Problem.Message))+", and it keeps trying"))
+		if n.Output != "" {
+			t.lines(muted(printableLines(n.Output)))
 		}
 	}
 
@@ -258,6 +266,23 @@ func describeSecurityUpdates(s *http.ServerResponse) string {
 		return "security updates aren't automatic yet"
 	}
 	return "automatic security updates aren't off yet"
+}
+
+func describeNetwork(s *http.ServerResponse) string {
+	if s.Network == nil || len(s.Network.Peers) == 0 {
+		return ""
+	}
+	connected := 0
+	for _, p := range s.Network.Peers {
+		if p.State == deploykit.PeerConnected {
+			connected++
+		}
+	}
+	was := "connected"
+	if !s.Connected {
+		was = "last connected"
+	}
+	return fmt.Sprintf("%s, %s to %d of %s", s.NetworkAddress, was, connected, plural(len(s.Network.Peers), "other server"))
 }
 
 func baselineTask(item deploykit.BaselineItem, want deploykit.BaselineWant) string {

@@ -476,3 +476,56 @@ func TestServerSecurityUpdates(t *testing.T) {
 		t.Errorf("baseline=%+v", got)
 	}
 }
+
+func TestServerNetwork(t *testing.T) {
+	t.Parallel()
+
+	o := startOrganizationWith(t, noEnv)
+	admin := mustLogIn(t, o.url, "ana@example.com", password)
+	servers := o.url + "/api/organizations/" + o.org.ID.String() + "/servers"
+	type response struct {
+		ID             deploykit.ServerID `json:"id"`
+		NetworkAddress string             `json:"networkAddress"`
+		Network        *struct {
+			Key     string `json:"key"`
+			Problem struct {
+				Code    string         `json:"code"`
+				Message string         `json:"message"`
+				Params  map[string]any `json:"params"`
+			} `json:"problem"`
+			Peers []struct {
+				ServerID deploykit.ServerID `json:"serverId"`
+				State    string             `json:"state"`
+				Since    time.Time          `json:"since"`
+				Endpoint string             `json:"endpoint"`
+			} `json:"peers"`
+		} `json:"network"`
+	}
+	must := func(method, url, body string) (got response) {
+		t.Helper()
+		mustDecode(t, mustDo(t, admin, method, url, body), &got)
+		return got
+	}
+	web1, web2 := must(http.MethodPost, servers, `{"name":"web-1"}`), must(http.MethodPost, servers, `{"name":"web-2"}`)
+	if web1.NetworkAddress != "10.93.0.1" || web2.NetworkAddress != "10.93.0.2" || web1.Network != nil {
+		t.Fatalf("web-1=%+v web-2=%+v, want an address each and nothing reported", web1, web2)
+	}
+
+	since := time.Now().UTC().Truncate(time.Second)
+	if _, err := sqlite.NewServerAppService(o.db, nil).RecordNetwork(context.Background(), o.org.ID, web1.ID, &deploykit.NetworkReport{
+		Key: "k", Problem: deploykit.NetworkPortTaken,
+		Peers: []deploykit.PeerReport{{ServerID: web2.ID, State: deploykit.PeerUnreachable, Since: since, Endpoint: netip.MustParseAddrPort("192.0.2.2:51830")}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := must(http.MethodGet, servers+"/"+web1.ID.String(), "").Network
+	if got == nil || got.Problem.Code != "port_taken" || got.Problem.Message != "Another program on the server uses UDP port 51830, which the private network needs." || got.Problem.Params["port"] != 51830.0 {
+		t.Fatalf("network=%+v", got)
+	}
+	if len(got.Peers) != 1 || got.Peers[0].ServerID != web2.ID || got.Peers[0].State != "unreachable" || !got.Peers[0].Since.Equal(since) {
+		t.Errorf("peers=%+v", got.Peers)
+	}
+	if got.Key != "" || got.Peers[0].Endpoint != "" {
+		t.Errorf("network=%+v, want neither its key nor addresses only servers need", got)
+	}
+}

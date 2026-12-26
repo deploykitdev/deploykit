@@ -16,6 +16,8 @@ type ServerSender struct {
 
 	RetryDelay     time.Duration
 	ResendInterval time.Duration
+	TellOthersWait time.Duration
+	RecordWait     time.Duration
 
 	Logger *slog.Logger
 
@@ -27,6 +29,16 @@ type ServerSender struct {
 type serverLine struct {
 	serving chan struct{}
 	changed chan struct{}
+	orgID   OrganizationID
+
+	nextNetworkReport time.Time
+}
+
+func (l *serverLine) wake() {
+	select {
+	case l.changed <- struct{}{}:
+	default:
+	}
 }
 
 func (l *serverLine) forgetChanges() {
@@ -42,6 +54,8 @@ func NewServerSender(agents AgentService, apps ServerAppService) *ServerSender {
 		apps:           apps,
 		RetryDelay:     5 * time.Second,
 		ResendInterval: 5 * time.Minute,
+		TellOthersWait: 5 * time.Second,
+		RecordWait:     time.Second,
 		Logger:         slog.New(slog.DiscardHandler),
 		lines:          map[ServerID]*serverLine{},
 		problems:       map[ServerID]*Error{},
@@ -58,9 +72,16 @@ func (s *ServerSender) line(id ServerID) *serverLine {
 }
 
 func (s *ServerSender) Wake(id ServerID) {
-	select {
-	case s.line(id).changed <- struct{}{}:
-	default:
+	s.line(id).wake()
+}
+
+func (s *ServerSender) WakeOthers(orgID OrganizationID, id ServerID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for other, line := range s.lines {
+		if other != id && line.orgID == orgID {
+			line.wake()
+		}
 	}
 }
 
@@ -92,12 +113,16 @@ func (s *ServerSender) ServeSession(ctx context.Context, orgID OrganizationID, i
 		return
 	}
 	defer func() { <-line.serving }()
+	s.mu.Lock()
+	line.orgID = orgID
+	s.mu.Unlock()
 	defer s.setProblem(id, nil)
 	line.forgetChanges()
 	var watch sync.WaitGroup
 	defer watch.Wait()
 
 	watch.Go(func() { s.watch(ctx, id, "baseline", s.watchBaseline(orgID, id)) })
+	watch.Go(func() { s.watch(ctx, id, "network", s.watchNetwork(orgID, id)) })
 
 	watchingApps := false
 	retry := s.newBackoff()
@@ -168,6 +193,33 @@ func (s *ServerSender) watchBaseline(orgID OrganizationID, id ServerID) watchFun
 		return s.agents.WatchBaseline(ctx, orgID, id, func(reports []*BaselineReport) error {
 			if err := s.apps.RecordBaseline(ctx, orgID, id, understoodReports(reports)); err != nil {
 				return err
+			}
+			worked()
+			return nil
+		})
+	}
+}
+
+func (s *ServerSender) watchNetwork(orgID OrganizationID, id ServerID) watchFunc {
+	line := s.line(id)
+	return func(ctx context.Context, worked func()) error {
+		return s.agents.WatchNetwork(ctx, orgID, id, func(report *NetworkReport) error {
+			if !report.Understood() {
+				return errors.New("the server's network report isn't understood")
+			}
+			report.cutOutput()
+			pause(ctx, time.Until(line.nextNetworkReport))
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			line.nextNetworkReport = time.Now().Add(s.RecordWait)
+			othersMustKnow, err := s.apps.RecordNetwork(ctx, orgID, id, report)
+			if err != nil {
+				return err
+			}
+			if othersMustKnow {
+				line.nextNetworkReport = time.Now().Add(s.TellOthersWait)
+				s.WakeOthers(orgID, id)
 			}
 			worked()
 			return nil

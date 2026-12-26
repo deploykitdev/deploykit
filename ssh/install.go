@@ -144,7 +144,7 @@ func (s *AgentService) installScript() string {
 	var b bytes.Buffer
 	err := installScript.Execute(&b, map[string]string{
 		"Version": s.Version, "DistURL": dist, "ReleaseURL": s.ReleaseURL,
-		"Bin": agentBin, "SSHDropIn": sshDropIn, "SSHDropInPath": sshDropInPath, "RootKeyComment": rootKeyComment,
+		"Bin": agentBin, "SSHDropIn": sshDropIn, "SSHDropInPath": sshDropInPath, "RootKeyComment": rootKeyComment, "NetworkInterface": deploykit.NetworkInterface,
 	})
 	if err != nil {
 		panic(err)

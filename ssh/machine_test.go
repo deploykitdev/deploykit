@@ -31,9 +31,10 @@ func TestAgent_SetupAgain(t *testing.T) {
 	key, _ := os.ReadFile(a.paths.Key)
 	a.paths.Metrics, a.paths.AppSpecs = filepath.Join(t.TempDir(), "metrics.v1"), t.TempDir()
 	a.paths.Baseline = filepath.Join(t.TempDir(), "baseline.json")
+	a.paths.Network = filepath.Join(t.TempDir(), "network.json")
 	a.Agent.paths = a.paths
 	appSpec := filepath.Join(a.paths.AppSpecs, "app.json")
-	if err := errors.Join(os.WriteFile(a.paths.Metrics, []byte("minutes"), 0o600), os.WriteFile(appSpec, []byte("{}"), 0o600), os.WriteFile(a.paths.Baseline, []byte("{}"), 0o600)); err != nil {
+	if err := errors.Join(os.WriteFile(a.paths.Metrics, []byte("minutes"), 0o600), os.WriteFile(appSpec, []byte("{}"), 0o600), os.WriteFile(a.paths.Baseline, []byte("{}"), 0o600), os.WriteFile(a.paths.Network, []byte("{}"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -64,6 +65,9 @@ func TestAgent_SetupAgain(t *testing.T) {
 	if _, err := os.Stat(appSpec); err != nil {
 		t.Fatalf("the same server forgot its apps: %v", err)
 	}
+	if _, err := os.Stat(a.paths.Network); err != nil {
+		t.Fatalf("the same server lost its network key: %v", err)
+	}
 
 	j.ServerID = "srv_b"
 	if err := a.Setup(ctx, j.encode()); err != nil {
@@ -80,6 +84,9 @@ func TestAgent_SetupAgain(t *testing.T) {
 	}
 	if _, err := os.Stat(a.paths.Baseline); !os.IsNotExist(err) {
 		t.Fatalf("another server kept the baseline: %v", err)
+	}
+	if _, err := os.Stat(a.paths.Network); !os.IsNotExist(err) {
+		t.Fatalf("another server kept the network key: %v", err)
 	}
 }
 

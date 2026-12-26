@@ -565,7 +565,7 @@ func TestClouds_ForgetServer(t *testing.T) {
 			disconnected = true
 		}}
 		// No connection service: forgetting never asks the provider.
-		c := deploykit.NewClouds(deploykit.NewProviders(), nil, servers, agents, nil)
+		c := deploykit.NewClouds(deploykit.NewProviders(), nil, servers, agents, deploykit.NewServerSender(nil, nil))
 		if err := c.ForgetServer(context.Background(), conn.OrganizationID, server.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -1034,6 +1034,21 @@ func TestClouds_Worker(t *testing.T) {
 		})
 	})
 
+	t.Run("DeletingTellsTheOthers", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorker(t)
+			w.cloud.DeleteServerFn = func(context.Context, deploykit.ServerID) error { return nil }
+			n := newNeighbour(t, w.conn.OrganizationID)
+			w.clouds = deploykit.NewClouds(deploykit.NewProviders(testProvider(w.cloud)), findingConnection(w.conn), w.servers, n.agents, n.sender)
+			s := w.add(deploykit.ServerDeleting)
+			w.open(t)
+
+			w.servers.waitFor(t, s.ID, "forgotten", forgotten)
+			w.close()
+			n.mustHaveBeenToldAgain(t)
+		})
+	})
+
 	t.Run("DeletesBroughtWithoutAskingTheProvider", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			w := newWorker(t)
@@ -1223,6 +1238,51 @@ func TestClouds_Worker(t *testing.T) {
 	})
 }
 
+type neighbour struct {
+	agents *mock.AgentService
+	sender *deploykit.ServerSender
+	told   atomic.Int32
+}
+
+func newNeighbour(t *testing.T, orgID deploykit.OrganizationID) *neighbour {
+	t.Helper()
+	n := &neighbour{}
+	n.agents = &mock.AgentService{
+		AppsFn: func(deploykit.OrganizationID, deploykit.ServerID) deploykit.AppRunner {
+			return &mock.AppRunner{ApplyFn: func(context.Context, *deploykit.ServerSpec) error {
+				n.told.Add(1)
+				return nil
+			}}
+		},
+		WatchBaselineFn: func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ func([]*deploykit.BaselineReport) error) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+		WatchNetworkFn: func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ func(*deploykit.NetworkReport) error) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+		DisconnectFn: func(deploykit.OrganizationID, deploykit.ServerID) {},
+	}
+	n.sender = deploykit.NewServerSender(n.agents, &mock.ServerAppService{
+		FindServerSpecFn: func(context.Context, deploykit.OrganizationID, deploykit.ServerID) (*deploykit.ServerSpec, error) {
+			return &deploykit.ServerSpec{}, nil
+		},
+	})
+	n.sender.ResendInterval = 1000 * time.Hour
+	go n.sender.ServeSession(t.Context(), orgID, newServerID())
+	synctest.Wait()
+	return n
+}
+
+func (n *neighbour) mustHaveBeenToldAgain(t *testing.T) {
+	t.Helper()
+	synctest.Wait()
+	if told := n.told.Load(); told != 2 {
+		t.Fatalf("told what to run %d times, want again after the other server was gone", told)
+	}
+}
+
 type worker struct {
 	clouds  *deploykit.Clouds
 	cloud   *mock.ServerCloud
@@ -1253,7 +1313,7 @@ func newWorker(tb testing.TB) *worker {
 		defer w.mu.Unlock()
 		w.disconnected = append(w.disconnected, id)
 	}}
-	w.clouds = deploykit.NewClouds(deploykit.NewProviders(testProvider(w.cloud)), findingConnection(w.conn), w.servers, w.agents, nil)
+	w.clouds = deploykit.NewClouds(deploykit.NewProviders(testProvider(w.cloud)), findingConnection(w.conn), w.servers, w.agents, deploykit.NewServerSender(nil, nil))
 	w.clouds.PollInterval = time.Millisecond
 	w.clouds.Now = w.clock.now
 	w.clouds.Logger = slog.New(slog.NewTextHandler(w.log, nil))

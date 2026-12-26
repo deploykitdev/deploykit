@@ -33,6 +33,7 @@ type ServerResponse struct {
 	Connected bool                    `json:"connected"`
 	Carriers  []carrierResponse       `json:"carriers"`
 	Baseline  []BaselineResponse      `json:"baseline"`
+	Network   *NetworkResponse        `json:"network,omitempty"`
 	Problem   *errorBody              `json:"problem,omitempty"`
 	Install   *deploykit.AgentInstall `json:"install,omitempty"`
 }
@@ -43,6 +44,7 @@ func newServerResponse(s *deploykit.Server) ServerResponse {
 		Connected: !s.ConnectedAt.IsZero(),
 		Carriers:  newCarrierResponses(s.Carriers),
 		Baseline:  newBaselineResponses(s.Baseline),
+		Network:   newNetworkResponse(s.Network),
 		Problem:   problemBody(s.Problem),
 	}
 }
@@ -64,6 +66,33 @@ func newBaselineResponses(reports []*deploykit.BaselineReport) []BaselineRespons
 		if r.Problem != "" {
 			resp[i].Problem = &baselineProblem{Code: r.Problem, Message: r.Problem.Message()}
 		}
+	}
+	return resp
+}
+
+type NetworkResponse struct {
+	Problem *errorBody     `json:"problem,omitempty"`
+	Output  string         `json:"output,omitempty"`
+	Peers   []peerResponse `json:"peers"`
+}
+
+type peerResponse struct {
+	ServerID deploykit.ServerID  `json:"serverId"`
+	State    deploykit.PeerState `json:"state"`
+	Since    time.Time           `json:"since"`
+}
+
+func newNetworkResponse(r *deploykit.NetworkReport) *NetworkResponse {
+	if r == nil {
+		return nil
+	}
+	resp := &NetworkResponse{Output: r.Output, Peers: make([]peerResponse, len(r.Peers))}
+	if r.Problem != "" {
+		text, params := r.Problem.Message()
+		resp.Problem = &errorBody{Code: string(r.Problem), Message: text.Format(params), Params: wireParams(params)}
+	}
+	for i, p := range r.Peers {
+		resp.Peers[i] = peerResponse{ServerID: p.ServerID, State: p.State, Since: p.Since}
 	}
 	return resp
 }

@@ -102,7 +102,7 @@ func TestSessionCreate_InsecureHTTP(t *testing.T) {
 func TestServe_ErrBoolEnv(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"DEPLOYKIT_INSECURE_HTTP", "DEPLOYKIT_UPGRADE_AGENTS", "DEPLOYKIT_ALLOW_SIGNUP"} {
+	for _, name := range []string{"DEPLOYKIT_INSECURE_HTTP", "DEPLOYKIT_UPGRADE_AGENTS", "DEPLOYKIT_ALLOW_SIGNUP", "DEPLOYKIT_PRIVATE_NETWORK"} {
 		err := run(context.Background(), []string{"deploykit", "serve", "--data", t.TempDir()}, envOf(name, "maybe"), io.Discard, io.Discard)
 		if got, want := fmt.Sprint(err), name+`="maybe": want true or false`; got != want {
 			t.Fatalf("err=%q, want %q", got, want)

@@ -157,6 +157,14 @@ export type BaselineReport = {
   nextAttemptAt?: string;
 };
 
+export type PeerState = "connecting" | "connected" | "unreachable";
+
+export type Network = {
+  problem?: { code: string; message: string; params?: Params };
+  output?: string;
+  peers: { serverId: string; state: PeerState; since: string }[];
+};
+
 export type Server = {
   id: string;
   organizationId: string;
@@ -179,6 +187,8 @@ export type Server = {
   joinExpiresAt?: string;
   securityUpdates: boolean;
   baseline?: BaselineReport[];
+  networkAddress?: string;
+  network?: Network;
   problem?: Problem; // why it failed, only while failed
   attempts: number; // tries at the current status that failed and will be retried
   nextAttemptAt?: string;

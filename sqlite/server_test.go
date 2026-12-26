@@ -812,10 +812,16 @@ func TestServerAgentService_ReissueJoin(t *testing.T) {
 		if err := sqlite.NewServerAppService(db, nil).RecordBaseline(ctx, org.ID, server.ID, []*deploykit.BaselineReport{{Item: deploykit.BaselineDocker, Want: deploykit.BaselineOn, State: deploykit.BaselineOK}}); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := sqlite.NewServerAppService(db, nil).RecordNetwork(ctx, org.ID, server.ID, &deploykit.NetworkReport{Key: "old"}); err != nil {
+			t.Fatal(err)
+		}
 
 		got, err := s.ReissueJoin(ctx, org.ID, server.ID, []byte("new"), now.Add(2*time.Hour))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if got.Network != nil || got.NetworkAddress != server.NetworkAddress {
+			t.Errorf("network=%+v at %s, want the old machine's key forgotten and the address %s kept", got.Network, got.NetworkAddress, server.NetworkAddress)
 		}
 		if got.Baseline != nil {
 			t.Errorf("baseline=%+v, want what the old machine reported forgotten", got.Baseline)

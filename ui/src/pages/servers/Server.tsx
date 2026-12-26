@@ -26,6 +26,8 @@ import { useShellHeader } from "../Shell";
 import { providerTitle } from "../settings/providers";
 import { brought, canUpgrade, carrierName, carrierRows, enrolled, offersInstall, upgradeFailed, type CarrierRow } from "./agent";
 import { AgentInstallCard } from "./AgentInstall";
+import { NetworkCard } from "./NetworkCard";
+import { knowsEveryPeer } from "./network";
 import { forgetInstall, rememberedInstall, rememberInstall } from "./installs";
 import { isSettingUp, reportOf } from "./baseline";
 import { ServerDialogs, type Confirming } from "./ServerDialogs";
@@ -363,7 +365,12 @@ export function ServerView({
             usage={usage}
             now={now}
             upkeep={<UpkeepCard server={s} state={upkeep} now={now} to={`${base}/upkeep`} />}
-            details={details}
+            details={
+              <>
+                {details}
+                <NetworkCard server={s} servers={servers} list={list} />
+              </>
+            }
           />
         ) : (
           <Columns side={details}>
@@ -659,6 +666,19 @@ function LoadedServer({ id, place }: { id: string; place: ServerPlace }) {
       clearTimeout(timer);
     };
   }, [server, missed, rebooting, organization.id, id]);
+
+  const newPeers = servers !== undefined && !knowsEveryPeer(server?.network, servers);
+  useEffect(() => {
+    if (!newPeers) return;
+    let cancelled = false;
+    api
+      .servers(organization.id)
+      .then((all) => !cancelled && setServers(all.servers))
+      .catch(leaveOn401);
+    return () => {
+      cancelled = true;
+    };
+  }, [newPeers, organization.id]);
 
   useEffect(() => {
     if (!reboot || rebooting || !server) return;

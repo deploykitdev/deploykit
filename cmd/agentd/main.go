@@ -20,6 +20,7 @@ import (
 	"github.com/deploykitdev/deploykit/linux"
 	"github.com/deploykitdev/deploykit/ssh"
 	"github.com/deploykitdev/deploykit/systemd"
+	"github.com/deploykitdev/deploykit/wireguard"
 )
 
 var version = "dev"
@@ -59,7 +60,7 @@ func run(
 	}
 	paths, state, kept := ssh.DefaultPaths(), stateDir, keptOnUninstallDir
 	if root := getenv("DEPLOYKIT_AGENT_ROOT"); root != "" {
-		for _, p := range []*string{&paths.Config, &paths.Key, &paths.AuthorizedKeys, &paths.RootAuthorizedKeys, &paths.SSHCarrier, &paths.Bridge, &paths.Bin, &paths.Metrics, &paths.AppSpecs, &paths.Baseline, &paths.BaselineFixes, &state, &kept} {
+		for _, p := range []*string{&paths.Config, &paths.Key, &paths.AuthorizedKeys, &paths.RootAuthorizedKeys, &paths.SSHCarrier, &paths.Bridge, &paths.Bin, &paths.Metrics, &paths.AppSpecs, &paths.Baseline, &paths.BaselineFixes, &paths.Network, &state, &kept} {
 			*p = filepath.Join(root, *p)
 		}
 	}
@@ -74,7 +75,7 @@ func run(
 		if len(args) != 3 {
 			return errors.New("usage: deploykit-agent setup <join>")
 		}
-		return ssh.NewAgent(paths, version, machine, nil, nil, nil, nil, nil).Setup(ctx, args[2])
+		return ssh.NewAgent(paths, version, machine, nil, nil, nil, nil, nil, nil).Setup(ctx, args[2])
 	case "connect":
 		// sshd runs this for the deploykit user whatever it asked for; it
 		// only ever bridges stdio to the agent.
@@ -124,7 +125,15 @@ func run(
 			return err
 		}
 		defer baseline.Close()
-		agent := ssh.NewAgent(paths, version, machine, jobs, updater, metrics, apps, baseline)
+		tunnel := wireguard.NewTunnel()
+		defer tunnel.Close()
+		network := deploykit.NewNetworkKeeper(tunnel, linux.NewNetworkStore(paths.Network))
+		network.Logger = logger
+		if err := network.Open(); err != nil {
+			return err
+		}
+		defer network.Close()
+		agent := ssh.NewAgent(paths, version, machine, jobs, updater, metrics, apps, baseline, network)
 		agent.Logger = logger
 		defer closeWithin(reconcilerCloseTimeout, apps.Close)
 		return agent.Run(ctx)

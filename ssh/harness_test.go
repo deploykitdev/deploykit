@@ -197,6 +197,7 @@ type testAgent struct {
 	apps    *fakeApps
 
 	baseline *fakeBaseline
+	network  *fakeNetwork
 }
 
 func newAgent(t testing.TB, join string, edit func(*config)) *testAgent {
@@ -231,11 +232,11 @@ func newAgentAt(t testing.TB, p Paths, join string, edit func(*config)) *testAge
 }
 
 func agentOn(t testing.TB, p Paths, m *fakeMachine, j *fakeJobs, u *fakeUpdater) *testAgent {
-	metrics, apps, baseline := &fakeMetrics{}, &fakeApps{}, &fakeBaseline{}
-	a := NewAgent(p, "0.0.1-test", m, j, u, metrics, apps, baseline)
+	metrics, apps, baseline, network := &fakeMetrics{}, &fakeApps{}, &fakeBaseline{}, &fakeNetwork{}
+	a := NewAgent(p, "0.0.1-test", m, j, u, metrics, apps, baseline, network)
 	a.Logger = testLogger(t)
 	a.HandshakeTimeout, a.listenHelloTimeout = noTimeout, noTimeout
-	return &testAgent{Agent: a, paths: p, machine: m, jobs: j, updater: u, metrics: metrics, apps: apps, baseline: baseline}
+	return &testAgent{Agent: a, paths: p, machine: m, jobs: j, updater: u, metrics: metrics, apps: apps, baseline: baseline, network: network}
 }
 
 func (a *testAgent) run(t testing.TB) (stop func()) {
@@ -751,6 +752,36 @@ func (f *fakeBaseline) IsFixing() bool {
 }
 
 func (f *fakeBaseline) set(change func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change()
+}
+
+type fakeNetwork struct {
+	mu      sync.Mutex
+	applied []*deploykit.NetworkSpec
+	err     error
+	report  *deploykit.NetworkReport
+}
+
+func (f *fakeNetwork) ApplyNetwork(spec *deploykit.NetworkSpec) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err == nil {
+		f.applied = append(f.applied, spec)
+	}
+	return f.err
+}
+
+func (f *fakeNetwork) WatchNetwork(ctx context.Context, report func(*deploykit.NetworkReport) error) error {
+	if err := report(f.report); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (f *fakeNetwork) set(change func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	change()

@@ -284,6 +284,7 @@ func (c *Clouds) ForgetServer(ctx context.Context, orgID OrganizationID, id Serv
 		return err
 	}
 	c.agents.Disconnect(orgID, id)
+	c.sender.WakeOthers(orgID, id)
 	return nil
 }
 
@@ -481,6 +482,7 @@ func (c *Clouds) forget(ctx context.Context, s *Server) error {
 		return err
 	}
 	c.agents.Disconnect(s.OrganizationID, s.ID)
+	c.sender.WakeOthers(s.OrganizationID, s.ID)
 	return nil
 }
 

@@ -27,6 +27,7 @@ type AgentService struct {
 	RebootFn         func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error
 	AppsFn           func(orgID deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner
 	WatchBaselineFn  func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, report func([]*deploykit.BaselineReport) error) error
+	WatchNetworkFn   func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, report func(*deploykit.NetworkReport) error) error
 }
 
 func (s *AgentService) CreateServer(ctx context.Context, orgID deploykit.OrganizationID, server *deploykit.Server) error {
@@ -87,6 +88,10 @@ func (s *AgentService) Reboot(ctx context.Context, orgID deploykit.OrganizationI
 
 func (s *AgentService) Apps(orgID deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner {
 	return s.AppsFn(orgID, id)
+}
+
+func (s *AgentService) WatchNetwork(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, report func(*deploykit.NetworkReport) error) error {
+	return s.WatchNetworkFn(ctx, orgID, id, report)
 }
 
 func (s *AgentService) WatchBaseline(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, report func([]*deploykit.BaselineReport) error) error {

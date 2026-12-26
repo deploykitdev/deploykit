@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/mock"
@@ -231,6 +235,181 @@ func TestServerSender_RecordsTheBaseline(t *testing.T) {
 	})
 }
 
+func TestServerSender_RecordsTheNetwork(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newSenderFixture(t)
+		f.recordNetworkErr = errors.New("disk on fire")
+		f.latestNetwork = &deploykit.NetworkReport{Key: newNetworkKey(t)}
+		f.connect()
+		synctest.Wait()
+		f.set(func() { f.recordNetworkErr = nil })
+		time.Sleep(f.sender.RetryDelay)
+		synctest.Wait()
+		f.set(func() {
+			if f.network != f.latestNetwork {
+				t.Errorf("recorded %+v once storage answered again, want %+v", f.network, f.latestNetwork)
+			}
+		})
+	})
+}
+
+func TestServerSender_CutsWhatAServerSaysWentWrongWithItsNetwork(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newSenderFixture(t)
+		f.latestNetwork = &deploykit.NetworkReport{Key: newNetworkKey(t), Problem: deploykit.NetworkNotSet, Output: strings.Repeat("ü", 1<<19)}
+		f.connect()
+		synctest.Wait()
+		f.set(func() {
+			if n := len(f.network.Output); n > 4<<10 || n < 4000 || !utf8.ValidString(f.network.Output) {
+				t.Errorf("%d bytes kept, want about 4 KB of whole characters", n)
+			}
+		})
+	})
+}
+
+func TestServerSender_HoldsBackAServerThatFloodsIt(t *testing.T) {
+	t.Parallel()
+	for _, othersMustKnow := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			org, flooding, other := newOrgID(), newServerID(), newServerID()
+			const sessions, reportsEach = 20, 50
+			var told, recorded atomic.Int64
+			sender := deploykit.NewServerSender(&mock.AgentService{
+				AppsFn: func(_ deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner {
+					return &mock.AppRunner{ApplyFn: func(context.Context, *deploykit.ServerSpec) error {
+						if id == other {
+							told.Add(1)
+						}
+						return nil
+					}}
+				},
+				WatchBaselineFn: func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ func([]*deploykit.BaselineReport) error) error {
+					<-ctx.Done()
+					return ctx.Err()
+				},
+				WatchNetworkFn: func(ctx context.Context, _ deploykit.OrganizationID, id deploykit.ServerID, report func(*deploykit.NetworkReport) error) error {
+					for i := 0; id == flooding && i < reportsEach; i++ {
+						if err := report(&deploykit.NetworkReport{Key: newNetworkKey(t)}); err != nil {
+							return err
+						}
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				},
+			}, &mock.ServerAppService{
+				FindServerSpecFn: func(context.Context, deploykit.OrganizationID, deploykit.ServerID) (*deploykit.ServerSpec, error) {
+					return &deploykit.ServerSpec{}, nil
+				},
+				RecordNetworkFn: func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ *deploykit.NetworkReport) (bool, error) {
+					if err := ctx.Err(); err != nil {
+						return false, err
+					}
+					recorded.Add(1)
+					return othersMustKnow, nil
+				},
+			})
+			go sender.ServeSession(t.Context(), org, other)
+			synctest.Wait()
+			atConnect := told.Load()
+			for range sessions {
+				ctx, disconnect := context.WithCancel(t.Context())
+				go sender.ServeSession(ctx, org, flooding)
+				time.Sleep(time.Second)
+				disconnect()
+				synctest.Wait()
+			}
+			wait, wantsTold := sender.RecordWait, int64(0)
+			if othersMustKnow {
+				wait, wantsTold = sender.TellOthersWait, 1
+			}
+			most := int64(sessions*time.Second/wait) + 1
+			if n := recorded.Load(); n < 1 || n > most {
+				t.Errorf("othersMustKnow=%v: %d reports recorded in %d s, want 1 to %d", othersMustKnow, n, sessions, most)
+			}
+			if n := told.Load() - atConnect; n < wantsTold || n > most*wantsTold {
+				t.Errorf("othersMustKnow=%v: told the other %d times in %d s, want %d to %d", othersMustKnow, n, sessions, wantsTold, most*wantsTold)
+			}
+		})
+	}
+}
+
+func TestServerSender_RecordsNoNetworkItDoesNotUnderstand(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newSenderFixture(t)
+		f.latestNetwork = &deploykit.NetworkReport{Key: "not a key"}
+		f.connect()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		f.set(func() {
+			if f.network != nil {
+				t.Errorf("recorded %+v", f.network)
+			}
+		})
+	})
+}
+
+func TestServerSender_WakesTheOrganizationsOtherServers(t *testing.T) {
+	t.Parallel()
+	for _, othersMustKnow := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			org, otherOrg := newOrgID(), newOrgID()
+			web, db, stranger := newServerID(), newServerID(), newServerID()
+			reports := make(chan *deploykit.NetworkReport)
+			var mu sync.Mutex
+			sent := map[deploykit.ServerID]int{}
+			sender := deploykit.NewServerSender(&mock.AgentService{
+				AppsFn: func(_ deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner {
+					return &mock.AppRunner{ApplyFn: func(context.Context, *deploykit.ServerSpec) error {
+						mu.Lock()
+						defer mu.Unlock()
+						sent[id]++
+						return nil
+					}}
+				},
+				WatchBaselineFn: func(ctx context.Context, _ deploykit.OrganizationID, _ deploykit.ServerID, _ func([]*deploykit.BaselineReport) error) error {
+					<-ctx.Done()
+					return ctx.Err()
+				},
+				WatchNetworkFn: func(ctx context.Context, _ deploykit.OrganizationID, id deploykit.ServerID, report func(*deploykit.NetworkReport) error) error {
+					if id == web {
+						if err := report(<-reports); err != nil {
+							return err
+						}
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				},
+			}, &mock.ServerAppService{
+				FindServerSpecFn: func(context.Context, deploykit.OrganizationID, deploykit.ServerID) (*deploykit.ServerSpec, error) {
+					return &deploykit.ServerSpec{}, nil
+				},
+				RecordNetworkFn: func(context.Context, deploykit.OrganizationID, deploykit.ServerID, *deploykit.NetworkReport) (bool, error) {
+					return othersMustKnow, nil
+				},
+			})
+			go sender.ServeSession(t.Context(), org, web)
+			go sender.ServeSession(t.Context(), org, db)
+			go sender.ServeSession(t.Context(), otherOrg, stranger)
+			synctest.Wait()
+			reports <- &deploykit.NetworkReport{Key: newNetworkKey(t)}
+			synctest.Wait()
+
+			want := map[deploykit.ServerID]int{web: 1, db: 1, stranger: 1}
+			if othersMustKnow {
+				want[db] = 2
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !maps.Equal(sent, want) {
+				t.Errorf("othersMustKnow=%v: sent=%v, want %v", othersMustKnow, sent, want)
+			}
+		})
+	}
+}
+
 func TestServerSender_Problem(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -375,6 +554,28 @@ func TestClouds_ChangeServer_WakesTheServer(t *testing.T) {
 	})
 }
 
+func TestClouds_ForgetServer_TellsTheOtherServers(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newSenderFixture(t)
+		clouds := deploykit.NewClouds(nil, nil, &mock.ServerService{
+			FindServerByIDFn: func(_ context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.Server, error) {
+				return &deploykit.Server{ID: id, OrganizationID: orgID, Status: deploykit.ServerFailed}, nil
+			},
+			DeleteServerFn: func(context.Context, deploykit.OrganizationID, deploykit.ServerID, deploykit.ServerStatus) error {
+				return nil
+			},
+		}, &mock.AgentService{DisconnectFn: func(deploykit.OrganizationID, deploykit.ServerID) {}}, f.sender)
+		f.want("shop:1")
+		f.connect()
+		f.mustSend("shop:1")
+		if err := clouds.ForgetServer(t.Context(), f.org, newServerID()); err != nil {
+			t.Fatal(err)
+		}
+		f.mustSend("shop:1")
+	})
+}
+
 type senderFixture struct {
 	t      *testing.T
 	sender *deploykit.ServerSender
@@ -399,6 +600,10 @@ type senderFixture struct {
 	latestBaseline    []*deploykit.BaselineReport
 	baseline          []*deploykit.BaselineReport
 	recordBaselineErr error
+
+	latestNetwork    *deploykit.NetworkReport
+	network          *deploykit.NetworkReport
+	recordNetworkErr error
 }
 
 func newSenderFixture(t *testing.T) *senderFixture {
@@ -406,7 +611,7 @@ func newSenderFixture(t *testing.T) *senderFixture {
 	agents := &mock.AgentService{AppsFn: func(orgID deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner {
 		f.mustBeThisServer(orgID, id)
 		return &mock.AppRunner{ApplyFn: f.apply, WatchAppsFn: f.watch}
-	}, WatchBaselineFn: f.watchBaseline}
+	}, WatchBaselineFn: f.watchBaseline, WatchNetworkFn: f.watchNetwork}
 	f.sender = deploykit.NewServerSender(agents, &mock.ServerAppService{
 		FindServerSpecFn: func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) (*deploykit.ServerSpec, error) {
 			f.mustBeThisServer(orgID, id)
@@ -434,6 +639,15 @@ func newSenderFixture(t *testing.T) *senderFixture {
 				f.baseline = reports
 			}
 			return f.recordBaselineErr
+		},
+		RecordNetworkFn: func(_ context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, report *deploykit.NetworkReport) (bool, error) {
+			f.mustBeThisServer(orgID, id)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.recordNetworkErr == nil {
+				f.network = report
+			}
+			return false, f.recordNetworkErr
 		}})
 	return f
 }
@@ -444,6 +658,20 @@ func (f *senderFixture) watchBaseline(ctx context.Context, orgID deploykit.Organ
 	f.mustBeThisServer(orgID, id)
 	if err := report(f.latestBaseline); err != nil {
 		return err
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (f *senderFixture) watchNetwork(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID, report func(*deploykit.NetworkReport) error) error {
+	f.mustBeThisServer(orgID, id)
+	f.mu.Lock()
+	latest := f.latestNetwork
+	f.mu.Unlock()
+	if latest != nil {
+		if err := report(latest); err != nil {
+			return err
+		}
 	}
 	<-ctx.Done()
 	return ctx.Err()

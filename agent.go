@@ -39,6 +39,8 @@ type AgentService interface {
 	Apps(orgID OrganizationID, id ServerID) AppRunner
 
 	WatchBaseline(ctx context.Context, orgID OrganizationID, id ServerID, report func([]*BaselineReport) error) error
+
+	WatchNetwork(ctx context.Context, orgID OrganizationID, id ServerID, report func(*NetworkReport) error) error
 }
 
 type AgentInstall struct {
