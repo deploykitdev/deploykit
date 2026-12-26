@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+	"github.com/moby/moby/client/pkg/versions"
 
 	"github.com/deploykitdev/deploykit"
 )
@@ -37,7 +39,13 @@ const (
 	changeTimeout = 2 * time.Minute
 
 	maxReaders = 4
+
+	// Docker 29 picks a free network of the size asked for. An older one
+	// takes 0.0.0.0 as the address, and nothing starts on such a network.
+	picksNetworkOfSizeSince = "1.52"
 )
+
+var anyNetworkFor253Containers = netip.MustParsePrefix("0.0.0.0/24")
 
 type Engine struct {
 	Logins    *Logins
@@ -393,7 +401,23 @@ func (e *Engine) createNetwork(ctx context.Context, id deploykit.AppID) error {
 	if err == nil || !errdefs.IsNotFound(err) {
 		return refusal(err)
 	}
-	_, err = e.docker.NetworkCreate(ctx, networkName(id), client.NetworkCreateOptions{Driver: "bridge", Labels: map[string]string{labelApp: id.String()}})
+	// A moby client keeps the version it first met, and Docker may have been
+	// upgraded since.
+	now, err := e.docker.Ping(ctx, client.PingOptions{})
+	if err != nil {
+		return refusal(err)
+	}
+	options := client.NetworkCreateOptions{Driver: "bridge", Labels: map[string]string{labelApp: id.String()}}
+	if versions.GreaterThanOrEqualTo(now.APIVersion, picksNetworkOfSizeSince) {
+		small := options
+		small.IPAM = &network.IPAM{Config: []network.IPAMConfig{{Subnet: anyNetworkFor253Containers}}}
+		_, err := e.docker.NetworkCreate(ctx, networkName(id), small)
+		smallerPoolsOrFull := errdefs.IsInvalidArgument(err)
+		if !smallerPoolsOrFull {
+			return refusal(err)
+		}
+	}
+	_, err = e.docker.NetworkCreate(ctx, networkName(id), options)
 	return refusal(err)
 }
 
@@ -614,6 +638,8 @@ func refusal(err error) error {
 		code = deploykit.ProblemPortTaken
 	case strings.Contains(said, "no space left on device"):
 		code = deploykit.ProblemDiskFull
+	case strings.Contains(said, "address pools have been fully subnetted"):
+		code = deploykit.ProblemNoNetworkLeft
 	case strings.Contains(said, "No such image"):
 		code = deploykit.ProblemImageNotFound
 	case strings.Contains(said, "No such container"):

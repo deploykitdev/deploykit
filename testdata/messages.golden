@@ -235,6 +235,10 @@ Docker isn't answering on the server.
   in: app.go
   → Docker isn't answering on the server.
 
+Docker on the server has no network addresses left for another app. Remove an app to make room. From Docker 29 on, a server has room for many more.
+  in: app.go
+  → Docker on the server has no network addresses left for another app. Remove an app to make room. From Docker 29 on, a server has room for many more.
+
 Docker refused what it was asked to do for the app.
   in: app.go
   → Docker refused what it was asked to do for the app.
