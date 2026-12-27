@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/internal/enginetest"
 )
 
@@ -135,6 +138,89 @@ func TestCatalogRun(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestCatalogLogs_NoFollow(t *testing.T) {
+	t.Parallel()
+	engine := mustOpenEngine(t)
+	enginetest.HoldNetworkSlot(t)
+	const webLines = followedLogLines + 50
+	notes := newNotes()
+	notes.Needs = nil
+	migrate, web := &notes.Containers[0], &notes.Containers[1]
+	migrate.Command = []string{"echo", "migrated"}
+	migrate.Environment = nil
+	web.Command = []string{"sh", "-c", fmt.Sprintf("seq %d; cp /etc/notes/index.html /tmp/ && exec httpd -f -p 8080 -h /tmp", webLines)}
+	app, logs := mustTrial(t, engine, notes)
+	if err := app.Open(t.Context()); err != nil {
+		t.Fatalf("%v\n%s", err, logs)
+	}
+	mustLog(t, engine, app, webLines+1)
+
+	var fromWeb strings.Builder
+	for i := range webLines {
+		fmt.Fprintf(&fromWeb, "web  %d\n", i+1)
+	}
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "migrate  migrated\n" + fromWeb.String()},
+		{[]string{"--service", "web"}, fromWeb.String()},
+	} {
+		out, err := runCommandIn(t, withOwnCache(t), append([]string{"catalog", "logs", notes.Slug, "--no-follow"}, tt.args...)...)
+		if err != nil || out != tt.want {
+			t.Errorf("%q: err=%v, output:\n%s", tt.args, err, out)
+		}
+	}
+	if _, err := runCommandIn(t, withOwnCache(t), "catalog", "logs", notes.Slug, "--no-follow", "--service", "nope"); err == nil || !strings.Contains(shown(err), "has no service nope") {
+		t.Errorf("unknown service: err=%v", err)
+	}
+}
+
+func mustLog(tb testing.TB, engine trialEngine, app *trial, lines int) {
+	tb.Helper()
+	errLogged := errors.New("logged")
+	err := newReconciler(engine).FollowLogs(tb.Context(), app.id, deploykit.LogFilter{}, func(*deploykit.LogLine) error {
+		if lines--; lines == 0 {
+			return errLogged
+		}
+		return nil
+	})
+	if !errors.Is(err, errLogged) {
+		tb.Fatalf("%d lines are missing: %v", lines, err)
+	}
+}
+
+func TestPrintLogs(t *testing.T) {
+	t.Parallel()
+	id := trialID("notes")
+	at := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	engine := &fakeEngine{
+		containers: []*deploykit.Container{
+			{ID: "db", AppID: id, Name: "db", CreatedAt: at},
+			{ID: "web", AppID: id, Name: "web", CreatedAt: at.Add(time.Second)},
+		},
+		logs: []*deploykit.LogLine{
+			{Time: at, Container: "db", Text: "starting"},
+			{Time: at.Add(3 * time.Second), Container: "db", Text: "query failed"},
+			{Time: at.Add(2 * time.Second), Container: "web", Text: "\x1b[31mwarn\bing\x1b[0m"},
+			{Time: at.Add(2 * time.Second), Container: "web", Stderr: true, Text: "retrying"},
+		},
+	}
+	for name, tt := range map[string]struct{ service, want string }{
+		"ByTimeAcrossServices": {"", "db  starting\nweb  warning\nweb  retrying\ndb  query failed\n"},
+		"OneService":           {"db", "db  starting\ndb  query failed\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			err := printLogs(t.Context(), engine, id, tt.service, newTerminal(&out, func(string) string { return "" }))
+			if err != nil || out.String() != tt.want {
+				t.Errorf("err=%v, output:\n%s\nwant\n%s", err, out.String(), tt.want)
+			}
+		})
+	}
 }
 
 func catalogOfItsOwn(tb testing.TB) (dir, slug string) {

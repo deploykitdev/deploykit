@@ -13,6 +13,7 @@ type fakeEngine struct {
 	mu         sync.Mutex
 	containers []*deploykit.Container
 	changed    func(deploykit.AppID)
+	logs       []*deploykit.LogLine
 }
 
 var _ trialEngine = (*fakeEngine)(nil)
@@ -92,6 +93,14 @@ func (e *fakeEngine) DeleteVolumes(context.Context, deploykit.AppID) error { ret
 
 func (e *fakeEngine) FindVolumes(context.Context, deploykit.AppID) ([]string, error) { return nil, nil }
 
-func (e *fakeEngine) ReadLogs(context.Context, *deploykit.Container, deploykit.LogFilter, func(*deploykit.LogLine) error) error {
+func (e *fakeEngine) ReadLogs(_ context.Context, c *deploykit.Container, _ deploykit.LogFilter, each func(*deploykit.LogLine) error) error {
+	for _, line := range e.logs {
+		if line.Container != c.Name {
+			continue
+		}
+		if err := each(line); err != nil {
+			return err
+		}
+	}
 	return nil
 }

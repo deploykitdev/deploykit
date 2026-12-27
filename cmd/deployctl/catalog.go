@@ -167,8 +167,10 @@ func (f *flags) oneApp(slugs []string) (string, error) {
 }
 
 func runCatalogLogs(ctx context.Context, args []string, getenv func(string) string, stdout *terminal) error {
-	fs := newFlags("catalog logs", "<app>", "Follow the logs of an app started with catalog run.")
+	about := fmt.Sprintf("Follow the logs of an app started with catalog run, from the last %d lines of each service.", followedLogLines)
+	fs := newFlags("catalog logs", "<app>", about)
 	service := fs.String("service", "", "Only this `service`")
+	noFollow := fs.Bool("no-follow", false, "Print all the logs so far and exit")
 	slugs, err := fs.parse(args, stdout)
 	if err != nil {
 		return err
@@ -192,9 +194,12 @@ func runCatalogLogs(ctx context.Context, args []string, getenv func(string) stri
 	if *service != "" && !slices.ContainsFunc(found, func(c *deploykit.Container) bool { return c.Name == *service }) {
 		return fs.errUsage(slug + " has no service " + *service)
 	}
+	if *noFollow {
+		return printLogs(ctx, engine, trialID(slug), *service, stdout)
+	}
 	filter := deploykit.LogFilter{Container: *service, Tail: followedLogLines}
 	err = newReconciler(engine).FollowLogs(ctx, trialID(slug), filter, func(line *deploykit.LogLine) error {
-		stdout.lines(muted(line.Container) + columnGap + printableLines(line.Text))
+		printLogLine(stdout, line)
 		return nil
 	})
 	if ctx.Err() != nil {
@@ -202,6 +207,26 @@ func runCatalogLogs(ctx context.Context, args []string, getenv func(string) stri
 		return nil
 	}
 	return err
+}
+
+func printLogs(ctx context.Context, engine trialEngine, id deploykit.AppID, service string, stdout *terminal) error {
+	var lines []*deploykit.LogLine
+	err := newReconciler(engine).ReadLogs(ctx, id, deploykit.LogFilter{Container: service}, func(line *deploykit.LogLine) error {
+		lines = append(lines, line)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	slices.SortStableFunc(lines, func(a, b *deploykit.LogLine) int { return a.Time.Compare(b.Time) })
+	for _, line := range lines {
+		printLogLine(stdout, line)
+	}
+	return nil
+}
+
+func printLogLine(stdout *terminal, line *deploykit.LogLine) {
+	stdout.lines(muted(line.Container) + columnGap + printableLines(line.Text))
 }
 
 func runCatalogStop(ctx context.Context, args []string, getenv func(string) string, stdout, stderr *terminal) error {
