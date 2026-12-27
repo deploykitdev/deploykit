@@ -47,7 +47,7 @@ export function AppLogo({
   if (!logo) {
     return (
       <span aria-hidden className={cx(tile, s.letters, "font-semibold tracking-[-0.02em] text-fg")}>
-        {name[0].toUpperCase() + name[1].toLowerCase()}
+        {name.charAt(0).toUpperCase() + name.charAt(1).toLowerCase()}
       </span>
     );
   }

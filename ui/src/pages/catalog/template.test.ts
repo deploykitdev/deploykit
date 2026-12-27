@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TemplateSummary } from "../../api.ts";
-import { asked, catalogSearch, lastingStandings, licenseName, matchesSearch } from "./template.ts";
+import { asked, catalogSearch, databaseTitles, lastingStandings, licenseName, matchesSearch } from "./template.ts";
 
 const template: TemplateSummary = {
   slug: "plausible",
@@ -19,6 +19,12 @@ const template: TemplateSummary = {
 
 test("lastingStandings leaves out services that run once and counts needed databases", () => {
   assert.deepEqual(lastingStandings(template), ["public", "database", "internal", "database"]);
+});
+
+test("databaseTitles names each database once, needed ones first", () => {
+  assert.deepEqual(databaseTitles(template), ["PostgreSQL", "ClickHouse", "Redis"]);
+  assert.deepEqual(databaseTitles({ ...template, needs: [{ name: "db", engine: "postgres", version: "16" }], services: [{ name: "pg", kind: "postgres" }] }), ["PostgreSQL"]);
+  assert.deepEqual(databaseTitles({ ...template, needs: undefined, services: [{ name: "web" }] }), []);
 });
 
 test("catalogSearch keeps the category and the search together", () => {

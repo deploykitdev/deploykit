@@ -1,6 +1,6 @@
 import { useParams } from "react-router";
 import type { ShellHeader } from "../pages/Shell";
-import { apps, servers } from "./data";
+import { plausible, servers, supabase } from "./data";
 import { organizationPaths, type Paths } from "./paths";
 
 export type { Paths };
@@ -31,7 +31,7 @@ export function appHeader(paths: Paths, app: { slug: string; name: string; servi
     .map(([label, path]) => ({ label, to: base + path }));
   return {
     scope: { name: app.name, to: base },
-    sites: apps.map((a) => ({ name: a.name, to: paths.app(a.slug) })),
+    sites: [plausible, supabase].map((a) => ({ name: a.name, to: paths.app(a.slug) })),
     servers: servers.map((s) => ({ name: s.name, to: paths.servers })),
     tabs,
     tabsLabel: "App",

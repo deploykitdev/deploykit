@@ -64,9 +64,9 @@ export function Cell({ align = "left", className, ...props }: ComponentProps<"td
  */
 export function RowTitle({ title, meta, folded, mono, className }: { title: ReactNode; meta?: ReactNode[]; folded?: ReactNode[]; mono?: boolean; className?: string }) {
   const line = (facts: ReactNode[], when?: string) => (
-    <p className={cx("mt-0.5 flex min-w-0 items-center gap-3 truncate text-xs text-muted", when)}>
+    <p className={cx("-m-1 -mt-0.5 flex min-w-0 items-center gap-3 truncate p-1 text-xs text-muted", when)}>
       {facts.map((fact, i) => (
-        <span key={i} className="shrink-0 last:shrink last:truncate">
+        <span key={i} className="-m-1 shrink-0 p-1 last:shrink last:truncate">
           {fact}
         </span>
       ))}
@@ -76,7 +76,7 @@ export function RowTitle({ title, meta, folded, mono, className }: { title: Reac
   const hasFolded = folded && folded.length > 0;
   return (
     <div className={cx("min-w-0", className)}>
-      <p className={cx("truncate text-sm font-medium", mono && "font-mono")}>{title}</p>
+      <p className={cx("-m-1 truncate p-1 text-sm font-medium", mono && "font-mono")}>{title}</p>
       {hasMeta && line(meta, hasFolded ? "max-sm:hidden" : undefined)}
       {hasFolded && line(folded, "sm:hidden")}
     </div>

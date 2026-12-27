@@ -9,9 +9,7 @@ export function organizationPaths(base: string) {
     apps: `${base}/apps`,
     newApp: `${base}/apps/new`,
     catalog: `${base}/catalog`,
-    install: `${base}/catalog/plausible/install`,
     app: (slug: string) => `${base}/apps/${slug}`,
-    installing: `${base}/apps/stats`,
     update: `${base}/apps/analytics/deployments/2.2.0`,
     service: `${base}/apps/analytics/services/plausible_events_db`,
   };
@@ -23,16 +21,13 @@ export const routePaths = organizationPaths("");
 
 export const mockPages = {
   overview: routePaths.overview,
-  "apps-list": routePaths.apps,
   "apps-new": routePaths.newApp,
-  "apps-install": routePaths.install,
-  "apps-installing": routePaths.installing,
-  "app-single": routePaths.app("status"),
   "app-stack": routePaths.app("analytics"),
   "app-large": routePaths.app("backend"),
   "service-detail": routePaths.service,
   "app-update": routePaths.update,
-  "not-drawn": `${routePaths.app(":slug")}/*`,
+  "app-stack-not-drawn": `${routePaths.app("analytics")}/*`,
+  "app-large-not-drawn": `${routePaths.app("backend")}/*`,
 };
 
 export type MockPage = keyof typeof mockPages;

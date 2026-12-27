@@ -97,7 +97,7 @@ export const plausible: App = {
   ],
 };
 
-export const uptimeKuma: App = {
+const uptimeKuma: App = {
   slug: "status",
   name: "Uptime Kuma",
   source: { kind: "catalog", template: "uptime-kuma", version: "1.23.16" },

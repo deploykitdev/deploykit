@@ -6,6 +6,7 @@
 export const limits = {
   accessTokenNameMax: 100, // characters
   accessTokensMax: 50, // tokens
+  appNameMax: 100, // characters
   avatarMaxMegabytes: 5, // MB
   connectionNameMax: 100, // characters
   deviceLoginTokenDays: 90, // days

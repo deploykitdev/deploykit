@@ -71,7 +71,7 @@ export function Dialog({
     if (inPlace) return false;
     const el = popup.current;
     // data-dialog-field marks a field that is no form control, such as a picture to crop.
-    const field = el?.querySelector<HTMLElement>("input:not([disabled]):not([hidden]), textarea:not([disabled]), select:not([disabled]), [data-dialog-field]");
+    const field = el?.querySelector<HTMLElement>("input:not([type=checkbox]):not([disabled]):not([hidden]), textarea:not([disabled]), select:not([disabled]), [data-dialog-field]");
     return field ?? el?.querySelector<HTMLElement>(destructive ? "[data-dialog-cancel]" : "[data-dialog-action]") ?? true;
   }
 

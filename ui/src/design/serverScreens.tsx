@@ -7,6 +7,7 @@ import { ServersView } from "../pages/servers/Servers";
 import type { UpdatesRun } from "../pages/servers/useUpkeep";
 import type { Usage } from "../pages/servers/useUsage";
 import { ShellView } from "../pages/Shell";
+import { drawnApp } from "./appListScreens";
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const org = screenOrganization.id;
@@ -238,6 +239,15 @@ Reading package lists...
 12 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
 `;
 
+const appsOn = (s: Server) => ({
+  apps: [
+    drawnApp("Uptime Kuma", "uptime-kuma", s.id, 3001, 30 * 1440, {}),
+    drawnApp("Site statistics", "plausible", s.id, 8000, 11 * 1440, { phase: "degraded", problem: { code: "unhealthy", message: "plausible is running, but its health check fails." } }),
+    drawnApp("Umami", "umami", s.id, 3003, 1, { phase: "pulling", containers: [] }),
+  ],
+  templates: [],
+});
+
 const unreachable = new ApiError(0, "Can't reach deploykit. Check your connection and try again.");
 
 const release = { url: "https://deploykit.example.com", version: "0.5.0" };
@@ -264,7 +274,7 @@ export function serverScreens(user: User): Record<string, { page: ReactNode; val
   );
   const list = (props: Partial<Parameters<typeof ServersView>[0]> = {}) =>
     shell(<ServersView organizationId={org} role="owner" servers={servers} connections={[hetzner]} providers={providers} agentUrl="" {...props} />);
-  const page = (props: Partial<Parameters<typeof ServerView>[0]>) => shell(<ServerView organizationId={org} role="owner" connection={hetzner} providers={providers} release={release} servers={servers} {...props} />);
+  const page = (props: Partial<Parameters<typeof ServerView>[0]>) => shell(<ServerView organizationId={org} role="owner" connection={hetzner} providers={providers} release={release} servers={servers} apps={props.server && appsOn(props.server)} {...props} />);
   const fresh = (props: Partial<Parameters<typeof NewServerView>[0]>) =>
     shell(<NewServerView organizationId={org} role="owner" connections={[hetzner]} providers={providers} servers={servers} options={options} release={release} {...props} />);
   return {
@@ -299,7 +309,7 @@ export function serverScreens(user: User): Record<string, { page: ReactNode; val
     "server-upkeep-turning-off": { page: page({ place: "upkeep", server: { ...web1, securityUpdates: false }, upkeep: { report: quietUpkeep } }) },
     "server-upkeep-before-baseline": { page: page({ place: "upkeep", server: { ...web1, baseline: [] }, upkeep: { report: upkeep } }) },
     "server-joined": {
-      page: page({ server: { ...edge1, status: "ready", connected: true, via: "direct", agentVersion: "0.5.0", connectedAt: ago(0.2), baseline: settingUp }, connection: undefined, joined: true }),
+      page: page({ server: { ...edge1, status: "ready", connected: true, via: "direct", agentVersion: "0.5.0", connectedAt: ago(0.2), baseline: settingUp }, connection: undefined, joined: true, apps: { apps: [], templates: [] } }),
     },
     "server-ready": { page: page({ server: web1, agent: { info }, usage, upkeep: { report: upkeep } }) },
     "server-network": { page: page({ server: { ...web1, networkAddress: "10.93.0.1", network: joinedTo([web4, "connected"], [db1, "unreachable"], [web2, "connecting"]) }, agent: { info }, usage, upkeep: { report: quietUpkeep } }) },
@@ -344,6 +354,8 @@ export function serverScreens(user: User): Record<string, { page: ReactNode; val
     "server-agent-disconnected": { page: page({ place: "agent", server: db1, connection: undefined }) },
     "server-disconnected": { page: page({ server: db1, connection: undefined, usage: stoppedUsage }) },
     "server-usage-loading": { page: page({ server: web1, agent: { info } }) },
+    "server-apps-loading": { page: page({ server: web1, agent: { info }, usage, apps: {} }) },
+    "server-apps-error": { page: page({ server: web1, agent: { info }, usage, apps: { error: unreachable } }) },
     "server-usage-none": { page: page({ server: db1, connection: undefined, usage: { readings: [], period: "week", updating: false } }) },
     "server-usage-paused": { page: page({ server: web1, agent: { info }, usage: { ...usage, updating: false, error: unreachable, retry: { retryIn: 5, downFor: 8, retryNow: () => {} } } }) },
     "server-usage-stopped": { page: page({ server: web1, agent: { info }, usage: { ...usage, updating: false, error: unreachable, retry: { retryIn: 20, downFor: 75, retryNow: () => {} } } }) },

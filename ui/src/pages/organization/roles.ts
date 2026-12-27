@@ -21,6 +21,10 @@ export function canChangeServers(role: Role) {
   return atLeast(role, "admin");
 }
 
+export function canRemoveApps(role: Role) {
+  return atLeast(role, "admin");
+}
+
 export function canChangeMember(actor: Pick<Member, "role">, target: Pick<Member, "role">, to: Role) {
   if (!atLeast(actor.role, "admin")) return false;
   const touchesOwner = target.role === "owner" || to === "owner";

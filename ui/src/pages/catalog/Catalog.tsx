@@ -11,12 +11,11 @@ import { SearchIcon } from "../../components/icons";
 import { Input } from "../../components/Input";
 import { PageHeader } from "../../components/PageHeader";
 import { SectionNav } from "../../components/SectionNav";
-import { MarkLegend, ServiceMarks } from "../../components/ServiceMark";
 import { SkeletonGroup, SkeletonText } from "../../components/Skeleton";
-import { t } from "../../lang";
+import { locale, t } from "../../lang";
 import { useOrganization } from "../organization/OrganizationLayout";
 import { size, written } from "../servers/usage";
-import { catalogSearch, lastingStandings, licenseName, matchesSearch, servicesText } from "./template";
+import { catalogSearch, databaseTitles, lastingStandings, matchesSearch, servicesText } from "./template";
 
 const tileClass = "flex w-full flex-col rounded-lg border border-line bg-surface shadow-e1";
 const gridClass = "grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 xl:grid-cols-3";
@@ -54,17 +53,14 @@ export function CatalogView({ organizationId, catalog, loadError, onRetry, categ
         <div className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-6 lg:grid-cols-[192px_minmax(0,1fr)]">
           {catalog ? <Categories catalog={catalog} category={category} query={query} path={path} /> : <div />}
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <Input
-                icon={SearchIcon}
-                aria-label={t("Search the catalog")}
-                placeholder={t("Search apps")}
-                value={query}
-                onChange={(e) => onQuery?.(e.target.value)}
-                className="w-full sm:w-70"
-              />
-              <MarkLegend />
-            </div>
+            <Input
+              icon={SearchIcon}
+              aria-label={t("Search the catalog")}
+              placeholder={t("Search apps")}
+              value={query}
+              onChange={(e) => onQuery?.(e.target.value)}
+              className="w-full sm:w-70"
+            />
             <div className="mt-6">{catalog ? <Apps catalog={catalog} category={category} query={query} path={path} onClear={onClear} /> : <LoadingApps />}</div>
           </div>
         </div>
@@ -104,26 +100,21 @@ function Apps({ catalog, category, query, path, onClear }: { catalog: Catalog; c
 }
 
 function AppTile({ app, categoryTitle, to, search }: { app: TemplateSummary; categoryTitle: string; to: string; search: string }) {
-  const standings = lastingStandings(app);
+  const databases = databaseTitles(app);
   return (
     <RouterLink to={to} state={{ catalogSearch: search }} className={cx(tileClass, "focus-ring transition-[border-color,box-shadow] duration-100 ease-out hover:border-check hover:shadow-e2")}>
       <span className="flex items-start gap-3 px-4 pt-4">
         <AppLogo name={app.name} src={app.logoUrl} srcDark={app.logoDarkUrl} size="lg" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-semibold">{app.name}</span>
-          <span className="flex gap-3 text-xs text-muted">
-            <span className="shrink-0">{categoryTitle}</span>
-            <span className="truncate">{licenseName(app.license)}</span>
-          </span>
+          <span className="block truncate text-xs text-muted">{categoryTitle}</span>
         </span>
       </span>
       <span className="mt-3 line-clamp-2 min-h-10 px-4 text-ui text-muted">{app.tagline}</span>
       <span className="mt-4 flex items-center gap-3 border-t border-line px-4 py-3 text-xs text-muted">
-        <span className="flex items-center gap-2 whitespace-nowrap">
-          <ServiceMarks services={standings} />
-          {servicesText(standings.length)}
-        </span>
+        <span className="whitespace-nowrap">{servicesText(lastingStandings(app).length)}</span>
         <span className="whitespace-nowrap">{t("{size} memory", { size: written(size(app.recommendedMemory)) })}</span>
+        {databases.length > 0 && <span className="min-w-0 truncate">{new Intl.ListFormat(locale(), { type: "unit", style: "short" }).format(databases)}</span>}
       </span>
     </RouterLink>
   );

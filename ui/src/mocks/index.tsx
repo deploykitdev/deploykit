@@ -1,14 +1,10 @@
 import type { ReactNode } from "react";
-import { screenOrganization } from "./data";
+import { plausible, screenOrganization, supabase } from "./data";
 import { Mocked } from "../components/Mocked";
 import { ShellView } from "../pages/Shell";
-import { InstallPage } from "./catalog/Install";
-import { InstallingPage } from "./catalog/Installing";
 import { NewAppPage } from "./catalog/New";
 import { people } from "./catalog/data";
 import { AppLarge } from "./manage/AppLarge";
-import { AppsList } from "./manage/AppsList";
-import { AppSingle } from "./manage/AppSingle";
 import { AppStack } from "./manage/AppStack";
 import { AppUpdate } from "./manage/AppUpdate";
 import { ServiceDetail } from "./manage/ServiceDetail";
@@ -23,16 +19,13 @@ import { SettingsIndex, SettingsLongPage, SettingsSection, SettingsSectionNav, S
 
 const pages: Record<MockPage, ReactNode> = {
   overview: <Home />,
-  "apps-list": <AppsList />,
   "apps-new": <NewAppPage />,
-  "apps-install": <InstallPage />,
-  "apps-installing": <InstallingPage />,
-  "app-single": <AppSingle />,
   "app-stack": <AppStack />,
   "app-large": <AppLarge />,
   "service-detail": <ServiceDetail />,
   "app-update": <AppUpdate />,
-  "not-drawn": <NotDrawn />,
+  "app-stack-not-drawn": <NotDrawn app={plausible} />,
+  "app-large-not-drawn": <NotDrawn app={supabase} />,
 };
 
 const overviews: { name: string; page: ReactNode }[] = [
@@ -69,7 +62,7 @@ export function MockedSettings({ section }: { section: MockSettings }) {
   );
 }
 
-const drawn = (Object.keys(pages) as MockPage[]).filter((name) => name !== "not-drawn");
+const drawn = (Object.keys(pages) as MockPage[]).filter((name) => !name.endsWith("-not-drawn"));
 
 export function appScreens(): Record<string, { page: ReactNode }> {
   const user = { id: "usr_01m9v8b92xe71atb8rm422yxhq", ...people.marta, avatarUrl: "", createdAt: "", updatedAt: "" };
