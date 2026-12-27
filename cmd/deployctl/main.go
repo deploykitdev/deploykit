@@ -24,7 +24,7 @@ type command struct{ name, arguments, about string }
 var catalogCommands = []command{
 	{"catalog check", "[app...]", "Check apps against the catalog's format"},
 	{"catalog run", "<app>", "Try an app on this computer"},
-	{"catalog logs", "<app>", "Follow the logs of an app you are trying"},
+	{"catalog logs", "<app>", "Show the logs of an app you are trying"},
 	{"catalog stop", "<app>", "Delete an app you tried, and its data"},
 }
 
