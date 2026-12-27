@@ -64,7 +64,7 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	if err != nil {
 		return err
 	}
-	privateNetwork := fs.Bool("private-network", privateNetworkDefault, "join each organization's servers with WireGuard tunnels, over UDP port "+strconv.Itoa(deploykit.NetworkPort)+"; turning it off takes the tunnels down")
+	privateNetwork := fs.Bool("private-network", privateNetworkDefault, "join each organization's servers with WireGuard tunnels, over UDP port "+strconv.Itoa(deploykit.NetworkPort)+", or one from 52000 up for each further server behind the same router; turning it off takes the tunnels down")
 	networkObserver := fs.String("network-observer", envOr(getenv, "DEPLOYKIT_NETWORK_OBSERVER", ":"+strconv.Itoa(deploykit.ObserverPort)), "`[host]:port` where servers reach deploykit over UDP, to learn the addresses their routers give them; without a host it is the one their agents dial, and \"none\" turns it off")
 	catalogURL := fs.String("catalog-url", envOr(getenv, "DEPLOYKIT_CATALOG_URL", catalog.DefaultURL), "`URL` of the app catalog, as a zip archive of its repository")
 	if err := fs.Parse(args); err != nil {

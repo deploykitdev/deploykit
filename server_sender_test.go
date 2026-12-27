@@ -517,7 +517,7 @@ func TestServerSender_RecordSighting(t *testing.T) {
 				org, otherOrg := newOrgID(), newOrgID()
 				home, other, stranger := newServerID(), newServerID(), newServerID()
 				s := &sightings{}
-				var told atomic.Int64
+				var told, toldItself atomic.Int64
 				s.ServerSender = deploykit.NewServerSender(&mock.AgentService{
 					AppsFn: func(_ deploykit.OrganizationID, id deploykit.ServerID) deploykit.AppRunner {
 						return &mock.AppRunner{ApplyFn: func(context.Context, *deploykit.ServerSpec) error {
@@ -526,6 +526,9 @@ func TestServerSender_RecordSighting(t *testing.T) {
 							}
 							if id == other {
 								told.Add(1)
+							}
+							if id == home {
+								toldItself.Add(1)
 							}
 							return nil
 						}}
@@ -575,8 +578,10 @@ func TestServerSender_RecordSighting(t *testing.T) {
 					disconnect()
 					synctest.Wait()
 					session, disconnect = context.WithCancel(t.Context())
+					before := toldItself.Load()
 					go s.ServeSession(session, org, home)
 					synctest.Wait()
+					toldItself.Store(before)
 				}
 				s.restart()
 				go s.ServeSession(t.Context(), org, other)
@@ -590,6 +595,9 @@ func TestServerSender_RecordSighting(t *testing.T) {
 				}
 				if n := told.Load(); n != int64(len(tt.want)) {
 					t.Errorf("told the organization's other server %d times, want %d, and nobody else's", n, len(tt.want))
+				}
+				if n := toldItself.Load(); n != int64(len(tt.want)) {
+					t.Errorf("told the server itself %d times, want %d, since it may need a port of its own", n, len(tt.want))
 				}
 			})
 		})

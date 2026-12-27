@@ -27,3 +27,5 @@ func (*Tunnel) DeleteTunnel(context.Context) error { return nil }
 func (*Tunnel) FindTunnelPeers(context.Context) ([]deploykit.TunnelPeer, error) { return nil, nil }
 
 func (*Tunnel) FindLocalAddresses(context.Context) ([]netip.Addr, error) { return nil, nil }
+
+func (*Tunnel) AskPeers(context.Context, netip.Addr, []netip.Addr) []netip.Addr { return nil }

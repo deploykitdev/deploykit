@@ -3,6 +3,7 @@ package wireguard
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -17,7 +18,7 @@ var firewallRules = strings.NewReplacer("IFACE", deploykit.NetworkInterface, "RA
   }
   chain only_replies_and_pings {
     ct direction reply ct state established,related accept
-    icmp type echo-request limit rate 10/second accept
+    icmp type echo-request fib daddr type local limit rate 10/second accept
     drop
   }
   chain from_containers_and_neighbours {
@@ -37,18 +38,25 @@ var firewallRules = strings.NewReplacer("IFACE", deploykit.NetworkInterface, "RA
 
 const firewallTable = "table inet " + deploykit.NetworkInterface
 
+var errFirewallUnknown = errors.New("the rules can't be read")
+
 func (t *Tunnel) setFirewall(ctx context.Context) error {
-	loaded, err := nft(ctx, "", "list", "table", "inet", deploykit.NetworkInterface)
-	if err == nil && t.firewall != nil && bytes.Equal(loaded, t.firewall) {
+	loaded, listErr := nft(ctx, "", "list", "table", "inet", deploykit.NetworkInterface)
+	if listErr == nil && t.firewall != nil && bytes.Equal(loaded, t.firewall) {
 		return nil
 	}
 	if _, err := nft(ctx, firewallTable+"\ndelete "+firewallTable+"\n"+firewallTable+" {"+firewallRules+"}\n", "-f", "-"); err != nil {
+		if listErr != nil && !isNoTable(listErr) {
+			err = errors.Join(err, errFirewallUnknown)
+		}
 		return noFirewall(err)
 	}
-	if t.firewall, err = nft(ctx, "", "list", "table", "inet", deploykit.NetworkInterface); err != nil {
-		return noFirewall(err)
-	}
+	t.firewall, _ = nft(ctx, "", "list", "table", "inet", deploykit.NetworkInterface)
 	return nil
+}
+
+func isNoTable(err error) bool {
+	return strings.Contains(err.Error(), "Error: No such file or directory")
 }
 
 func noFirewall(err error) error {

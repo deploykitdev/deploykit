@@ -1,9 +1,12 @@
 package deploykit
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdh"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +22,8 @@ const (
 	NetworkInterface = "deploykit0"
 	NetworkPort      = 51830
 	ObserverPort     = 51831
+
+	firstPortOfItsOwn = 52000
 )
 
 const (
@@ -31,6 +36,8 @@ var (
 	PrivateRange = netip.MustParsePrefix("10.93.0.0/16")
 
 	serverAddresses = netip.MustParsePrefix("10.93.0.0/20")
+
+	carrierRange = netip.MustParsePrefix("100.64.0.0/10")
 )
 
 func NextServerAddress(taken []netip.Addr) (netip.Addr, error) {
@@ -48,6 +55,7 @@ func NextServerAddress(taken []netip.Addr) (netip.Addr, error) {
 
 type NetworkSpec struct {
 	Address  netip.Addr       `json:"address"`
+	Port     uint16           `json:"port"`
 	Peers    []NetworkPeer    `json:"peers,omitempty"`
 	Observer *NetworkObserver `json:"observer,omitempty"`
 }
@@ -80,7 +88,7 @@ type NetworkPeer struct {
 }
 
 func NewNetworkSpec(server *Server, others []*Server, observer *NetworkObserver) *NetworkSpec {
-	spec := &NetworkSpec{Address: server.NetworkAddress, Observer: observer}
+	spec := &NetworkSpec{Address: server.NetworkAddress, Port: portOf(server, others), Observer: observer}
 	for _, x := range others {
 		if x.ID == server.ID || x.Network == nil || x.Network.Key == "" || x.Status == ServerDeleting {
 			continue
@@ -99,30 +107,73 @@ func NewNetworkSpec(server *Server, others []*Server, observer *NetworkObserver)
 	return spec
 }
 
+func portOf(server *Server, others []*Server) uint16 {
+	portOfItsOwn := firstPortOfItsOwn + binary.BigEndian.Uint16(server.NetworkAddress.AsSlice()[2:])
+	alreadyMoved := server.Network != nil && server.Network.Port == portOfItsOwn
+	if alreadyMoved {
+		return portOfItsOwn
+	}
+	for _, x := range others {
+		isOlder := bytes.Compare(x.ID[:], server.ID[:]) < 0
+		if isOlder && shareARouter(server, x, others) {
+			return portOfItsOwn
+		}
+	}
+	return NetworkPort
+}
+
+func shareARouter(a, b *Server, others []*Server) bool {
+	seenA, seenB := a.NetworkSighting.Addr(), b.NetworkSighting.Addr()
+	if isPublicIPv4(seenA) || isPublicIPv4(seenB) {
+		return seenA == seenB
+	}
+	reportedB := reportedAt(b, others)
+	return slices.ContainsFunc(reportedAt(a, others), func(at netip.AddrPort) bool {
+		return slices.ContainsFunc(reportedB, func(bt netip.AddrPort) bool { return at.Addr() == bt.Addr() })
+	})
+}
+
+func isPublicIPv4(a netip.Addr) bool {
+	return a.Is4() && a.IsGlobalUnicast() && !a.IsPrivate() && !carrierRange.Contains(a)
+}
+
+func reportedAt(server *Server, others []*Server) []netip.AddrPort {
+	var now, before []netip.AddrPort
+	for _, x := range others {
+		if x.Network == nil || x.ID == server.ID {
+			continue
+		}
+		i := slices.IndexFunc(x.Network.Peers, func(p PeerReport) bool { return p.ServerID == server.ID && p.Endpoint.IsValid() })
+		if i < 0 {
+			continue
+		}
+		if x.ConnectedAt.IsZero() {
+			before = append(before, x.Network.Peers[i].Endpoint)
+		} else {
+			now = append(now, x.Network.Peers[i].Endpoint)
+		}
+	}
+	return append(now, before...)
+}
+
 func endpointsOf(server *Server, others []*Server) []netip.AddrPort {
 	var endpoints []netip.AddrPort
 	add := func(e netip.AddrPort, most int) {
-		if e.IsValid() && !slices.Contains(endpoints, e) && len(endpoints) < most {
+		if !slices.Contains(endpoints, e) && len(endpoints) < most {
 			endpoints = append(endpoints, e)
 		}
 	}
 	for _, a := range []netip.Addr{server.IPv4, server.IPv6} {
 		if a.IsValid() {
-			add(netip.AddrPortFrom(a, NetworkPort), MaxNetworkEndpoints)
+			add(netip.AddrPortFrom(a, cmp.Or(server.Network.Port, NetworkPort)), MaxNetworkEndpoints)
 		}
 	}
 	public := len(endpoints)
-	add(server.NetworkSighting, public+maxObservedEndpoints)
-	for _, x := range others {
-		if x.Network == nil || x.ID == server.ID {
-			continue
-		}
-		for _, p := range x.Network.Peers {
-			if p.ServerID == server.ID {
-				add(p.Endpoint, public+maxObservedEndpoints)
-				break
-			}
-		}
+	if server.NetworkSighting.IsValid() {
+		add(server.NetworkSighting, public+maxObservedEndpoints)
+	}
+	for _, e := range reportedAt(server, others) {
+		add(e, public+maxObservedEndpoints)
 	}
 	for _, e := range server.Network.Endpoints {
 		add(e, MaxNetworkEndpoints)
@@ -131,6 +182,9 @@ func endpointsOf(server *Server, others []*Server) []netip.AddrPort {
 }
 
 func (s *NetworkSpec) Validate() error {
+	if s.Port == 0 {
+		return errors.New("network spec: no port")
+	}
 	if !PrivateRange.Contains(s.Address) {
 		return fmt.Errorf("network spec: address %s is outside %s", s.Address, PrivateRange)
 	}
@@ -179,6 +233,7 @@ func (s NetworkSecret) Key() (NetworkKey, error) {
 
 type NetworkReport struct {
 	Key       NetworkKey       `json:"key"`
+	Port      uint16           `json:"port,omitempty"`
 	Endpoints []netip.AddrPort `json:"endpoints,omitempty"`
 
 	Problem NetworkProblem `json:"problem,omitempty"`
@@ -214,7 +269,7 @@ func (r *NetworkReport) TellsOthersTheSameAs(last *NetworkReport) bool {
 		}
 		return heard
 	}
-	if last == nil || r.Key != last.Key || !slices.Equal(r.Endpoints, last.Endpoints) {
+	if last == nil || r.Key != last.Key || r.Port != last.Port || !slices.Equal(r.Endpoints, last.Endpoints) {
 		return false
 	}
 	before := heardFrom(last)
@@ -248,14 +303,14 @@ const (
 	NetworkNotSet       NetworkProblem = "not_set"
 )
 
-func (p NetworkProblem) Message() (Text, Params) {
-	switch p {
+func (r *NetworkReport) ProblemMessage() (Text, Params) {
+	switch r.Problem {
 	case NetworkNoWireGuard:
 		return "The server's kernel has no WireGuard, which joins it to your other servers.", nil
 	case NetworkNoFirewall:
 		return "The server can't protect the private network, because nftables is missing or refuses its rules.", nil
 	case NetworkPortTaken:
-		return "Another program on the server uses UDP port {port}, which the private network needs.", Params{"port": NetworkPort}
+		return "Another program on the server uses UDP port {port}, which the private network needs.", Params{"port": int(cmp.Or(r.Port, NetworkPort))}
 	case NetworkAddressTaken:
 		return "The server is already connected to another network that uses the addresses {range}.", Params{"range": Verbatim(PrivateRange.String())}
 	}
@@ -284,12 +339,15 @@ type Tunnel interface {
 
 	FindTunnelPeers(ctx context.Context) ([]TunnelPeer, error)
 
+	AskPeers(ctx context.Context, from netip.Addr, peers []netip.Addr) (asked []netip.Addr)
+
 	FindLocalAddresses(ctx context.Context) ([]netip.Addr, error)
 }
 
 type TunnelConfig struct {
 	Secret   NetworkSecret
 	Address  netip.Addr
+	Port     uint16
 	Peers    []TunnelPeerConfig
 	Observer *NetworkObserver
 }
@@ -298,12 +356,14 @@ type TunnelPeerConfig struct {
 	Key     NetworkKey
 	Address netip.Addr
 	TryAt   netip.AddrPort
+	Renew   bool
 }
 
 type TunnelPeer struct {
 	Key           NetworkKey
 	Endpoint      netip.AddrPort
 	LastHandshake time.Time
+	Received      int64
 }
 
 type NetworkStore interface {

@@ -52,7 +52,7 @@ func TestNewNetworkSpec(t *testing.T) {
 	deleting.Status = deploykit.ServerDeleting
 
 	got := deploykit.NewNetworkSpec(a, []*deploykit.Server{a, b, c, notReported, deleting}, nil)
-	want := &deploykit.NetworkSpec{Address: a.NetworkAddress, Peers: []deploykit.NetworkPeer{
+	want := &deploykit.NetworkSpec{Address: a.NetworkAddress, Port: deploykit.NetworkPort, Peers: []deploykit.NetworkPeer{
 		{ServerID: b.ID, Address: b.NetworkAddress, Key: b.Network.Key, Endpoints: endpointsAt(publicB, observedB, privateB)},
 		{ServerID: c.ID, Address: c.NetworkAddress, Key: c.Network.Key},
 	}}
@@ -79,7 +79,7 @@ func TestNewNetworkSpec_KeepsItsOwnEndpointsHoweverManyServersSeeItElsewhere(t *
 		seenAt := netip.AddrPortFrom(netip.MustParseAddr("203.0.113.9"), uint16(40000+i))
 		servers = append(servers, &deploykit.Server{ID: deploykit.ServerID{byte(10 + i)}, Network: &deploykit.NetworkReport{Peers: []deploykit.PeerReport{{ServerID: home.ID, Endpoint: seenAt}}}})
 	}
-	got := deploykit.NewNetworkSpec(&deploykit.Server{ID: deploykit.ServerID{2}}, servers, nil).Peers[0].Endpoints
+	got := deploykit.NewNetworkSpec(&deploykit.Server{ID: deploykit.ServerID{2}, NetworkAddress: serverAddress(2)}, servers, nil).Peers[0].Endpoints
 	want := endpointsAt(publicB, "203.0.113.9:40000", "203.0.113.9:40001", "203.0.113.9:40002", privateB)
 	if !slices.Equal(got, want) {
 		t.Errorf("endpoints=%v, want %v", got, want)
@@ -94,7 +94,7 @@ func TestNewNetworkSpec_TriesWhereDeploykitSeesAServerFirstAmongWhatWasSeen(t *t
 		seenAt := netip.AddrPortFrom(netip.MustParseAddr("203.0.113.9"), uint16(40000+i))
 		servers = append(servers, &deploykit.Server{ID: deploykit.ServerID{byte(10 + i)}, Network: &deploykit.NetworkReport{Peers: []deploykit.PeerReport{{ServerID: home.ID, Endpoint: seenAt}}}})
 	}
-	got := deploykit.NewNetworkSpec(&deploykit.Server{ID: deploykit.ServerID{2}}, servers, nil).Peers[0].Endpoints
+	got := deploykit.NewNetworkSpec(&deploykit.Server{ID: deploykit.ServerID{2}, NetworkAddress: serverAddress(2)}, servers, nil).Peers[0].Endpoints
 	if want := endpointsAt(publicB, observedB, "203.0.113.9:40000", "203.0.113.9:40001", privateB); !slices.Equal(got, want) {
 		t.Errorf("endpoints=%v, want %v", got, want)
 	}
@@ -141,9 +141,113 @@ func TestNewNetworkSpec_BelievesEachServerOnceAboutWhereAnotherIs(t *testing.T) 
 		return &deploykit.Server{ID: deploykit.ServerID{by}, Network: report}
 	}
 	liar, honest := seen(10, "203.0.113.1:9", "203.0.113.2:9", "203.0.113.3:9"), seen(11, "198.51.100.7:40001")
-	got := deploykit.NewNetworkSpec(&deploykit.Server{ID: deploykit.ServerID{2}}, []*deploykit.Server{home, liar, honest}, nil).Peers[0].Endpoints
+	got := deploykit.NewNetworkSpec(&deploykit.Server{ID: deploykit.ServerID{2}, NetworkAddress: serverAddress(2)}, []*deploykit.Server{home, liar, honest}, nil).Peers[0].Endpoints
 	if want := endpointsAt("203.0.113.1:9", "198.51.100.7:40001", privateB); !slices.Equal(got, want) {
 		t.Errorf("endpoints=%v, want %v", got, want)
+	}
+}
+
+func TestNewNetworkSpec_BelievesConnectedServersFirstAboutWhereAnotherIs(t *testing.T) {
+	t.Parallel()
+	home := &deploykit.Server{ID: deploykit.ServerID{1}, Network: &deploykit.NetworkReport{Key: newNetworkKey(t)}}
+	servers := []*deploykit.Server{home}
+	seen := func(by byte, at string, connectedAt time.Time) {
+		peers := []deploykit.PeerReport{{ServerID: home.ID, Endpoint: netip.MustParseAddrPort(at)}}
+		servers = append(servers, &deploykit.Server{ID: deploykit.ServerID{by}, ConnectedAt: connectedAt, Network: &deploykit.NetworkReport{Peers: peers}})
+	}
+	for i := range byte(3) {
+		seen(10+i, fmt.Sprintf("203.0.113.9:%d", 40000+int(i)), time.Time{})
+	}
+	seen(20, observedB, time.Now())
+	got := deploykit.NewNetworkSpec(&deploykit.Server{ID: deploykit.ServerID{2}, NetworkAddress: serverAddress(2)}, servers, nil).Peers[0].Endpoints
+	if want := endpointsAt(observedB, "203.0.113.9:40000", "203.0.113.9:40001"); !slices.Equal(got, want) {
+		t.Errorf("endpoints=%v, want %v", got, want)
+	}
+}
+
+func TestNewNetworkSpec_GivesServersBehindOneRouterAPortEach(t *testing.T) {
+	t.Parallel()
+	const router, otherRouter = "198.51.100.7:51830", "198.51.100.8:51830"
+	server := func(n int, own string, seenAt string) *deploykit.Server {
+		s := &deploykit.Server{ID: deploykit.ServerID{byte(n)}, NetworkAddress: serverAddress(n), Network: &deploykit.NetworkReport{Key: newNetworkKey(t), Endpoints: endpointsAt(own)}}
+		if seenAt != "" {
+			s.NetworkSighting = netip.MustParseAddrPort(seenAt)
+		}
+		return s
+	}
+	const usual, second = deploykit.NetworkPort, 52002
+	for name, tt := range map[string]struct {
+		servers []*deploykit.Server
+		want    [2]uint16
+	}{
+		"BehindOneRouter":         {[]*deploykit.Server{server(1, "10.0.0.1:51830", router), server(2, "10.0.0.2:51830", router)}, [2]uint16{usual, second}},
+		"OlderWithALaterAddress":  {[]*deploykit.Server{at(9, server(1, "10.0.0.1:51830", router)), server(2, "10.0.0.2:51830", router)}, [2]uint16{usual, second}},
+		"RouterGivesOtherPorts":   {[]*deploykit.Server{server(1, "10.0.0.1:51830", router), server(2, "10.0.0.2:51830", "198.51.100.7:40001")}, [2]uint16{usual, second}},
+		"BehindTwoRouters":        {[]*deploykit.Server{server(1, "10.0.0.1:51830", router), server(2, "10.0.0.2:51830", otherRouter)}, [2]uint16{usual, usual}},
+		"NotSeen":                 {[]*deploykit.Server{server(1, "10.0.0.1:51830", ""), server(2, "10.0.0.2:51830", "")}, [2]uint16{usual, usual}},
+		"OnTheRouterItself":       {[]*deploykit.Server{server(1, "10.0.0.1:51830", router), server(2, router, router)}, [2]uint16{usual, second}},
+		"OtherIsTheRouter":        {[]*deploykit.Server{server(1, router, router), server(2, "10.0.0.2:51830", router)}, [2]uint16{usual, second}},
+		"KeepsItOnceItHasIt":      {[]*deploykit.Server{server(1, "10.0.0.1:51830", router), movedTo(second, server(2, "10.0.0.2:52002", otherRouter))}, [2]uint16{usual, second}},
+		"ReportsSomeOtherPort":    {[]*deploykit.Server{server(1, "10.0.0.1:51830", router), movedTo(1024, server(2, "10.0.0.2:1024", otherRouter))}, [2]uint16{usual, usual}},
+		"SeenByAThirdServer":      {seenByAThird(server(1, "10.0.0.1:51830", ""), server(2, "10.0.0.2:51830", ""), "198.51.100.7:40001", "198.51.100.7:40002"), [2]uint16{usual, second}},
+		"SeenByEachOtherAtHome":   {seenByAThird(server(1, "10.0.0.1:51830", ""), server(2, "10.0.0.2:51830", ""), "10.0.0.1:51830", "10.0.0.2:51830"), [2]uint16{usual, usual}},
+		"AThirdServerLies":        {seenByAThird(server(1, "10.0.0.1:51830", router), server(2, "10.0.0.2:51830", otherRouter), "203.0.113.9:1", "203.0.113.9:2"), [2]uint16{usual, usual}},
+		"LiesAboutPublicServers":  {seenByAThird(server(1, router, router), server(2, otherRouter, otherRouter), "203.0.113.9:1", "203.0.113.9:2"), [2]uint16{usual, usual}},
+		"LiesThatAnUnseenIsHere":  {seenByAThird(server(1, "10.0.0.1:51830", ""), server(2, router, router), router, router), [2]uint16{usual, usual}},
+		"LiesAboutOneNotSeenYet":  {seenByAThird(server(1, router, router), server(2, otherRouter, ""), router, router), [2]uint16{usual, usual}},
+		"DeploykitSeesAllAtOne":   {[]*deploykit.Server{server(1, router, "172.17.0.1:40001"), server(2, otherRouter, "172.17.0.1:40002")}, [2]uint16{usual, usual}},
+		"DeploykitRunsOnOne":      {seenByAThird(server(1, "10.0.0.1:51830", "127.0.0.1:51830"), server(2, "10.0.0.2:51830", "10.0.0.2:51830"), router, "198.51.100.7:40002"), [2]uint16{usual, second}},
+		"NobodyHeardFromThem":     {seenByAThird(server(1, "10.0.0.1:51830", ""), server(2, "10.0.0.2:51830", ""), "", ""), [2]uint16{usual, usual}},
+		"DeploykitIsAtHomeToo":    {seenByAThird(server(1, "10.0.0.1:51830", "10.0.0.1:51830"), server(2, "10.0.0.2:51830", "10.0.0.2:51830"), router, "198.51.100.7:40002"), [2]uint16{usual, second}},
+		"DeploykitIsOnTailscale":  {seenByAThird(server(1, "10.0.0.1:51830", "100.64.0.1:51830"), server(2, "10.0.0.2:51830", "100.64.0.2:51830"), router, "198.51.100.7:40002"), [2]uint16{usual, second}},
+		"DeploykitSeesIPv6":       {seenByAThird(server(1, "[2001:db8::1]:51830", "[2001:db8::1]:51830"), server(2, "[2001:db8::2]:51830", "[2001:db8::2]:51830"), router, "198.51.100.7:40002"), [2]uint16{usual, second}},
+		"FirstHasNothingReported": {[]*deploykit.Server{{ID: deploykit.ServerID{1}, NetworkAddress: serverAddress(1)}, server(2, "10.0.0.2:51830", router)}, [2]uint16{usual, usual}},
+	} {
+		var got [2]uint16
+		for i := range got {
+			got[i] = deploykit.NewNetworkSpec(tt.servers[i], tt.servers, nil).Port
+		}
+		if got != tt.want {
+			t.Errorf("%s: ports=%v, want %v", name, got, tt.want)
+		}
+	}
+
+	moved := movedTo(second, server(2, "10.0.0.2:52002", ""))
+	moved.IPv4 = netip.MustParseAddr("198.51.100.7")
+	got := deploykit.NewNetworkSpec(server(1, "10.0.0.1:51830", ""), []*deploykit.Server{moved}, nil).Peers[0].Endpoints
+	if want := endpointsAt("198.51.100.7:52002", "10.0.0.2:52002"); !slices.Equal(got, want) {
+		t.Errorf("endpoints=%v, want %v", got, want)
+	}
+}
+
+func at(address int, s *deploykit.Server) *deploykit.Server {
+	s.NetworkAddress = serverAddress(address)
+	return s
+}
+
+func movedTo(port uint16, s *deploykit.Server) *deploykit.Server {
+	s.Network.Port = port
+	return s
+}
+
+func seenByAThird(a, b *deploykit.Server, aAt, bAt string) []*deploykit.Server {
+	third := &deploykit.Server{ID: deploykit.ServerID{3}, NetworkAddress: serverAddress(3), Network: &deploykit.NetworkReport{Peers: []deploykit.PeerReport{{ServerID: a.ID}, {ServerID: b.ID}}}}
+	if aAt != "" {
+		third.Network.Peers[0].Endpoint = netip.MustParseAddrPort(aAt)
+	}
+	if bAt != "" {
+		third.Network.Peers[1].Endpoint = netip.MustParseAddrPort(bAt)
+	}
+	return []*deploykit.Server{a, b, third}
+}
+
+func TestNetworkReport_ProblemMessage_NamesThePortInUse(t *testing.T) {
+	t.Parallel()
+	for port, want := range map[uint16]string{0: "51830", 51830: "51830", 52002: "52002"} {
+		text, params := (&deploykit.NetworkReport{Port: port, Problem: deploykit.NetworkPortTaken}).ProblemMessage()
+		if got := text.Format(params); !strings.Contains(got, "UDP port "+want+",") {
+			t.Errorf("%d: %q", port, got)
+		}
 	}
 }
 
@@ -157,22 +261,23 @@ func TestNetworkSpec_Validate(t *testing.T) {
 	}
 	for name, spec := range map[string]deploykit.NetworkSpec{
 		"NoAddress":          {},
-		"AddressOutside":     {Address: netip.MustParseAddr("192.168.1.1")},
-		"PeerOutside":        {Address: serverAddress(1), Peers: with(func(p *deploykit.NetworkPeer) { p.Address = netip.MustParseAddr("8.8.8.8") })},
-		"PeerWithOwnAddress": {Address: serverAddress(1), Peers: with(func(p *deploykit.NetworkPeer) { p.Address = serverAddress(1) })},
-		"SameAddressTwice":   {Address: serverAddress(1), Peers: with(func(p *deploykit.NetworkPeer) { p.Address = b.Address })},
-		"SameKeyTwice":       {Address: serverAddress(1), Peers: with(func(p *deploykit.NetworkPeer) { p.Key = b.Key })},
-		"NoKey":              {Address: serverAddress(1), Peers: with(func(p *deploykit.NetworkPeer) { p.Key = "" })},
-		"ObserverWithoutKey": {Address: serverAddress(1), Observer: &deploykit.NetworkObserver{Address: ":51831"}},
-		"ObserverIsAPeer":    {Address: serverAddress(1), Peers: with(func(*deploykit.NetworkPeer) {}), Observer: &deploykit.NetworkObserver{Key: b.Key, Address: ":51831"}},
-		"ObserverNowhere":    {Address: serverAddress(1), Observer: &deploykit.NetworkObserver{Key: newNetworkKey(t), Address: "deploykit.example.com"}},
-		"ShortKey":           {Address: serverAddress(1), Peers: with(func(p *deploykit.NetworkPeer) { p.Key = "c2hvcnQ=" })},
+		"AddressOutside":     {Address: netip.MustParseAddr("192.168.1.1"), Port: deploykit.NetworkPort},
+		"PeerOutside":        {Address: serverAddress(1), Port: deploykit.NetworkPort, Peers: with(func(p *deploykit.NetworkPeer) { p.Address = netip.MustParseAddr("8.8.8.8") })},
+		"PeerWithOwnAddress": {Address: serverAddress(1), Port: deploykit.NetworkPort, Peers: with(func(p *deploykit.NetworkPeer) { p.Address = serverAddress(1) })},
+		"SameAddressTwice":   {Address: serverAddress(1), Port: deploykit.NetworkPort, Peers: with(func(p *deploykit.NetworkPeer) { p.Address = b.Address })},
+		"SameKeyTwice":       {Address: serverAddress(1), Port: deploykit.NetworkPort, Peers: with(func(p *deploykit.NetworkPeer) { p.Key = b.Key })},
+		"NoKey":              {Address: serverAddress(1), Port: deploykit.NetworkPort, Peers: with(func(p *deploykit.NetworkPeer) { p.Key = "" })},
+		"ObserverWithoutKey": {Address: serverAddress(1), Port: deploykit.NetworkPort, Observer: &deploykit.NetworkObserver{Address: ":51831"}},
+		"ObserverIsAPeer":    {Address: serverAddress(1), Port: deploykit.NetworkPort, Peers: with(func(*deploykit.NetworkPeer) {}), Observer: &deploykit.NetworkObserver{Key: b.Key, Address: ":51831"}},
+		"ObserverNowhere":    {Address: serverAddress(1), Port: deploykit.NetworkPort, Observer: &deploykit.NetworkObserver{Key: newNetworkKey(t), Address: "deploykit.example.com"}},
+		"ShortKey":           {Address: serverAddress(1), Port: deploykit.NetworkPort, Peers: with(func(p *deploykit.NetworkPeer) { p.Key = "c2hvcnQ=" })},
+		"NoPort":             {Address: serverAddress(1)},
 	} {
 		if err := spec.Validate(); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	fine := deploykit.NetworkSpec{Address: serverAddress(1), Peers: with(func(*deploykit.NetworkPeer) {}), Observer: &deploykit.NetworkObserver{Key: newNetworkKey(t), Address: ":51831"}}
+	fine := deploykit.NetworkSpec{Address: serverAddress(1), Port: deploykit.NetworkPort, Peers: with(func(*deploykit.NetworkPeer) {}), Observer: &deploykit.NetworkObserver{Key: newNetworkKey(t), Address: ":51831"}}
 	if err := fine.Validate(); err != nil {
 		t.Error(err)
 	}
@@ -194,6 +299,7 @@ func TestNetworkReport_TellsOthersTheSameAs(t *testing.T) {
 		}, true},
 		{"Problem", func(r *deploykit.NetworkReport) { r.Problem = deploykit.NetworkNoFirewall }, true},
 		{"Key", func(r *deploykit.NetworkReport) { r.Key = "other" }, false},
+		{"Port", func(r *deploykit.NetworkReport) { r.Port = 52001 }, false},
 		{"OwnEndpoints", func(r *deploykit.NetworkReport) { r.Endpoints = endpointsAt(privateB) }, false},
 		{"ObservedEndpoint", func(r *deploykit.NetworkReport) { r.Peers[0].Endpoint = netip.MustParseAddrPort(publicB) }, false},
 		{"NewlyObserved", func(r *deploykit.NetworkReport) {
