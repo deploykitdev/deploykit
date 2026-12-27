@@ -35,10 +35,14 @@ const (
 var virtualLinks = []string{"bridge", "veth", "wireguard", "tuntap", "dummy", "vxlan", "ipip", "gre", "sit"}
 
 type Tunnel struct {
+	TrustRulesFor time.Duration
+
 	wg       *wgctrl.Client
 	firewall []byte
 	deleted  bool
 	observer lookup
+
+	unknownSince time.Time
 }
 
 type lookup struct {
@@ -49,7 +53,7 @@ type lookup struct {
 
 var _ deploykit.Tunnel = (*Tunnel)(nil)
 
-func NewTunnel() *Tunnel { return &Tunnel{} }
+func NewTunnel() *Tunnel { return &Tunnel{TrustRulesFor: time.Minute} }
 
 func (t *Tunnel) Close() error {
 	if t.wg == nil {
@@ -80,12 +84,16 @@ func (t *Tunnel) SetTunnel(ctx context.Context, want *deploykit.TunnelConfig) er
 		t.deleted = false
 		err = t.setFirewall(ctx)
 	}
+	if errors.Is(err, errFirewallUnknown) && t.stillTrustsItsRules() {
+		return err
+	}
 	if errors.As(err, new(*deploykit.NetworkError)) && ctx.Err() == nil {
 		return errors.Join(err, t.DeleteTunnel(ctx))
 	}
 	if err != nil {
 		return err
 	}
+	t.unknownSince = time.Time{}
 	link, err := setLink()
 	if err != nil {
 		return err
@@ -98,7 +106,7 @@ func (t *Tunnel) SetTunnel(ctx context.Context, want *deploykit.TunnelConfig) er
 	if o := want.Observer; o != nil {
 		peers = append(peers, deploykit.TunnelPeerConfig{Key: o.Key, TryAt: t.observer.at(o.Address)})
 	}
-	if err := setPeers(wg, want.Secret, peers); err != nil {
+	if err := setPeers(wg, want.Secret, want.Port, peers); err != nil {
 		return err
 	}
 	if err := setAddress(link, want.Address); err != nil {
@@ -157,6 +165,28 @@ func (l *lookup) refresh(ctx context.Context, address string) {
 	}
 }
 
+func (t *Tunnel) stillTrustsItsRules() bool {
+	now := time.Now()
+	if t.unknownSince.IsZero() {
+		t.unknownSince = now
+	}
+	return now.Sub(t.unknownSince) < t.TrustRulesFor
+}
+
+func (t *Tunnel) AskPeers(ctx context.Context, from netip.Addr, peers []netip.Addr) (asked []netip.Addr) {
+	conn, err := new(net.ListenConfig).ListenPacket(ctx, "udp4", netip.AddrPortFrom(from, 0).String())
+	if err != nil {
+		return nil
+	}
+	defer conn.Close()
+	for _, to := range peers {
+		if _, err := conn.WriteTo([]byte{0}, net.UDPAddrFromAddrPort(netip.AddrPortFrom(to, deploykit.NetworkPort))); err == nil {
+			asked = append(asked, to)
+		}
+	}
+	return asked
+}
+
 func (t *Tunnel) DeleteTunnel(ctx context.Context) error {
 	if t.deleted {
 		return nil
@@ -190,7 +220,7 @@ func (t *Tunnel) FindTunnelPeers(context.Context) ([]deploykit.TunnelPeer, error
 	}
 	var peers []deploykit.TunnelPeer
 	for _, p := range device.Peers {
-		found := deploykit.TunnelPeer{Key: deploykit.NetworkKey(p.PublicKey.String()), LastHandshake: p.LastHandshakeTime}
+		found := deploykit.TunnelPeer{Key: deploykit.NetworkKey(p.PublicKey.String()), LastHandshake: p.LastHandshakeTime, Received: p.ReceiveBytes}
 		if p.Endpoint != nil {
 			found.Endpoint = plain(p.Endpoint.AddrPort())
 		}
@@ -328,7 +358,7 @@ func outboundMTU() int {
 	return cmp.Or(smallest, usualMTU)
 }
 
-func setPeers(wg *wgctrl.Client, networkSecret deploykit.NetworkSecret, peers []deploykit.TunnelPeerConfig) error {
+func setPeers(wg *wgctrl.Client, networkSecret deploykit.NetworkSecret, port uint16, peers []deploykit.TunnelPeerConfig) error {
 	secret, err := wgtypes.NewKey(networkSecret)
 	if err != nil {
 		return err
@@ -342,8 +372,8 @@ func setPeers(wg *wgctrl.Client, networkSecret deploykit.NetworkSecret, peers []
 	if device.PrivateKey != secret {
 		change.PrivateKey = &secret
 	}
-	if device.ListenPort != deploykit.NetworkPort {
-		change.ListenPort = new(deploykit.NetworkPort)
+	if device.ListenPort != int(port) {
+		change.ListenPort = new(int(port))
 	}
 	surplus := map[wgtypes.Key]wgtypes.Peer{}
 	for _, p := range device.Peers {
@@ -356,6 +386,10 @@ func setPeers(wg *wgctrl.Client, networkSecret deploykit.NetworkSecret, peers []
 		}
 		now, exists := surplus[key]
 		delete(surplus, key)
+		if exists && p.Renew {
+			change.Peers = append(change.Peers, wgtypes.PeerConfig{PublicKey: key, Remove: true})
+			now, exists = wgtypes.Peer{}, false
+		}
 		if peer, differs := changeOf(key, p, now, exists); differs {
 			change.Peers = append(change.Peers, peer)
 		}

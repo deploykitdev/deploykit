@@ -258,6 +258,7 @@ func (s *ServerSender) RecordSighting(ctx context.Context, saw *Sighting) {
 		}
 		if othersMustKnow {
 			s.WakeOthers(orgID, id)
+			s.Wake(id)
 		}
 	}
 }

@@ -11,7 +11,7 @@ import (
 )
 
 func newNetwork() *deploykit.NetworkSpec {
-	return &deploykit.NetworkSpec{Address: netip.MustParseAddr("10.93.0.1"), Peers: []deploykit.NetworkPeer{
+	return &deploykit.NetworkSpec{Address: netip.MustParseAddr("10.93.0.1"), Port: deploykit.NetworkPort, Peers: []deploykit.NetworkPeer{
 		{ServerID: deploykit.ServerID{2}, Address: netip.MustParseAddr("10.93.0.2"), Key: "k", Endpoints: []netip.AddrPort{netip.MustParseAddrPort("[2001:db8::2]:51830")}},
 	}}
 }

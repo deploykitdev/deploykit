@@ -18,6 +18,8 @@ import (
 
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netns"
+	"golang.zx2c4.com/wireguard/wgctrl"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/wireguard"
@@ -56,7 +58,7 @@ func TestTunnel_JoinsTwoServersBehindDifferentRouters(t *testing.T) {
 	addresses := map[*server]netip.Addr{a: addressA, b: addressB, observer: netip.MustParseAddr("10.93.0.3")}
 	set := func(s *server, peers map[*server]netip.AddrPort) {
 		t.Helper()
-		config := &deploykit.TunnelConfig{Secret: s.secret, Address: addresses[s]}
+		config := &deploykit.TunnelConfig{Secret: s.secret, Address: addresses[s], Port: deploykit.NetworkPort}
 		for peer, tryAt := range peers {
 			config.Peers = append(config.Peers, deploykit.TunnelPeerConfig{Key: peer.key, Address: addresses[peer], TryAt: tryAt})
 		}
@@ -236,6 +238,38 @@ func TestTunnel_RefusesContainersAndNeighbours(t *testing.T) {
 	container.reaches("[2001:db8:1::1]:80")
 }
 
+func TestTunnel_LetsNoPingThroughToWhatIsBehindAServer(t *testing.T) {
+	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	container := newServer(t, "container")
+	connect(t, b, container, "172.30.0.1/24", "172.30.0.2/24")
+	container.run("ip", "route", "add", "default", "via", "172.30.0.1")
+	container.run("nft", `table inet count {
+		counter pings { }
+		chain in { type filter hook input priority 0; icmp type echo-request counter name pings; }
+	}`)
+	b.run("sysctl", "-qw", "net.ipv4.ip_forward=1")
+
+	everything := net.IPNet{IP: net.IPv4zero, Mask: net.CIDRMask(0, 32)}
+	a.do(func() {
+		wg := must(wgctrl.New())(t)
+		defer wg.Close()
+		peer := wgtypes.PeerConfig{PublicKey: must(wgtypes.ParseKey(string(b.key)))(t), AllowedIPs: []net.IPNet{everything}}
+		if err := wg.ConfigureDevice("deploykit0", wgtypes.Config{Peers: []wgtypes.PeerConfig{peer}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	a.run("ip", "route", "add", "172.30.0.0/24", "dev", "deploykit0", "src", a.address.String())
+	a.run("sh", "-c", "ping -c 1 -W 1 172.30.0.2; true")
+	a.ping(b.address)
+	if counted := container.run("nft", "list", "counter", "inet", "count", "pings"); !strings.Contains(counted, "packets 0 ") {
+		t.Fatalf("a ping got through:\n%s", counted)
+	}
+	b.run("ping", "-c", "1", "172.30.0.2")
+	if counted := container.run("nft", "list", "counter", "inet", "count", "pings"); !strings.Contains(counted, "packets 1 ") {
+		t.Fatalf("pings aren't counted:\n%s", counted)
+	}
+}
+
 func TestTunnel_LeavesOtherForwardedTrafficAlone(t *testing.T) {
 	a, _ := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	left, right := newServer(t, "left"), newServer(t, "right")
@@ -310,7 +344,16 @@ func TestTunnel_IsDownWithoutProtection(t *testing.T) {
 	}{
 		"no nftables": {func(s *server) {
 			s.run("nft", "delete", "table", "inet", "deploykit0")
+			s.tunnel.TrustRulesFor = 0
 			s.t.Setenv("PATH", s.t.TempDir())
+		}, deploykit.NetworkNoFirewall},
+		"rules flushed and refused": {func(s *server) {
+			s.run("nft", "flush", "table", "inet", "deploykit0")
+			s.breakNft(`[ "$1" != -f ]`)
+		}, deploykit.NetworkNoFirewall},
+		"rules deleted and refused": {func(s *server) {
+			s.run("nft", "delete", "table", "inet", "deploykit0")
+			s.breakNft(`[ "$1" != -f ]`)
 		}, deploykit.NetworkNoFirewall},
 		"addresses in use": {useThePrivateRange, deploykit.NetworkAddressTaken},
 	} {
@@ -324,7 +367,11 @@ func TestTunnel_IsDownWithoutProtection(t *testing.T) {
 				t.Fatalf("err=%v, want %s", err, tt.want)
 			}
 			t.Setenv("PATH", path)
-			if left := a.setup(); strings.Contains(left, "deploykit0") {
+			left := a.setup()
+			if tt.want == deploykit.NetworkNoFirewall {
+				left = a.run("sh", "-c", "ip link; ip route")
+			}
+			if strings.Contains(left, "deploykit0") {
 				t.Fatalf("left behind:\n%s", left)
 			}
 			if tt.want == deploykit.NetworkNoFirewall {
@@ -335,9 +382,99 @@ func TestTunnel_IsDownWithoutProtection(t *testing.T) {
 	}
 }
 
+func TestTunnel_StaysUpWhileNftFailsForAMoment(t *testing.T) {
+	path := os.Getenv("PATH")
+	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	a.ping(b.address)
+	before := a.setup()
+	a.tunnel.TrustRulesFor = time.Hour
+	a.breakNft("false")
+	var problem *deploykit.NetworkError
+	for range 2 {
+		if err := a.trySet(); !errors.As(err, &problem) || problem.Problem != deploykit.NetworkNoFirewall {
+			t.Fatalf("err=%v, want %s", err, deploykit.NetworkNoFirewall)
+		}
+	}
+	t.Setenv("PATH", path)
+	if after := a.setup(); after != before {
+		t.Fatalf("setup:\n%s\nwant\n%s", after, before)
+	}
+	a.set()
+
+	a.tunnel.TrustRulesFor = time.Nanosecond
+	a.breakNft("false")
+	if err := a.trySet(); err == nil {
+		t.Fatal("set without nftables")
+	}
+	t.Setenv("PATH", path)
+	if after := a.setup(); after != before {
+		t.Fatalf("setup after a second failure:\n%s\nwant\n%s", after, before)
+	}
+	a.breakNft("false")
+	if err := a.trySet(); err == nil {
+		t.Fatal("set without nftables")
+	}
+	t.Setenv("PATH", path)
+	if left := a.run("ip", "link"); strings.Contains(left, "deploykit0") {
+		t.Fatalf("the tunnel is up:\n%s", left)
+	}
+}
+
+func TestTunnel_AnIdlePeerAnswersWhenAsked(t *testing.T) {
+	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	a.ping(b.address)
+	ask := func() (asked []netip.Addr) {
+		a.do(func() { asked = a.tunnel.AskPeers(t.Context(), a.address, []netip.Addr{b.address}) })
+		return asked
+	}
+	before := a.peers()[0].Received
+	if asked := ask(); !slices.Equal(asked, []netip.Addr{b.address}) {
+		t.Fatalf("asked %v", asked)
+	}
+	for a.peers()[0].Received == before {
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	a.run("nft", `table inet lockdown {
+		chain out { type filter hook output priority 0; oifname "deploykit0" drop; }
+	}`)
+	if asked := ask(); len(asked) != 0 {
+		t.Errorf("asked %v past a firewall that refuses it", asked)
+	}
+}
+
+func TestTunnel_RenewsAPeer(t *testing.T) {
+	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	a.ping(b.address)
+	config := a.config()
+	config.Peers[0].Renew = true
+	a.do(func() {
+		if err := a.tunnel.SetTunnel(t.Context(), config); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if peers := a.peers(); len(peers) != 1 || peers[0].Received != 0 || peers[0].Endpoint != b.endpoint {
+		t.Fatalf("peers=%+v, want one made anew at %s", peers, b.endpoint)
+	}
+	a.ping(b.address)
+}
+
+func TestTunnel_MovesToAnotherPort(t *testing.T) {
+	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	a.ping(b.address)
+	b.port = 52002
+	b.set()
+	b.ping(a.address)
+	if got, want := a.peers()[0].Endpoint, netip.AddrPortFrom(b.endpoint.Addr(), b.port); got != want {
+		t.Fatalf("endpoint=%s, want %s", got, want)
+	}
+	a.ping(b.address)
+}
+
 func TestTunnel_DeletesItsRulesOnceNftablesIsBack(t *testing.T) {
 	path := os.Getenv("PATH")
 	a, _ := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	a.tunnel.TrustRulesFor = 0
 	t.Setenv("PATH", t.TempDir())
 	if err := a.trySet(); err == nil {
 		t.Fatal("set without nftables")
@@ -540,6 +677,7 @@ type server struct {
 	secret   deploykit.NetworkSecret
 	key      deploykit.NetworkKey
 	endpoint netip.AddrPort
+	port     uint16
 	other    *server
 	observer *deploykit.NetworkObserver
 }
@@ -549,7 +687,7 @@ func newServer(t testing.TB, name string) *server {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root, for network namespaces of its own")
 	}
-	s := &server{t: t, name: name, tunnel: wireguard.NewTunnel(), address: addressA}
+	s := &server{t: t, name: name, tunnel: wireguard.NewTunnel(), address: addressA, port: deploykit.NetworkPort}
 	s.secret, s.key = newSecret(t)
 	inThread(func() {
 		s.ns = must(netns.New())(t)
@@ -570,7 +708,7 @@ func joined(t *testing.T, cable [2]string) (a, b *server) {
 	a.other, b.other = b, a
 	connect(t, a, b, cable[0], cable[1])
 	for i, s := range []*server{a, b} {
-		s.endpoint = netip.AddrPortFrom(netip.MustParsePrefix(cable[i]).Addr(), deploykit.NetworkPort)
+		s.endpoint = netip.AddrPortFrom(netip.MustParsePrefix(cable[i]).Addr(), s.port)
 	}
 	a.set()
 	b.set()
@@ -604,7 +742,7 @@ func connect(t testing.TB, a, b *server, addressOfA, addressOfB string) {
 }
 
 func (s *server) config() *deploykit.TunnelConfig {
-	config := &deploykit.TunnelConfig{Secret: s.secret, Address: s.address, Observer: s.observer}
+	config := &deploykit.TunnelConfig{Secret: s.secret, Address: s.address, Port: s.port, Observer: s.observer}
 	if s.other != nil {
 		config.Peers = []deploykit.TunnelPeerConfig{{Key: s.other.key, Address: s.other.address, TryAt: s.other.endpoint}}
 	}
@@ -644,6 +782,17 @@ func (s *server) reaches(address string) {
 		}
 		conn.Close()
 	})
+}
+
+func (s *server) breakNft(worksIf string) {
+	s.t.Helper()
+	real := must(exec.LookPath("nft"))(s.t)
+	dir := s.t.TempDir()
+	script := "#!/bin/sh\nif " + worksIf + "; then exec " + real + " \"$@\"; fi\necho 'cannot allocate memory' >&2\nexit 1\n"
+	if err := os.WriteFile(dir+"/nft", []byte(script), 0o755); err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 }
 
 func (s *server) setup() string {

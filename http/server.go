@@ -88,7 +88,7 @@ func newNetworkResponse(r *deploykit.NetworkReport) *NetworkResponse {
 	}
 	resp := &NetworkResponse{Output: r.Output, Peers: make([]peerResponse, len(r.Peers))}
 	if r.Problem != "" {
-		text, params := r.Problem.Message()
+		text, params := r.ProblemMessage()
 		resp.Problem = &errorBody{Code: string(r.Problem), Message: text.Format(params), Params: wireParams(params)}
 	}
 	for i, p := range r.Peers {

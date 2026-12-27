@@ -2,6 +2,7 @@ package deploykit_test
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,6 +56,25 @@ func TestNetworkKeeper_TriesEachEndpointUntilOneAnswers(t *testing.T) {
 	})
 }
 
+func TestNetworkKeeper_UsesThePortItIsGiven(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newNetworkFixture(t)
+		if err := f.keeper.ApplyNetwork(&deploykit.NetworkSpec{Address: serverAddress(1), Port: 52002, Peers: []deploykit.NetworkPeer{f.peer(2, publicB)}}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		f.set(func() {
+			if f.config.Port != 52002 {
+				t.Errorf("the tunnel has port %d", f.config.Port)
+			}
+		})
+		if r := f.latest(); r.Port != 52002 || !slices.Equal(r.Endpoints, endpointsAt("192.0.2.1:52002")) {
+			t.Errorf("port=%d endpoints=%v", r.Port, r.Endpoints)
+		}
+	})
+}
+
 func TestNetworkKeeper_GoesRoundWhileNothingAnswers(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -82,7 +102,9 @@ func TestNetworkKeeper_SaysWhenAPeerIsGoneAndBack(t *testing.T) {
 		joined := f.latest().Peers[0].Since
 
 		f.answer()
-		time.Sleep(f.keeper.HandshakeExpires + f.keeper.CheckInterval)
+		time.Sleep(f.keeper.SilentAfter - f.keeper.CheckInterval)
+		f.mustBe("2 connected at " + publicB)
+		time.Sleep(2 * f.keeper.CheckInterval)
 		f.mustBe("2 unreachable")
 		if since := f.latest().Peers[0].Since; !since.After(joined) {
 			t.Errorf("since=%s, want later than %s", since, joined)
@@ -91,6 +113,228 @@ func TestNetworkKeeper_SaysWhenAPeerIsGoneAndBack(t *testing.T) {
 		time.Sleep(2 * f.keeper.CheckInterval)
 		f.mustBe("2 connected at " + publicB)
 	})
+}
+
+func TestNetworkKeeper_AnIdleTunnelStaysConnected(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newNetworkFixture(t)
+		f.answer(publicB)
+		f.apply(f.peer(2, publicB, privateB))
+		time.Sleep(f.keeper.ConnectInterval)
+		joined := f.latest().Peers[0].Since
+		time.Sleep(time.Hour)
+		f.mustBe("2 connected at " + publicB)
+		if since := f.latest().Peers[0].Since; !since.Equal(joined) {
+			t.Errorf("since=%s, want %s", since, joined)
+		}
+		f.mustHaveTried(publicB)
+	})
+}
+
+func TestNetworkKeeper_FollowsAPeerToItsNewAddress(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const movedB = "192.0.2.99:51830"
+		f := newNetworkFixture(t)
+		f.answer(publicB)
+		f.apply(f.peer(2, publicB, privateB))
+		time.Sleep(f.keeper.ConnectInterval)
+		f.mustHaveTried(publicB)
+
+		f.answer(movedB)
+		f.apply(f.peer(2, movedB, privateB))
+		time.Sleep(f.keeper.SilentAfter + f.keeper.CheckInterval + f.keeper.ConnectInterval)
+		f.mustBe("2 connected at " + movedB)
+		f.mustHaveTried(movedB)
+	})
+}
+
+func TestNetworkKeeper_LeavesATunnelAloneWhenTheClockJumps(t *testing.T) {
+	t.Parallel()
+	for name, jump := range map[string]time.Duration{"Ahead": -24 * time.Hour, "Back": 24 * time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newNetworkFixture(t)
+				f.answer(publicB)
+				f.apply(f.peer(2, privateB, publicB))
+				time.Sleep(f.keeper.TryEndpointFor + f.keeper.ConnectInterval)
+				f.mustBe("2 connected at " + publicB)
+				f.mustHaveTried(privateB, publicB)
+
+				f.set(func() { f.clock = jump })
+				time.Sleep(time.Hour)
+				f.mustBe("2 connected at " + publicB)
+				f.mustHaveTried()
+			})
+		})
+	}
+}
+
+func TestNetworkKeeper_GoesByHandshakesWhenItCannotAsk(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newNetworkFixture(t)
+		f.set(func() { f.cannotAsk = true })
+		f.answer(publicB)
+		f.apply(f.peer(2, publicB))
+		time.Sleep(time.Hour)
+		f.mustBe("2 connected at " + publicB)
+		f.mustHaveTried(publicB)
+
+		f.answer()
+		time.Sleep(f.keeper.HandshakeExpires + f.keeper.CheckInterval)
+		f.mustBe("2 unreachable")
+	})
+}
+
+func TestNetworkKeeper_NoticesAPeerThatHearsNothingButIsHeard(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newNetworkFixture(t)
+		f.answer(publicB)
+		f.apply(f.peer(2, publicB))
+		time.Sleep(f.keeper.ConnectInterval)
+		f.answer()
+		f.set(func() { f.onlyHeard = true })
+		time.Sleep(f.keeper.HandshakeExpires + f.keeper.CheckInterval)
+		f.mustBe("2 unreachable")
+	})
+}
+
+func TestNetworkKeeper_GivesARunningTunnelAMinuteToAnswerWhenTheAgentRestarts(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newNetworkFixture(t)
+		f.answer(privateB)
+		f.apply(f.peer(2, publicB, privateB))
+		time.Sleep(f.keeper.TryEndpointFor + f.keeper.ConnectInterval)
+		f.mustHaveTried(publicB, privateB)
+		f.keeper.Close()
+		f.answer()
+		f.open()
+		time.Sleep(f.keeper.SilentAfter - time.Second)
+		f.mustHaveTried()
+		time.Sleep(2 * time.Second)
+		f.mustBe("2 unreachable")
+		f.mustHaveTried(publicB)
+	})
+}
+
+func TestNetworkKeeper_AFailedReadChangesNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newNetworkFixture(t)
+		f.answer(publicB)
+		f.apply(f.peer(2, publicB))
+		time.Sleep(f.keeper.ConnectInterval)
+		endpoints := f.latest().Endpoints
+
+		f.set(func() { f.readErr = errors.New("cannot allocate memory") })
+		time.Sleep(f.keeper.CheckInterval)
+		f.mustBe("2 connected at " + publicB)
+		if r := f.latest(); r.Problem != deploykit.NetworkNotSet || !slices.Equal(r.Endpoints, endpoints) {
+			t.Errorf("problem=%q endpoints=%v, want %s and %v", r.Problem, r.Endpoints, deploykit.NetworkNotSet, endpoints)
+		}
+		f.mustHaveTried(publicB)
+	})
+}
+
+func TestNetworkKeeper_AnAnsweringPeerStaysConnectedHoweverLongSomethingFails(t *testing.T) {
+	t.Parallel()
+	fails := errors.New("cannot allocate memory")
+	for name, set := range map[string]func(f *networkFixture, err error){
+		"Reading": func(f *networkFixture, err error) { f.readErr = err },
+		"Setting": func(f *networkFixture, err error) { f.setErr = err },
+	} {
+		for _, long := range []time.Duration{45 * time.Second, 59 * time.Second, time.Hour} {
+			t.Run(name+"/"+long.String(), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					f := newNetworkFixture(t)
+					f.answer(publicB)
+					f.apply(f.peer(2, publicB, privateB))
+					time.Sleep(f.keeper.ConnectInterval)
+					joined := f.latest().Peers[0].Since
+
+					f.set(func() { set(f, fails) })
+					time.Sleep(long)
+					f.set(func() { set(f, nil) })
+					time.Sleep(2 * f.keeper.CheckInterval)
+					f.mustBe("2 connected at " + publicB)
+					if since := f.latest().Peers[0].Since; !since.Equal(joined) {
+						t.Errorf("since=%s, want %s", since, joined)
+					}
+					f.mustHaveTried(publicB)
+				})
+			})
+		}
+	}
+}
+
+func TestNetworkKeeper_RenewsAPeerThatStaysUnreachable(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newNetworkFixture(t)
+		f.answer(publicB)
+		f.apply(f.peer(2, publicB))
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if f.renewed != 0 {
+			t.Errorf("renewed %d times while it was connected", f.renewed)
+		}
+		f.answer()
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if f.renewed < 50 || f.renewed > 60 {
+			t.Errorf("renewed %d times in an hour, want about once a minute", f.renewed)
+		}
+	})
+}
+
+func TestNetworkKeeper_TwoServersThatOnlyLetAnswersInMeet(t *testing.T) {
+	t.Parallel()
+	const kernelTriesEvery, firewallRemembers = 5 * time.Second, 30 * time.Second
+	wrong := []string{"192.0.2.10:1", "192.0.2.11:1", "192.0.2.12:1", "192.0.2.13:1", "192.0.2.14:1", "192.0.2.15:1", "192.0.2.16:1"}
+	for apart := time.Duration(0); apart < 2*time.Minute; apart += 5 * time.Second {
+		t.Run(apart.String(), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				a, b := newNetworkFixture(t), newNetworkFixture(t)
+				a.apply()
+				b.apply()
+				openedAt := map[*networkFixture]time.Time{}
+				send := func(from, to *networkFixture) {
+					var sent bool
+					from.set(func() { sent = from.endpoints[to.key()] == netip.MustParseAddrPort(publicB) })
+					if !sent {
+						return
+					}
+					openedAt[from] = time.Now()
+					if letIn := time.Since(openedAt[to]) < firewallRemembers; letIn {
+						a.answer(publicB)
+						b.answer(publicB)
+					}
+				}
+				pass := func(d time.Duration) {
+					for range d / kernelTriesEvery {
+						time.Sleep(kernelTriesEvery)
+						synctest.Wait()
+						send(a, b)
+						send(b, a)
+					}
+				}
+				endpoints := endpointsAt(append([]string{publicB}, wrong...)...)
+				a.apply(deploykit.NetworkPeer{ServerID: deploykit.ServerID{2}, Address: serverAddress(2), Key: b.key(), Endpoints: endpoints})
+				pass(2*time.Minute + apart)
+				b.apply(deploykit.NetworkPeer{ServerID: deploykit.ServerID{1}, Address: serverAddress(2), Key: a.key(), Endpoints: endpoints})
+				pass(10 * time.Minute)
+				a.mustBe("2 connected at " + publicB)
+				b.mustBe("1 connected at " + publicB)
+			})
+		})
+	}
 }
 
 func TestNetworkKeeper_AloneItReportsItsKeyWithoutATunnel(t *testing.T) {
@@ -117,7 +361,7 @@ func TestNetworkKeeper_ShowsItselfToTheObserverAlsoAfterAReboot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newNetworkFixture(t)
 		observer := deploykit.NetworkObserver{Key: newNetworkKey(t), Address: "deploykit.example.com:51831"}
-		if err := f.keeper.ApplyNetwork(&deploykit.NetworkSpec{Address: serverAddress(1), Peers: []deploykit.NetworkPeer{f.peer(2, publicB)}, Observer: &observer}); err != nil {
+		if err := f.keeper.ApplyNetwork(&deploykit.NetworkSpec{Address: serverAddress(1), Port: deploykit.NetworkPort, Peers: []deploykit.NetworkPeer{f.peer(2, publicB)}, Observer: &observer}); err != nil {
 			t.Fatal(err)
 		}
 		mustShowItself := func() {
@@ -132,40 +376,6 @@ func TestNetworkKeeper_ShowsItselfToTheObserverAlsoAfterAReboot(t *testing.T) {
 		mustShowItself()
 		f.reboot()
 		mustShowItself()
-	})
-}
-
-func TestNetworkKeeper_AnIdleTunnelStaysConnected(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		const oldestHandshakeTheKernelAllows = 190 * time.Second
-		f := newNetworkFixture(t)
-		f.answer(publicB)
-		f.apply(f.peer(2, publicB))
-		time.Sleep(f.keeper.ConnectInterval)
-		f.mustBe("2 connected at " + publicB)
-		f.answer()
-		time.Sleep(oldestHandshakeTheKernelAllows + f.keeper.CheckInterval)
-		f.mustBe("2 connected at " + publicB)
-	})
-}
-
-func TestNetworkKeeper_NoticesAPeerIsGoneWhenTheClockWasSetBack(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newNetworkFixture(t)
-		f.answer(publicB)
-		f.apply(f.peer(2, publicB))
-		time.Sleep(f.keeper.ConnectInterval)
-		f.mustBe("2 connected at " + publicB)
-		f.answer()
-		f.set(func() {
-			for key, at := range f.handshakes {
-				f.handshakes[key] = at.Add(24 * time.Hour)
-			}
-		})
-		time.Sleep(f.keeper.CheckInterval)
-		f.mustBe("2 unreachable")
 	})
 }
 
@@ -277,12 +487,12 @@ func TestNetworkKeeper_KeepsTheLastNetworkWhenANewOneIsRefused(t *testing.T) {
 		f.apply(f.peer(2, publicB))
 		time.Sleep(f.keeper.ConnectInterval)
 
-		if err := f.keeper.ApplyNetwork(&deploykit.NetworkSpec{Address: netip.MustParseAddr("192.168.1.1")}); err == nil {
+		if err := f.keeper.ApplyNetwork(&deploykit.NetworkSpec{Address: netip.MustParseAddr("192.168.1.1"), Port: deploykit.NetworkPort}); err == nil {
 			t.Error("an address outside the range was accepted")
 		}
 		full := errors.New("no space left on device")
 		f.set(func() { f.saveErr = full })
-		if err := f.keeper.ApplyNetwork(&deploykit.NetworkSpec{Address: serverAddress(1)}); !errors.Is(err, full) {
+		if err := f.keeper.ApplyNetwork(&deploykit.NetworkSpec{Address: serverAddress(1), Port: deploykit.NetworkPort}); !errors.Is(err, full) {
 			t.Errorf("err=%v, want %v", err, full)
 		}
 		time.Sleep(time.Minute)
@@ -323,11 +533,26 @@ type networkFixture struct {
 	setErr     error
 	saved      []byte
 	saveErr    error
+	answered   map[deploykit.NetworkKey]bool
+	received   map[deploykit.NetworkKey]int64
+	asked      map[netip.Addr]bool
+	cannotAsk  bool
+	onlyHeard  bool
+	readErr    error
+	clock      time.Duration
+	renewed    int
 }
+
+const oldestHandshakeTheKernelAllows = 190 * time.Second
 
 func newNetworkFixture(t *testing.T) *networkFixture {
 	f := &networkFixture{t: t, keys: map[int]deploykit.NetworkKey{}}
 	f.forgetTunnel()
+	secret := make(deploykit.NetworkSecret, 32)
+	rand.Read(secret)
+	if err := f.SaveNetwork(&deploykit.NetworkRecord{Secret: secret}); err != nil {
+		t.Fatal(err)
+	}
 	f.open()
 	t.Cleanup(func() { f.keeper.Close() })
 	return f
@@ -335,6 +560,7 @@ func newNetworkFixture(t *testing.T) *networkFixture {
 
 func (f *networkFixture) forgetTunnel() {
 	f.config, f.endpoints, f.handshakes = nil, map[deploykit.NetworkKey]netip.AddrPort{}, map[deploykit.NetworkKey]time.Time{}
+	f.answered, f.received, f.asked = map[deploykit.NetworkKey]bool{}, map[deploykit.NetworkKey]int64{}, map[netip.Addr]bool{}
 }
 
 func (f *networkFixture) open() {
@@ -360,6 +586,11 @@ func (f *networkFixture) SetTunnel(_ context.Context, want *deploykit.TunnelConf
 	}
 	f.config = want
 	for _, p := range want.Peers {
+		if p.Renew {
+			f.renewed++
+			delete(f.handshakes, p.Key)
+			delete(f.received, p.Key)
+		}
 		if p.TryAt.IsValid() && f.endpoints[p.Key] != p.TryAt {
 			f.endpoints[p.Key] = p.TryAt
 			f.tried = append(f.tried, p.TryAt.String())
@@ -378,20 +609,51 @@ func (f *networkFixture) DeleteTunnel(context.Context) error {
 func (f *networkFixture) FindTunnelPeers(context.Context) ([]deploykit.TunnelPeer, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
 	if f.config == nil {
 		return nil, nil
 	}
 	var peers []deploykit.TunnelPeer
 	for _, p := range f.config.Peers {
-		if slices.Contains(f.answering, f.endpoints[p.Key]) {
+		answers := slices.Contains(f.answering, f.endpoints[p.Key])
+		if answers && (!f.answered[p.Key] || time.Since(f.handshakes[p.Key]) >= oldestHandshakeTheKernelAllows) {
 			f.handshakes[p.Key] = time.Now()
+			f.received[p.Key]++
 		}
-		peers = append(peers, deploykit.TunnelPeer{Key: p.Key, Endpoint: f.endpoints[p.Key], LastHandshake: f.handshakes[p.Key]})
+		f.answered[p.Key] = answers
+		if answers && f.asked[p.Address] || f.onlyHeard {
+			f.received[p.Key]++
+		}
+		found := deploykit.TunnelPeer{Key: p.Key, Endpoint: f.endpoints[p.Key], Received: f.received[p.Key]}
+		if at := f.handshakes[p.Key]; !at.IsZero() {
+			found.LastHandshake = at.Add(f.clock)
+		}
+		peers = append(peers, found)
 	}
+	clear(f.asked)
 	return peers, nil
 }
 
+func (f *networkFixture) AskPeers(_ context.Context, _ netip.Addr, peers []netip.Addr) []netip.Addr {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cannotAsk {
+		return nil
+	}
+	for _, a := range peers {
+		f.asked[a] = true
+	}
+	return peers
+}
+
 func (f *networkFixture) FindLocalAddresses(context.Context) ([]netip.Addr, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
 	return []netip.Addr{netip.MustParseAddr("192.0.2.1")}, nil
 }
 
@@ -426,17 +688,32 @@ func (f *networkFixture) answer(endpoints ...string) {
 
 func (f *networkFixture) apply(peers ...deploykit.NetworkPeer) {
 	f.t.Helper()
-	if err := f.keeper.ApplyNetwork(&deploykit.NetworkSpec{Address: serverAddress(1), Peers: peers}); err != nil {
+	if err := f.keeper.ApplyNetwork(&deploykit.NetworkSpec{Address: serverAddress(1), Port: deploykit.NetworkPort, Peers: peers}); err != nil {
 		f.t.Fatal(err)
 	}
 	synctest.Wait()
 }
 
 func (f *networkFixture) peer(n int, endpoints ...string) deploykit.NetworkPeer {
-	if f.keys[n] == "" {
-		f.keys[n] = newNetworkKey(f.t)
+	for f.keys[n] == "" {
+		if key := newNetworkKey(f.t); key > f.key() {
+			f.keys[n] = key
+		}
 	}
 	return deploykit.NetworkPeer{ServerID: deploykit.ServerID{byte(n)}, Address: serverAddress(n), Key: f.keys[n], Endpoints: endpointsAt(endpoints...)}
+}
+
+func (f *networkFixture) key() deploykit.NetworkKey {
+	f.t.Helper()
+	record, err := f.LoadNetwork()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	key, err := record.Secret.Key()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return key
 }
 
 func (f *networkFixture) latest() (latest *deploykit.NetworkReport) {
