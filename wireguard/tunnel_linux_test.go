@@ -446,6 +446,7 @@ func TestTunnel_AnIdlePeerAnswersWhenAsked(t *testing.T) {
 func TestTunnel_RenewsAPeer(t *testing.T) {
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	a.ping(b.address)
+	b.run("ip", "link", "set", "deploykit0", "down")
 	config := a.config()
 	config.Peers[0].Renew = true
 	a.do(func() {
@@ -456,6 +457,7 @@ func TestTunnel_RenewsAPeer(t *testing.T) {
 	if peers := a.peers(); len(peers) != 1 || peers[0].Received != 0 || peers[0].Endpoint != b.endpoint {
 		t.Fatalf("peers=%+v, want one made anew at %s", peers, b.endpoint)
 	}
+	b.set()
 	a.ping(b.address)
 }
 
