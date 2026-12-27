@@ -23,7 +23,7 @@ const listed: Record<string, Pick<ListedApp, "parts" | "memoryMB" | "deployed">>
 
 export const total = (app: App, of: (s: Service) => number) => app.services.reduce((sum, s) => sum + of(s), 0);
 export const diskGB = (s: Service) => (s.volumes ?? []).reduce((sum, v) => sum + v.sizeGB, 0);
-export const isHealthy = (services: { state: ServiceState }[]) => services.every((s) => s.state === "running");
+const isHealthy = (services: { state: ServiceState }[]) => services.every((s) => s.state === "running");
 export const usedBy = (app: App, name: string) => app.services.filter((s) => s.dependsOn?.includes(name)).map((s) => s.name);
 
 // A restart after a failed check is not a deployment.
@@ -57,19 +57,6 @@ export const listedApps: ListedApp[] = apps
 /** plausible_events_db's memory in GB, hourly up to 13:00. */
 export const eventsMemory = [1.42, 1.44, 1.47, 1.46, 1.49, 1.51, 1.5, 1.52, 1.53, 1.52, 1.54, 1.55, 1.55, 1.71, 1.66, 1.63, 1.64, 1.66, 1.7, 1.73, 1.75, 1.77, 1.79, 1.8];
 export const hours = eventsMemory.map((_, i) => `${String((i + 14) % 24).padStart(2, "0")}:00`);
-
-export const kumaLog: LogLine[] = [
-  { time: at(13, 1, 31), text: "[MONITOR] INFO: Monitor #2 'api': Successful Response: 43 ms | Interval: 60 seconds | Type: http" },
-  { time: at(13, 1, 44), text: "[MONITOR] INFO: Monitor #3 'docs': Successful Response: 31 ms | Interval: 60 seconds | Type: http" },
-  { time: at(13, 2, 2), text: "[MONITOR] INFO: Monitor #4 'flows': Successful Response: 97 ms | Interval: 60 seconds | Type: http" },
-  { time: at(13, 2, 18), text: "[MONITOR] INFO: Monitor #1 'shop': Successful Response: 84 ms | Interval: 60 seconds | Type: http" },
-  { time: at(13, 2, 31), text: "[MONITOR] INFO: Monitor #2 'api': Successful Response: 41 ms | Interval: 60 seconds | Type: http" },
-  { time: at(13, 2, 44), text: "[MONITOR] INFO: Monitor #3 'docs': Successful Response: 29 ms | Interval: 60 seconds | Type: http" },
-  { time: at(13, 3, 2), text: "[MONITOR] INFO: Monitor #4 'flows': Successful Response: 94 ms | Interval: 60 seconds | Type: http" },
-  { time: at(13, 3, 18), text: "[MONITOR] INFO: Monitor #1 'shop': Successful Response: 81 ms | Interval: 60 seconds | Type: http" },
-  { time: at(13, 3, 31), text: "[MONITOR] INFO: Monitor #2 'api': Successful Response: 44 ms | Interval: 60 seconds | Type: http" },
-  { time: at(13, 3, 44), text: "[MONITOR] INFO: Monitor #3 'docs': Successful Response: 27 ms | Interval: 60 seconds | Type: http" },
-];
 
 export const eventsLog: LogLine[] = [
   { time: at(13, 1, 9), text: "<Information> plausible_events_db.events_v2: Merged 5 parts into 202612_4796_4811_3, 2.18 MiB" },

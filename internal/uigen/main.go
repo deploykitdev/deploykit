@@ -32,6 +32,7 @@ func limits() []byte {
 	all := []limit{
 		{name: "accessTokenNameMax", value: deploykit.MaxAccessTokenNameLen, unit: "characters"},
 		{name: "accessTokensMax", value: deploykit.MaxAccessTokens, unit: "tokens"},
+		{name: "appNameMax", value: deploykit.MaxAppNameLen, unit: "characters"},
 		{name: "avatarMaxMegabytes", value: deploykit.MaxAvatarUploadLen >> 20, unit: "MB"},
 		{name: "connectionNameMax", value: deploykit.MaxConnectionNameLen, unit: "characters"},
 		{name: "deviceLoginTokenDays", value: int(deploykit.DeviceLoginTokenLifetime / (24 * time.Hour)), unit: "days"},

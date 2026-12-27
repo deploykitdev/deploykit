@@ -25,6 +25,11 @@ export function lastingStandings(template: TemplateSummary): Standing[] {
   return [...lasting, ...(template.needs ?? []).map((): Standing => "database")];
 }
 
+export function databaseTitles(template: TemplateSummary): string[] {
+  const kinds = [...(template.needs ?? []).map((n) => n.engine), ...template.services.flatMap((s) => (s.kind && !s.runOnce ? [s.kind] : []))];
+  return [...new Set(kinds)].map(kindTitle);
+}
+
 export function servicesText(n: number) {
   return t("{n, plural, one {# service} other {# services}}", { n });
 }

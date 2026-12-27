@@ -42,7 +42,7 @@ export const uptime30d: Record<string, number> = {
 /** When fra-web-1's disk fills at the rate of the last 14 days. */
 export const diskForecast = { server: "fra-web-1", gbPerDay: 1.1, leftGB: 29, days: 26 };
 
-/** Apps the team is installing right now: the Stats install on the Installing page. */
+/** Apps the team is installing right now. */
 export const inProgress = {
   app: "Stats",
   template: "plausible",

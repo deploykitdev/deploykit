@@ -51,7 +51,7 @@ export const sharedTeam: Team = {
   forecast: diskForecast,
   backup: { at: backupRun.at, done: backedUpLastNight.length, total: backedUp.length, sizeGB: backedUpLastNight.reduce((sum, v) => sum + v.sizeGB, 0), failed: [] },
   deploys: deploysByDay.map((d) => ({ date: dayKey(d.date), value: d.value })),
-  drawn: new Set(["status", "analytics", "backend"]),
+  drawn: new Set(["analytics", "backend"]),
 };
 
 
@@ -236,5 +236,5 @@ export const largeTeam: Team = {
     date: dayKey(d.date),
     value: i === all.length - 1 ? todayTotal : d.value * 5 + Math.floor(random() * 6) * (d.value > 0 ? 1 : 0),
   })),
-  drawn: new Set(["status", "analytics", "backend"]),
+  drawn: new Set(["analytics", "backend"]),
 };

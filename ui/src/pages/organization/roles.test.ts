@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Role } from "../../api.ts";
-import { canChangeConnections, canChangeMember, canChangeOrganization, canChangeServers, canRemoveMember } from "./roles.ts";
+import { canChangeConnections, canChangeMember, canChangeOrganization, canChangeServers, canRemoveApps, canRemoveMember } from "./roles.ts";
 
 const member = (id: string, role: Role) => ({ id, role });
 
@@ -17,6 +17,12 @@ test("owners and admins connect providers and make and delete servers", () => {
     assert.equal(can("admin"), true);
     assert.equal(can("member"), false);
   }
+});
+
+test("owners and admins remove apps", () => {
+  assert.equal(canRemoveApps("owner"), true);
+  assert.equal(canRemoveApps("admin"), true);
+  assert.equal(canRemoveApps("member"), false);
 });
 
 test("admins manage members, and only owners touch an owner", () => {

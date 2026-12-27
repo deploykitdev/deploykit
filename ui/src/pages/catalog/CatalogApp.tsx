@@ -1,24 +1,25 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useNavigate, useParams } from "react-router";
-import { api, ApiError, toApiError, type Template, type TemplateNeed, type TemplateService } from "../../api";
+import { api, ApiError, toApiError, type Template } from "../../api";
 import { Alert } from "../../components/Alert";
 import { AppLogo } from "../../components/AppLogo";
 import { BackLink } from "../../components/BackLink";
 import { Button, buttonClass } from "../../components/Button";
 import { Card, CardFooter, CardHeader } from "../../components/Card";
 import { EmptyState } from "../../components/EmptyState";
-import { CatalogIcon, GuideIcon, PortIcon, RepositoryIcon, SiteIcon, VolumeIcon, type Icon } from "../../components/icons";
+import { CatalogIcon, GuideIcon, RepositoryIcon, SiteIcon } from "../../components/icons";
+import { Link } from "../../components/Link";
 import { KeyValueList } from "../../components/KeyValueList";
 import { LinkRow } from "../../components/LinkRow";
 import { Markdown } from "../../components/Markdown";
-import { mono, MonoText } from "../../components/MonoText";
 import { PageHeader } from "../../components/PageHeader";
-import { ServiceMark, type Standing } from "../../components/ServiceMark";
 import { SkeletonGroup, SkeletonText } from "../../components/Skeleton";
 import { t } from "../../lang";
+import { FirstSteps } from "../apps/FirstSteps";
 import { useOrganization } from "../organization/OrganizationLayout";
 import { size, written } from "../servers/usage";
-import { asked, kindTitle, lastingStandings, licenseName, needTitle, serviceStanding, servicesText } from "./template";
+import { Services } from "./parts";
+import { asked, catalogSearch, licenseName } from "./template";
 
 const columnsClass = "mt-6 grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_400px]";
 
@@ -100,16 +101,16 @@ export function CatalogAppView({ organizationId, catalogSearch = "", app, loadEr
           <Services app={app} />
         </div>
         <div className="flex min-w-0 flex-col gap-6">
-          <Details app={app} />
+          <Details app={app} catalog={catalog} />
           <Setup app={app} />
-          <NextSteps app={app} />
+          <FirstSteps steps={app.next ?? []} />
         </div>
       </div>
     </>
   );
 }
 
-function Details({ app }: { app: Template }) {
+function Details({ app, catalog }: { app: Template; catalog: string }) {
   return (
     <Card>
       <CardHeader title={t("Details")} />
@@ -118,7 +119,7 @@ function Details({ app }: { app: Template }) {
         items={[
           { label: t("Version"), value: app.version },
           { label: t("Memory"), value: t("{size} recommended", { size: written(size(app.recommendedMemory)) }) },
-          { label: t("Category"), value: app.categoryTitle },
+          { label: t("Category"), value: <Link to={`${catalog}${catalogSearch(app.category, "")}`}>{app.categoryTitle}</Link> },
           { label: t("License"), value: licenseName(app.license) },
         ]}
       />
@@ -138,86 +139,6 @@ function Details({ app }: { app: Template }) {
         </LinkRow>
       </div>
     </Card>
-  );
-}
-
-function Services({ app }: { app: Template }) {
-  return (
-    <Card>
-      <CardHeader title={t("What it runs")}>{servicesText(lastingStandings(app).length)}</CardHeader>
-      <ul>
-        {app.services.map((s) => (
-          <ServiceRow key={s.name} app={app} service={s} />
-        ))}
-        {app.needs?.map((need) => (
-          <NeedRow key={need.name} need={need} />
-        ))}
-      </ul>
-    </Card>
-  );
-}
-
-function ServiceRow({ app, service: s }: { app: Template; service: TemplateService }) {
-  const volumes = [...new Set(s.mounts?.flatMap((m) => m.volume ?? []))];
-  const role = s.runOnce ? t("Runs once on each deploy") : s.kind ? kindTitle(s.kind) : undefined;
-  return (
-    <Part standing={serviceStanding(app, s)} title={<span className="font-mono">{s.name}</span>} role={role} about={s.about}>
-      <p className="mt-0.5 font-mono text-xs break-all text-muted">{s.image}</p>
-      <Traits>
-        {app.domains
-          ?.filter((d) => d.service === s.name)
-          .map((d) => (
-            <Trait key={d.name} icon={SiteIcon}>
-              {d.about ? t("Gets a domain: {about}", { about: d.about }) : t("Gets a domain")}
-            </Trait>
-          ))}
-        {app.ports
-          ?.filter((p) => p.service === s.name)
-          .map((p) => (
-            <Trait key={p.name} icon={PortIcon}>
-              {p.about ? t("Opens a {protocol} port: {about}", { protocol: p.protocol.toUpperCase(), about: p.about }) : t("Opens a {protocol} port", { protocol: p.protocol.toUpperCase() })}
-            </Trait>
-          ))}
-        {volumes.map((volume) => (
-          <Trait key={volume} icon={VolumeIcon}>
-            <MonoText>{t("Keeps data in {volume}", { volume: mono(volume) })}</MonoText>
-          </Trait>
-        ))}
-      </Traits>
-    </Part>
-  );
-}
-
-function NeedRow({ need }: { need: TemplateNeed }) {
-  return <Part standing="database" title={needTitle(need)} role={t("Set up by deploykit")} about={need.about} />;
-}
-
-function Part({ standing, title, role, about, children }: { standing: Standing; title: ReactNode; role?: string; about?: string; children?: ReactNode }) {
-  return (
-    <li className="grid grid-cols-[8px_minmax(0,1fr)] gap-x-3 border-line px-4 py-4 sm:px-5 [&+&]:border-t">
-      <ServiceMark kind={standing} className="mt-1.5" />
-      <div className="min-w-0">
-        <div className="flex items-baseline gap-3">
-          <h3 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h3>
-          {role && <span className="shrink-0 text-xs text-muted">{role}</span>}
-        </div>
-        {about && <p className="mt-0.5 text-ui text-muted">{about}</p>}
-        {children}
-      </div>
-    </li>
-  );
-}
-
-function Traits({ children }: { children: ReactNode }) {
-  return <ul className="mt-2 flex flex-col gap-1 text-ui empty:hidden">{children}</ul>;
-}
-
-function Trait({ icon: Icon, children }: { icon: Icon; children: ReactNode }) {
-  return (
-    <li className="flex items-start gap-1.5">
-      <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />
-      <span className="min-w-0">{children}</span>
-    </li>
   );
 }
 
@@ -254,26 +175,6 @@ function Ask({ label, note }: { label: string; note: string }) {
       <span className="min-w-0 flex-1">{label}</span>
       <span className="shrink-0 text-muted">{note}</span>
     </li>
-  );
-}
-
-function NextSteps({ app }: { app: Template }) {
-  if (!app.next?.length) return null;
-  return (
-    <Card>
-      <CardHeader title={t("Once it's running")} />
-      <ol className="flex flex-col gap-4 px-4 py-5 text-ui sm:px-5">
-        {app.next.map((step, i) => (
-          <li key={step.title} className="grid grid-cols-[16px_minmax(0,1fr)] gap-x-2">
-            <span className="text-muted tabular-nums">{i + 1}</span>
-            <div>
-              <p className="font-medium">{step.title}</p>
-              {step.text && <p className="mt-0.5 text-muted">{step.text}</p>}
-            </div>
-          </li>
-        ))}
-      </ol>
-    </Card>
   );
 }
 

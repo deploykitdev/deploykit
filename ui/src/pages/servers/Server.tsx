@@ -19,13 +19,16 @@ import { Time } from "../../components/Time";
 import { useToast } from "../../components/Toast";
 import { formatDuration } from "../../format";
 import { t } from "../../lang";
-import { MockedApps, useMockedReading } from "../../mocks/server/ServerMocks";
 import { useOrganization } from "../organization/OrganizationLayout";
 import { canChangeServers } from "../organization/roles";
 import { useShellHeader } from "../Shell";
+import { nextPoll } from "../apps/list";
+import { usePolled } from "../apps/usePolled";
+import { useTemplates } from "../apps/useTemplates";
 import { providerTitle } from "../settings/providers";
 import { brought, canUpgrade, carrierName, carrierRows, enrolled, offersInstall, upgradeFailed, type CarrierRow } from "./agent";
 import { AgentInstallCard } from "./AgentInstall";
+import { AppsCard, type ServerApps } from "./AppsCard";
 import { NetworkCard } from "./NetworkCard";
 import { knowsEveryPeer } from "./network";
 import { forgetInstall, rememberedInstall, rememberInstall } from "./installs";
@@ -83,6 +86,7 @@ export type ServerViewProps = {
   providers?: Provider[];
   release?: AgentRelease;
   agent?: AgentInfoState;
+  apps?: ServerApps;
   usage?: Usage;
   upkeep?: UpkeepState;
   rebooting?: boolean;
@@ -114,6 +118,7 @@ export function ServerView({
   providers,
   release,
   agent,
+  apps = {},
   usage = notLoaded,
   upkeep = {},
   rebooting = false,
@@ -224,7 +229,7 @@ export function ServerView({
                     {t("Terminal")}
                   </RouterLink>
                 )}
-                <RouterLink to={`/${organizationId}/apps/new`} className={buttonClass({ variant: "primary" })}>
+                <RouterLink to={`/${organizationId}/catalog`} className={buttonClass({ variant: "primary" })}>
                   <AddIcon aria-hidden />
                   {t("New app")}
                 </RouterLink>
@@ -361,9 +366,9 @@ export function ServerView({
         ) : enrolled(s) ? (
           <RunningServer
             key={s.id}
-            live={s.connected}
             usage={usage}
             now={now}
+            apps={<AppsCard server={s} state={apps} now={now} />}
             upkeep={<UpkeepCard server={s} state={upkeep} now={now} to={`${base}/upkeep`} />}
             details={
               <>
@@ -413,8 +418,7 @@ function Columns({ side, children }: { side: ReactNode; children: ReactNode }) {
   );
 }
 
-function RunningServer({ live, usage, now, upkeep, details }: { live: boolean; usage: Usage; now: Date; upkeep: ReactNode; details: ReactNode }) {
-  const reading = useMockedReading(live);
+function RunningServer({ usage, now, apps, upkeep, details }: { usage: Usage; now: Date; apps: ReactNode; upkeep: ReactNode; details: ReactNode }) {
   return (
     <>
       <UsageCard usage={usage} now={now} />
@@ -426,7 +430,7 @@ function RunningServer({ live, usage, now, upkeep, details }: { live: boolean; u
           </>
         }
       >
-        <MockedApps reading={reading} live={live} />
+        {apps}
       </Columns>
     </>
   );
@@ -699,6 +703,12 @@ function LoadedServer({ id, place }: { id: string; place: ServerPlace }) {
   const usage = useUsage(organization.id, id, { shown: ready && place === "overview", connected });
   const session = `${server?.connectedAt ?? ""}${server?.agentVersion ?? ""}`;
   const upkeep = useUpkeep(organization.id, id, { shown: ready && place !== "agent", connected, session });
+  const templates = useTemplates();
+  const apps = usePolled(
+    ready && place === "overview" ? organization.id : null,
+    () => api.apps(organization.id).then((list) => list.apps.filter((app) => app.serverId === id)),
+    nextPoll,
+  );
   useEffect(() => {
     if (!connected) {
       setAgent(undefined);
@@ -811,6 +821,7 @@ function LoadedServer({ id, place }: { id: string; place: ServerPlace }) {
       providers={providers}
       release={release}
       agent={agent}
+      apps={{ apps: apps.value, templates, error: apps.error, onRetry: apps.retry }}
       usage={usage}
       upkeep={upkeep.state}
       rebooting={rebooting}

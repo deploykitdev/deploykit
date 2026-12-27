@@ -284,7 +284,9 @@ export type ServiceKind = DatabaseEngine | "mongodb" | "clickhouse" | "redis";
 
 export type TemplateDomain = { name: string; service: string; port: number; about?: string };
 
-export type TemplatePort = { name: string; service: string; port: number; protocol: "tcp" | "udp"; about?: string };
+export type Protocol = "tcp" | "udp";
+
+export type TemplatePort = { name: string; service: string; port: number; protocol: Protocol; prefer?: number; fixed?: boolean; about?: string };
 
 export type TemplateNeed = { name: string; engine: DatabaseEngine; version: string; about?: string };
 
@@ -296,6 +298,7 @@ export type TemplateQuestion = {
   options?: { value: string; label: string }[];
   default?: string;
   optional?: boolean;
+  once?: boolean;
 };
 
 export type TemplateVariable = { name: string; from?: string; generate?: { kind: string }; ask?: TemplateQuestion };
@@ -337,6 +340,105 @@ export type Template = Omit<TemplateSummary, "services"> & {
 export type TemplateCategory = { id: string; title: string };
 
 export type Catalog = { categories: TemplateCategory[]; templates: TemplateSummary[] };
+
+export type AppDomain = { name: string; host: string; hostPort?: number };
+
+export type AppPort = { name: string; protocol: Protocol; hostPort: number };
+
+export type AppPhase = "pulling" | "starting" | "running" | "degraded" | "failed" | "stopped" | "removing" | "removed";
+
+export type AppProblemCode =
+  | "image_not_found"
+  | "image_denied"
+  | "pull_failed"
+  | "port_taken"
+  | "no_network_left"
+  | "disk_full"
+  | "out_of_memory"
+  | "exited"
+  | "unhealthy"
+  | "timed_out"
+  | "refused"
+  | "container_gone"
+  | "no_engine"
+  | "no_record";
+
+export type AppProblem = { code: AppProblemCode; message: string; params?: Params; container?: string; output?: string };
+
+export type ContainerStatus = "waiting" | "created" | "starting" | "running" | "healthy" | "unhealthy" | "restarting" | "exited";
+
+export type ContainerState = {
+  name: string;
+  runOnce?: boolean;
+  status: ContainerStatus;
+  ready: boolean;
+  exitCode?: number;
+  restarts?: number;
+  startedAt?: string;
+};
+
+export type AppState = {
+  deploymentId?: string;
+  phase: AppPhase;
+  problem?: AppProblem;
+  containers: ContainerState[];
+  wentBackTo?: ContainerState[];
+};
+
+export type App = {
+  id: string;
+  organizationId: string;
+  serverId: string;
+  name: string;
+  template: string;
+  domains: AppDomain[];
+  ports: AppPort[];
+  want: "running" | "stopped" | "removed";
+  deleteVolumes?: boolean;
+  deploymentId: string;
+  state?: AppState;
+  sendProblem?: Problem;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AppList = { apps: App[]; n: number };
+
+export type AppInstall = {
+  serverId: string;
+  template: string;
+  name: string;
+  domains: AppDomain[];
+  ports: AppPort[];
+  answers: Record<string, string>;
+};
+
+export type DeploymentStatus = "in_progress" | "succeeded" | "failed" | "superseded";
+
+export type Deployment = {
+  id: string;
+  appId: string;
+  version: string;
+  domains: AppDomain[];
+  ports: AppPort[];
+  rollbackTo?: string;
+  createdBy?: string;
+  status: DeploymentStatus;
+  problem?: AppProblem;
+  hasPlan: boolean;
+  createdAt: string;
+  endedAt?: string;
+};
+
+export type DeploymentList = { deployments: Deployment[]; n: number };
+
+export type AppStep = { title: string; text?: string; open?: string; show?: { name: string; value: string }[] };
+
+export type AppLogLine = { time: string; container: string; stderr?: boolean; text: string };
+
+export type AppLogs = { lines: AppLogLine[] };
+
+export type AppSettings = { template: { domains: TemplateDomain[]; ports: TemplatePort[] } };
 
 export type ErrorCode =
   | "conflict"
@@ -543,6 +645,19 @@ export const api = {
     request<JobWithOutput>("GET", `${organizationPath(organizationId)}/jobs/${encodeURIComponent(id)}?offset=${offset}`),
   catalog: () => request<Catalog>("GET", "/catalog"),
   template: (slug: string) => request<Template>("GET", `/catalog/${encodeURIComponent(slug)}`),
+  apps: (organizationId: string) => request<AppList>("GET", `${organizationPath(organizationId)}/apps`),
+  app: (organizationId: string, id: string) => request<App>("GET", appPath(organizationId, id)),
+  installApp: (organizationId: string, install: AppInstall) => request<App>("POST", `${organizationPath(organizationId)}/apps`, install),
+  updateApp: (organizationId: string, id: string, update: { name?: string; want?: "running" | "stopped" }) => request<App>("PATCH", appPath(organizationId, id), update),
+  removeApp: (organizationId: string, id: string, deleteData: boolean) => request<App>("DELETE", `${appPath(organizationId, id)}?deleteVolumes=${deleteData}`),
+  forgetApp: (organizationId: string, id: string) => request<void>("POST", `${appPath(organizationId, id)}/forget`),
+  appSettings: (organizationId: string, id: string) => request<AppSettings>("GET", `${appPath(organizationId, id)}/settings`),
+  appFirstSteps: (organizationId: string, id: string) => request<{ steps: AppStep[] }>("GET", `${appPath(organizationId, id)}/first-steps`).then(({ steps }) => steps),
+  appLogs: (organizationId: string, id: string, after?: string) =>
+    request<AppLogs>("GET", `${appPath(organizationId, id)}/logs${after ? `?after=${encodeURIComponent(after)}` : ""}`),
+  deployments: (organizationId: string, id: string) => request<DeploymentList>("GET", `${appPath(organizationId, id)}/deployments`).then(({ deployments }) => deployments),
+  deployAgain: (organizationId: string, id: string, after: string, changed: Partial<Pick<AppInstall, "domains" | "ports">> = {}) =>
+    request<Deployment>("POST", `${appPath(organizationId, id)}/deployments`, { after, ...changed }),
   agentRelease: () => request<AgentRelease>("GET", "/agent"),
   deleteServer: (organizationId: string, id: string) => request<Server>("DELETE", serverPath(organizationId, id)),
   // Only a failed server; a "conflict" error for any other. The provider isn't asked, so it may still bill for it.
@@ -559,6 +674,10 @@ function connectionPath(organizationId: string, id: string) {
 
 function serverPath(organizationId: string, id: string) {
   return `${organizationPath(organizationId)}/servers/${encodeURIComponent(id)}`;
+}
+
+function appPath(organizationId: string, id: string) {
+  return `${organizationPath(organizationId)}/apps/${encodeURIComponent(id)}`;
 }
 
 // In development, the dev loop marks API responses served while the

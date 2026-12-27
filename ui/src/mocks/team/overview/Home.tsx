@@ -565,7 +565,6 @@ function AppRow({ app, team, healthy, hours }: { app: ListedApp; team: Team; hea
 }
 
 function InstallRow({ install }: { install: Install }) {
-  const paths = usePaths();
   return (
     <Row style={{ height: 48 }}>
       <Cell>
@@ -575,7 +574,7 @@ function InstallRow({ install }: { install: Install }) {
         <div className="flex min-w-0 items-center gap-3">
           <AppLogo name={install.app} template={install.template} />
           <span className="truncate text-sm">
-            {install.slug === "stats" ? <Link to={paths.installing}>{install.app}</Link> : <span className="font-medium">{install.app}</span>}
+            <span className="font-medium">{install.app}</span>
           </span>
         </div>
       </Cell>

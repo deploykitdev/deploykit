@@ -31,12 +31,12 @@ Hosted platforms are easy, but you rent them and play by their rules. Your own s
 - **Bring a server you already have,** from any provider or your own cupboard.
 - **See how each one is doing,** right now, and when its disk will fill up.
 - **Update deploykit once,** and its agent on every server follows.
+- **Install an app from the [catalog](https://github.com/deploykitdev/catalog),** with its database and passwords made for you.
 - **Automate it,** with an API and access tokens.
 
 ## Coming next
 
 - [ ] Deploy your apps
-- [ ] Install apps from the [catalog](https://github.com/deploykitdev/catalog)
 - [ ] Domains
 - [ ] Logs
 - [ ] Backups

@@ -1,16 +1,18 @@
 import { useState, type ReactNode } from "react";
 import { Link as RouterLink } from "react-router";
+import { AppLogo } from "../../components/AppLogo";
 import { BackLink } from "../../components/BackLink";
 import { Card, CardFooter, CardHeader } from "../../components/Card";
 import { OpenIcon, RepositoryIcon, SearchIcon, type Icon } from "../../components/icons";
 import { Input } from "../../components/Input";
 import { Link, LinkButton } from "../../components/Link";
 import { PageHeader } from "../../components/PageHeader";
+import { MarkLegend, ServiceMarks } from "../../components/ServiceMark";
 import type { Template } from "../data";
 import { usePaths } from "../routes";
 import { byRoom, catalog, formatMemory, installed, standing } from "./data";
 import { ComposeIcon, ImageIcon } from "./icons";
-import { AppIcon, MarkLegend, MemoryTrack, Page, ServiceMarks, servicesWord } from "./parts";
+import { MemoryTrack } from "./parts";
 
 const notInstalled = catalog.filter((t) => !installed(t));
 
@@ -27,7 +29,7 @@ export function NewAppPage() {
   const shown = q ? catalog.filter((t) => `${t.name} ${t.tagline} ${t.category}`.toLowerCase().includes(q)) : notInstalled;
 
   return (
-    <Page tab="Apps">
+    <>
       <PageHeader back={<BackLink to={paths.apps}>Apps</BackLink>} title="What do you want to run?" facts={["Pick one, then choose a server and a domain for it"]} />
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
         <Card className="flex flex-col">
@@ -77,7 +79,7 @@ export function NewAppPage() {
           </Card>
         </div>
       </div>
-    </Page>
+    </>
   );
 }
 
@@ -86,15 +88,15 @@ function TemplateCell({ template: t }: { template: Template }) {
   return (
     <li className="bg-surface">
       <RouterLink
-        to={paths.install}
+        to={paths.catalog}
         className="flex h-full min-h-18 items-center gap-3 px-5 transition-colors duration-100 ease-out hover:bg-row-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
       >
-        <AppIcon name={t.name} />
+        <AppLogo name={t.name} />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-3">
             <span className="min-w-0 flex-1 truncate text-sm font-medium">{t.name}</span>
             <ServiceMarks services={t.services.map(standing)} />
-            <span className="sr-only">{servicesWord(t.services.length)}</span>
+            <span className="sr-only">{t.services.length === 1 ? "1 service" : `${t.services.length} services`}</span>
             <span className="w-13 shrink-0 text-right whitespace-nowrap text-xs text-muted">{formatMemory(t.minMemoryMB)}</span>
           </span>
           <span className="mt-0.5 line-clamp-2 text-xs text-pretty text-muted">{t.tagline}</span>

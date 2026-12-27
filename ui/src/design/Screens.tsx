@@ -16,6 +16,8 @@ import { LogInView } from "../pages/LogIn";
 import { RegisterView } from "../pages/Register";
 import { ShellView } from "../pages/Shell";
 import { portrait, scene } from "./portrait";
+import { appListScreens } from "./appListScreens";
+import { appScreens } from "./appScreens";
 import { catalogScreens } from "./catalogScreens";
 import { serverScreens } from "./serverScreens";
 
@@ -141,6 +143,8 @@ const deviceLogin: DeviceLogin = {
 const screens: Record<string, { page: ReactNode; values?: Record<string, string> }> = {
   ...serverScreens(user),
   ...catalogScreens(user),
+  ...appListScreens(user),
+  ...appScreens(user),
   login: { page: <LogInView /> },
   "login-signup-open": { page: <LogInView signupOpen /> },
   "login-missing": {

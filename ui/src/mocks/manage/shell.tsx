@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { buttonClass, IconButton } from "../../components/Button";
-import { cx } from "../../components/cx";
 import { ExternalIcon, MoreIcon } from "../../components/icons";
 import { Link } from "../../components/Link";
 import { useShellHeader } from "../../pages/Shell";
@@ -40,12 +39,11 @@ export function Mono({ children }: { children: ReactNode }) {
   return <span className="font-mono">{children}</span>;
 }
 
-/** DomainLink is an address people can visit; quiet steps it back under a row title, and bare drops the arrow where a long list would repeat it. */
-export function DomainLink({ domain, quiet, bare }: { domain: string; quiet?: boolean; bare?: boolean }) {
+export function DomainLink({ domain }: { domain: string }) {
   return (
-    <Link href={`https://${domain}`} target="_blank" rel="noreferrer" className={cx("inline-flex min-w-0 items-center gap-1 font-mono font-normal!", quiet && "text-muted! hover:text-fg!")}>
+    <Link href={`https://${domain}`} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 font-mono font-normal!">
       <span className="truncate">{domain}</span>
-      {!bare && <ExternalIcon aria-hidden className="size-3.5 shrink-0 text-muted" />}
+      <ExternalIcon aria-hidden className="size-3.5 shrink-0 text-muted" />
     </Link>
   );
 }
