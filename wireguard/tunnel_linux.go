@@ -30,6 +30,10 @@ const (
 
 	lookupInterval = time.Minute
 	lookupTimeout  = 5 * time.Second
+
+	// Given more peers at once, wgctrl drops the settings of one that is removed and added again
+	// (peerBatchChunk and knownPeers in wgctrl/internal/wglinux/configure_linux.go).
+	mostPeersAtOnce = 32
 )
 
 var virtualLinks = []string{"bridge", "veth", "wireguard", "tuntap", "dummy", "vxlan", "ipip", "gre", "sit"}
@@ -41,6 +45,7 @@ type Tunnel struct {
 	firewall []byte
 	deleted  bool
 	observer lookup
+	leftAt   map[wgtypes.Key]netip.AddrPort
 
 	unknownSince time.Time
 }
@@ -106,7 +111,7 @@ func (t *Tunnel) SetTunnel(ctx context.Context, want *deploykit.TunnelConfig) er
 	if o := want.Observer; o != nil {
 		peers = append(peers, deploykit.TunnelPeerConfig{Key: o.Key, TryAt: t.observer.at(o.Address)})
 	}
-	if err := setPeers(wg, want.Secret, want.Port, peers); err != nil {
+	if err := t.setPeers(wg, want.Secret, want.Port, peers); err != nil {
 		return err
 	}
 	if err := setAddress(link, want.Address); err != nil {
@@ -220,11 +225,12 @@ func (t *Tunnel) FindTunnelPeers(context.Context) ([]deploykit.TunnelPeer, error
 	}
 	var peers []deploykit.TunnelPeer
 	for _, p := range device.Peers {
-		found := deploykit.TunnelPeer{Key: deploykit.NetworkKey(p.PublicKey.String()), LastHandshake: p.LastHandshakeTime, Received: p.ReceiveBytes}
-		if p.Endpoint != nil {
-			found.Endpoint = plain(p.Endpoint.AddrPort())
-		}
-		peers = append(peers, found)
+		peers = append(peers, deploykit.TunnelPeer{
+			Key:           deploykit.NetworkKey(p.PublicKey.String()),
+			Endpoint:      endpointOf(p),
+			LastHandshake: p.LastHandshakeTime,
+			Received:      p.ReceiveBytes,
+		})
 	}
 	return peers, nil
 }
@@ -240,7 +246,9 @@ func (t *Tunnel) FindLocalAddresses(context.Context) ([]netip.Addr, error) {
 	}
 	var addresses []netip.Addr
 	for _, link := range links {
-		if slices.Contains(virtualLinks, link.Type()) && !slices.ContainsFunc(defaults, func(r netlink.Route) bool { return r.LinkIndex == link.Attrs().Index }) {
+		isOurs := link.Attrs().Name == deploykit.NetworkInterface
+		leadsOutside := slices.ContainsFunc(defaults, func(r netlink.Route) bool { return r.LinkIndex == link.Attrs().Index })
+		if isOurs || slices.Contains(virtualLinks, link.Type()) && !leadsOutside {
 			continue
 		}
 		found, err := list(func() ([]netlink.Addr, error) { return netlink.AddrList(link, netlink.FAMILY_ALL) })
@@ -273,7 +281,19 @@ func defaultRoutes() ([]netlink.Route, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list routes: %w", err)
 	}
-	return slices.DeleteFunc(routes, func(r netlink.Route) bool { return !isDefault(r) }), nil
+	var defaults []netlink.Route
+	for _, r := range routes {
+		if !isDefault(r) {
+			continue
+		}
+		if len(r.MultiPath) == 0 {
+			defaults = append(defaults, r)
+		}
+		for _, hop := range r.MultiPath {
+			defaults = append(defaults, netlink.Route{LinkIndex: hop.LinkIndex, MTU: r.MTU})
+		}
+	}
+	return defaults, nil
 }
 
 func isDefault(r netlink.Route) bool {
@@ -348,7 +368,7 @@ func outboundMTU() int {
 	smallest := 0
 	for _, r := range routes {
 		link, err := netlink.LinkByIndex(r.LinkIndex)
-		if err != nil {
+		if err != nil || link.Attrs().Name == deploykit.NetworkInterface {
 			continue
 		}
 		if mtu := cmp.Or(r.MTU, link.Attrs().MTU); smallest == 0 || mtu < smallest {
@@ -358,7 +378,7 @@ func outboundMTU() int {
 	return cmp.Or(smallest, usualMTU)
 }
 
-func setPeers(wg *wgctrl.Client, networkSecret deploykit.NetworkSecret, port uint16, peers []deploykit.TunnelPeerConfig) error {
+func (t *Tunnel) setPeers(wg *wgctrl.Client, networkSecret deploykit.NetworkSecret, port uint16, peers []deploykit.TunnelPeerConfig) error {
 	secret, err := wgtypes.NewKey(networkSecret)
 	if err != nil {
 		return err
@@ -368,17 +388,22 @@ func setPeers(wg *wgctrl.Client, networkSecret deploykit.NetworkSecret, port uin
 	if err != nil {
 		return fmt.Errorf("read %s: %w", deploykit.NetworkInterface, err)
 	}
-	var change wgtypes.Config
+	var settings wgtypes.Config
 	if device.PrivateKey != secret {
-		change.PrivateKey = &secret
+		settings.PrivateKey = &secret
 	}
 	if device.ListenPort != int(port) {
-		change.ListenPort = new(int(port))
+		settings.ListenPort = new(int(port))
+	}
+	if device.FirewallMark != 0 {
+		settings.FirewallMark = new(0)
 	}
 	surplus := map[wgtypes.Key]wgtypes.Peer{}
 	for _, p := range device.Peers {
 		surplus[p.PublicKey] = p
 	}
+	leftAt := map[wgtypes.Key]netip.AddrPort{}
+	var changes []wgtypes.PeerConfig
 	for _, p := range peers {
 		key, err := wgtypes.ParseKey(string(p.Key))
 		if err != nil {
@@ -387,20 +412,42 @@ func setPeers(wg *wgctrl.Client, networkSecret deploykit.NetworkSecret, port uin
 		now, exists := surplus[key]
 		delete(surplus, key)
 		if exists && p.Renew {
-			change.Peers = append(change.Peers, wgtypes.PeerConfig{PublicKey: key, Remove: true})
+			changes = append(changes, wgtypes.PeerConfig{PublicKey: key, Remove: true})
 			now, exists = wgtypes.Peer{}, false
 		}
+		if last, known := t.leftAt[key]; known && now.Endpoint != nil {
+			heardFromElsewhereSince := endpointOf(now) != last
+			if heardFromElsewhereSince {
+				p.TryAt = netip.AddrPort{}
+			}
+		}
+		leftAt[key] = endpointOf(now)
+		if p.TryAt.IsValid() {
+			leftAt[key] = p.TryAt
+		}
 		if peer, differs := changeOf(key, p, now, exists); differs {
-			change.Peers = append(change.Peers, peer)
+			changes = append(changes, peer)
 		}
 	}
 	for key := range surplus {
-		change.Peers = append(change.Peers, wgtypes.PeerConfig{PublicKey: key, Remove: true})
+		changes = append(changes, wgtypes.PeerConfig{PublicKey: key, Remove: true})
 	}
-	if change.PrivateKey == nil && change.ListenPort == nil && len(change.Peers) == 0 {
-		return nil
+	if settings.PrivateKey != nil || settings.ListenPort != nil || settings.FirewallMark != nil {
+		if err := configure(wg, settings); err != nil {
+			return err
+		}
 	}
-	err = wg.ConfigureDevice(deploykit.NetworkInterface, change)
+	for some := range slices.Chunk(changes, mostPeersAtOnce) {
+		if err := configure(wg, wgtypes.Config{Peers: some}); err != nil {
+			return err
+		}
+	}
+	t.leftAt = leftAt
+	return nil
+}
+
+func configure(wg *wgctrl.Client, change wgtypes.Config) error {
+	err := wg.ConfigureDevice(deploykit.NetworkInterface, change)
 	if errors.Is(err, unix.EADDRINUSE) {
 		return portTaken(err)
 	}
@@ -408,6 +455,13 @@ func setPeers(wg *wgctrl.Client, networkSecret deploykit.NetworkSecret, port uin
 		return fmt.Errorf("configure %s: %w", deploykit.NetworkInterface, err)
 	}
 	return nil
+}
+
+func endpointOf(p wgtypes.Peer) netip.AddrPort {
+	if p.Endpoint == nil {
+		return netip.AddrPort{}
+	}
+	return plain(p.Endpoint.AddrPort())
 }
 
 func asTheKernelKeepsIt(k wgtypes.Key) wgtypes.Key {
@@ -433,7 +487,10 @@ func changeOf(key wgtypes.Key, want deploykit.TunnelPeerConfig, now wgtypes.Peer
 	if now.PersistentKeepaliveInterval != keepalive {
 		change.PersistentKeepaliveInterval, differs = new(keepalive), true
 	}
-	if want.TryAt.IsValid() && (now.Endpoint == nil || plain(now.Endpoint.AddrPort()) != want.TryAt) {
+	if now.PresharedKey != (wgtypes.Key{}) {
+		change.PresharedKey, differs = new(wgtypes.Key{}), true
+	}
+	if want.TryAt.IsValid() && endpointOf(now) != want.TryAt {
 		change.Endpoint, differs = net.UDPAddrFromAddrPort(want.TryAt), true
 	}
 	return change, differs
@@ -470,7 +527,7 @@ func setAddress(link netlink.Link, want netip.Addr) error {
 }
 
 func setRoutes(link netlink.Link, want *deploykit.TunnelConfig) error {
-	have, err := list(func() ([]netlink.Route, error) { return netlink.RouteList(link, netlink.FAMILY_V4) })
+	have, err := list(func() ([]netlink.Route, error) { return netlink.RouteList(link, netlink.FAMILY_ALL) })
 	if err != nil {
 		return fmt.Errorf("list routes of %s: %w", deploykit.NetworkInterface, err)
 	}
