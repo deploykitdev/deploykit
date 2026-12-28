@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -67,35 +68,65 @@ func TestProxy_KeepsItsGatewayWhenItJoinsAnotherNetwork(t *testing.T) {
 
 func TestProxy_TellsTheAppWhoAsks(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS != "linux" {
-		t.Skip("Docker Desktop hides who asks")
+	if runtime.GOOS != "linux" || os.Getuid() != 0 {
+		t.Skip("only root can make a client that is outside this computer")
 	}
 	f := newProxyFixture(t)
 	f.serve(f.web("web").route("app.test"))
-
-	t.Run("IPv4", func(t *testing.T) {
-		f.mustAnswer("app.test", "web "+f.host.String())
-	})
-	t.Run("IPv6", func(t *testing.T) {
-		if _, err := os.Stat("/proc/net/if_inet6"); err != nil {
-			if os.Getenv("CI") != "" {
-				t.Fatal("the kernel has no IPv6, and only CI is sure to test it")
+	client := newOutsideClient(t)
+	for family, x := range map[string]struct{ server, client netip.Addr }{
+		"IPv4": {client.serverIPv4, client.IPv4},
+		"IPv6": {client.serverIPv6, client.IPv6},
+	} {
+		t.Run(family, func(t *testing.T) {
+			if !x.client.IsValid() {
+				t.Skip("the kernel has no IPv6")
 			}
-			t.Skip("the kernel has no IPv6")
+			at := "http://" + netip.AddrPortFrom(x.server, uint16(f.proxy.HTTPPort)).String()
+			answer := must(t, "ip", "netns", "exec", client.name, "curl", "-sS", "-m", "60", "-H", "Host: app.test", "-H", "X-Forwarded-For: 6.6.6.6", at)
+			if want := "web " + x.client.String(); answer != want {
+				t.Errorf("the app hears %q, want %q", answer, want)
+			}
+		})
+	}
+}
+
+type outsideClient struct {
+	name                   string
+	IPv4, IPv6             netip.Addr
+	serverIPv4, serverIPv6 netip.Addr
+}
+
+func newOutsideClient(t *testing.T) *outsideClient {
+	t.Helper()
+	n := rand.N(1 << 14)
+	c := &outsideClient{name: fmt.Sprintf("dkc%d", n)}
+	ours, theirs := fmt.Sprintf("dkh%d", n), fmt.Sprintf("dkp%d", n)
+	must(t, "ip", "netns", "add", c.name)
+	t.Cleanup(func() { must(t, "ip", "netns", "del", c.name) })
+	must(t, "ip", "link", "add", ours, "type", "veth", "peer", "name", theirs, "netns", c.name)
+	t.Cleanup(func() { must(t, "ip", "link", "del", ours) })
+	must(t, "ip", "link", "set", ours, "up")
+	must(t, "ip", "-n", c.name, "link", "set", theirs, "up")
+	join := func(server, client netip.Addr, bits int, flags ...string) {
+		must(t, "ip", append([]string{"addr", "add", netip.PrefixFrom(server, bits).String(), "dev", ours}, flags...)...)
+		must(t, "ip", append([]string{"-n", c.name, "addr", "add", netip.PrefixFrom(client, bits).String(), "dev", theirs}, flags...)...)
+		must(t, "ip", "-n", c.name, "route", "add", "default", "via", server.String())
+	}
+	block := [4]byte{198, 18, byte(n >> 6), byte(n << 2)}
+	c.serverIPv4 = netip.AddrFrom4(block).Next()
+	c.IPv4 = c.serverIPv4.Next()
+	join(c.serverIPv4, c.IPv4, 30)
+	if _, err := os.Stat("/proc/net/if_inet6"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("the kernel has no IPv6, and only CI is sure to test it")
 		}
-		network := f.proxy.Name + "-client"
-		mustDocker(t, "network", "create", "--ipv6", network)
-		t.Cleanup(func() { mustDocker(t, "network", "rm", network) })
-		id := mustDocker(t, "run", "-d", "--network", network, busybox, "sleep", "600")
-		t.Cleanup(func() { mustDocker(t, "rm", "-f", id) })
-		ours, err := netip.ParseAddr(mustDocker(t, "network", "inspect", "-f", `{{range .IPAM.Config}}{{if ge (len .Gateway) 16}}{{.Gateway}}{{end}}{{end}}`, network))
-		if err != nil || !ours.Is6() {
-			t.Fatalf("address=%s err=%v", ours, err)
-		}
-		f := *f
-		f.host = ours
-		f.mustAnswer("app.test", "web "+ours.String())
-	})
+		return c
+	}
+	c.serverIPv6 = netip.MustParseAddr(fmt.Sprintf("2001:db8:%x::1", n))
+	c.IPv6 = c.serverIPv6.Next()
+	join(c.serverIPv6, c.IPv6, 64, "nodad")
+	return c
 }
 
 func TestProxy_ServesOnWithoutAnyoneAfterARestart(t *testing.T) {
@@ -353,11 +384,16 @@ func mustFindHostAddress(tb testing.TB) netip.Addr {
 
 func mustDocker(tb testing.TB, args ...string) string {
 	tb.Helper()
-	out, err := exec.Command("docker", args...).Output()
+	return must(tb, "docker", args...)
+}
+
+func must(tb testing.TB, name string, args ...string) string {
+	tb.Helper()
+	out, err := exec.Command(name, args...).Output()
 	if err != nil {
 		var exit *exec.ExitError
 		errors.As(err, &exit)
-		tb.Fatalf("docker %s: %v %s", strings.Join(args, " "), err, cmp.Or(exit, &exec.ExitError{}).Stderr)
+		tb.Fatalf("%s %s: %v %s", name, strings.Join(args, " "), err, cmp.Or(exit, &exec.ExitError{}).Stderr)
 	}
 	return strings.TrimSpace(string(out))
 }
