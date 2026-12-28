@@ -231,6 +231,24 @@ All servers of an organization are joined by WireGuard tunnels, each to each, be
 - **A broken tunnel doesn't make a server need attention** while no app uses the network. The server's page and `deployctl server show` say it.
 - **`wireguard`'s tests need root,** since each server in them is a network namespace. CI runs them with `sudo`; elsewhere they are skipped.
 
+## Proxy
+
+Apps on a domain are reached through Caddy, in one container per server. `ProxyKeeper` keeps it as `NetworkKeeper` keeps the private network, and `docker.Proxy` is the `ProxyEngine` it needs. Nothing gives it a `Route` yet, and it serves plain HTTP: routes in specs, then certificates, then the dashboard come next, and until then a domain without a port is refused (see Apps).
+
+- **Caddy is a container, not part of the agent,** so sites stay up while the agent upgrades and after it is uninstalled. Its image has an exact version, so a Caddy security fix is a release of the agent.
+- **It runs only while there is a route,** and until it is told the routes, `ProxyKeeper` changes nothing: an agent that has just started must not take sites down. With the last route the container goes, but its volume stays, since Let's Encrypt limits how often it gives a certificate again.
+- **Whatever holds port 80 or 443 is reported and never stopped.** The proxy starts by itself once the ports are free.
+- **Requests survive another app's network being joined.** Docker may otherwise move the container's default gateway there, and connections break. So the proxy's own network has the higher gateway priority, and a name that sorts first, which is what a Docker before 28 goes by.
+- **A new version of an app takes over without a reload,** so no request is lost. The config names a file per host (`/data/upstreams/<host>`), which Caddy reads on every request, and `LoadRoutes` replaces that file. It hands Caddy the config too, which does nothing when it is the one Caddy has.
+- **Only adding or removing a domain loads a config, and that can cut HTTP/1 connections.** Go's server closes each one whose first request it is still reading, so a client 50 ms away that connects at that instant gets no answer. HTTP/2, which browsers use over HTTPS, loses nothing. WebSockets stay open for `keepWebSocketsOnReload` (a day). Connections Caddy hasn't accepted yet move to its new listener (`tcp_migrate_req`), but not before Linux 5.14.
+- **Changing domains in quick succession orders certificates twice,** since a load stops the orders under way. Whoever turns certificates on must wait for those first, or Let's Encrypt's limits are used up.
+- **Its network has IPv6 where Docker can make one,** so apps see who asks over IPv6 too. Elsewhere IPv6 requests still arrive, from the address of Docker's gateway.
+- **A route leads to a container by its ID,** so the old and the new version of an app can't be mixed up. A new network is joined before its route is loaded, and an old one left after.
+- **Its admin API is a Unix socket inside the container,** used through `docker exec`, so no app can reach it. Every config names the socket, and `CADDY_ADMIN` does too, since Caddy moves it for a config that doesn't.
+- **A config Caddy refuses changes nothing:** the old routes go on, and `ProxyReport.Serving` says which those are. After a restart Caddy goes on with its last config, without the agent.
+- **`docker.Proxy` saves the config, not Caddy,** which overwrites its own copy in place, so a full disk or a power cut can leave half of one and Caddy then never starts. Ours is written beside the old one and renamed, only once Caddy has taken it. A damaged one is ignored at start, and the agent loads the routes again. On a full disk everything goes on but changes, which are refused with the reason.
+- **A newer version is pulled before the old container goes,** and the two can't overlap, since they share the ports. The container is replaced only when its hash changes, which a test pins.
+
 ## Containers
 
 A server is told what should run and keeps it running. `AppRunner` is what deploykit asks for, `Reconciler` is the root's implementation of it, and `ContainerEngine` is what it needs from a container runtime, which `docker` implements with the official Go client. The agent runs it on every server, and `deployctl catalog run` on a person's computer. `ServerSender` sends each server its spec, which `ServerAppService.FindServerSpec` makes from the `App` and `Deployment` records (see Apps). An app whose plan can't be read is left out and logged, and the rest are sent.

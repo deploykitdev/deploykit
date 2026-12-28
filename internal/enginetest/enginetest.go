@@ -171,7 +171,7 @@ func healthIsFollowed(t *testing.T, engine deploykit.ContainerEngine) {
 }
 
 func takenPortIsRefused(t *testing.T, engine deploykit.ContainerEngine) {
-	port := holdPort(t)
+	port := HoldPort(t)
 	first, second := newApp(t, engine, StaysUp), newApp(t, engine, StaysUp)
 	for _, app := range []*deploykit.AppSpec{first, second} {
 		app.Ports = []deploykit.PortSpec{{Container: "web", Port: 80, Protocol: deploykit.ProtocolTCP, HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: port}}
