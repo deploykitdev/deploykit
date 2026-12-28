@@ -1024,7 +1024,7 @@ func (s *server) peers() (peers []deploykit.TunnelPeer) {
 
 func (s *server) ping(to netip.Addr) {
 	s.t.Helper()
-	s.run("sh", "-c", "for i in $(seq 60); do ping -c 1 -W 1 "+to.String()+" && exit; done; exit 1")
+	s.run("sh", "-c", "for i in $(seq 60); do ping -c 1 -W 1 "+to.String()+" && exit; sleep 1; done; exit 1")
 }
 
 func (s *server) reaches(address string) {
