@@ -1,6 +1,7 @@
 package docker_test
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"errors"
@@ -42,6 +43,49 @@ func TestProxy_SwitchesToAnotherApp(t *testing.T) {
 	waitFor(t, "leaving the first app's network", func() bool {
 		return slices.Equal(f.mustFind().AppNetworks, []deploykit.AppID{second.app.AppID})
 	})
+}
+
+func TestProxy_SwitchesWithoutLosingARequestOnItsWay(t *testing.T) {
+	t.Parallel()
+	f := newProxyFixture(t)
+	f.serve(f.web("first").route("app.test"))
+	f.mustAnswer("app.test", "first")
+	connected := f.dial()
+	f.serve(f.web("second").route("app.test"))
+	fmt.Fprint(connected, "GET / HTTP/1.1\r\nHost: app.test\r\nConnection: close\r\n\r\n")
+	if answer, err := io.ReadAll(connected); err != nil || !strings.Contains(string(answer), "second ") {
+		t.Errorf("answer=%q err=%v", answer, err)
+	}
+}
+
+func TestProxy_KeepsWebSocketsOpenWhenAnotherDomainIsAdded(t *testing.T) {
+	t.Parallel()
+	f := newProxyFixture(t)
+	socket, web := f.echoingWebSocket().route("socket.test"), f.web("web").route("web.test")
+	f.serve(socket)
+	connected := f.dial()
+	fmt.Fprint(connected, "GET / HTTP/1.1\r\nHost: socket.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+	r := bufio.NewReader(connected)
+	if res, err := http.ReadResponse(r, nil); err != nil || res.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	f.serve(socket, web)
+	f.mustAnswer("web.test", "web")
+	fmt.Fprintln(connected, "still here")
+	if echo, err := r.ReadString('\n'); err != nil || echo != "still here\n" {
+		t.Errorf("echo=%q err=%v", echo, err)
+	}
+}
+
+func TestProxy_ForgetsTheAddressOfARemovedDomain(t *testing.T) {
+	t.Parallel()
+	f := newProxyFixture(t)
+	web := f.web("web")
+	f.serve(web.route("a.test"), web.route("b.test"))
+	f.serve(web.route("b.test"))
+	if left := mustDocker(t, "exec", f.proxy.Name, "ls", "/data/upstreams"); left != "b.test" {
+		t.Errorf("left=%q", left)
+	}
 }
 
 func TestProxy_KeepsItsGatewayWhenItJoinsAnotherNetwork(t *testing.T) {
@@ -134,6 +178,38 @@ func TestProxy_ServesOnWithoutAnyoneAfterARestart(t *testing.T) {
 	f := newProxyFixture(t)
 	f.serve(f.web("web").route("app.test"))
 	f.keeper.Close()
+	mustDocker(t, "restart", "-t", "1", f.proxy.Name)
+	f.mustAnswer("app.test", "web")
+}
+
+func TestProxy_ServesOnWhenTheDiskIsFull(t *testing.T) {
+	t.Parallel()
+	f := newProxyFixture(t)
+	mustDocker(t, "volume", "create", "--opt", "type=tmpfs", "--opt", "device=tmpfs", "--opt", "o=size=1m", f.proxy.Name)
+	keepsWhatIsInMemory := mustDocker(t, "run", "-d", "-v", f.proxy.Name+":/data", busybox, "sleep", "infinity")
+	defer mustDocker(t, "rm", "-f", keepsWhatIsInMemory)
+	first, second := f.web("first").route("app.test"), f.web("second").route("app.test")
+	f.serve(first)
+	mustDocker(t, "exec", f.proxy.Name, "sh", "-c", "! cat /dev/zero >/data/filler")
+	f.apply(second)
+	f.mustReport("a full disk", func(r *deploykit.ProxyReport) bool {
+		return r.Problem != nil && strings.Contains(r.Problem.Detail, "No space left") && slices.Equal(r.Serving, []deploykit.Route{first})
+	})
+	f.mustAnswer("app.test", "first")
+	f.serve(first)
+	mustDocker(t, "restart", "-t", "1", f.proxy.Name)
+	f.mustAnswer("app.test", "first")
+	f.serve(first)
+	mustDocker(t, "exec", f.proxy.Name, "rm", "/data/filler")
+	f.serve(second)
+	f.mustAnswer("app.test", "second")
+}
+
+func TestProxy_StartsWithoutAConfigThatAPowerCutDamaged(t *testing.T) {
+	t.Parallel()
+	f := newProxyFixture(t)
+	f.serve(f.web("web").route("app.test"))
+	mustDocker(t, "exec", f.proxy.Name, "sh", "-c", ": >/data/caddy.json; : >/data/upstreams/app.test")
 	mustDocker(t, "restart", "-t", "1", f.proxy.Name)
 	f.mustAnswer("app.test", "web")
 }
@@ -275,12 +351,18 @@ func (a *proxiedApp) route(host string) deploykit.Route {
 
 func (f *proxyFixture) web(name string) *proxiedApp {
 	f.t.Helper()
+	command := []string{"caddy", "respond", "--listen", ":8080", name + " {http.request.header.X-Forwarded-For}"}
+	return f.start(command, "wget", "-qO-", "http://127.0.0.1:8080/")
+}
+
+func (f *proxyFixture) start(command []string, answers ...string) *proxiedApp {
+	f.t.Helper()
 	app := newAppInHeldSlot(f.t, f.engine, "")
 	app.Containers[0].Image = caddy
-	app.Containers[0].Command = []string{"caddy", "respond", "--listen", ":8080", name + " {http.request.header.X-Forwarded-For}"}
+	app.Containers[0].Command = command
 	c := mustStart(f.t, f.engine, app)
 	waitFor(f.t, "app that answers", func() bool {
-		return exec.Command("docker", "exec", c.ID, "wget", "-qO-", "http://127.0.0.1:8080/").Run() == nil
+		return exec.Command("docker", append([]string{"exec", c.ID}, answers...)...).Run() == nil
 	})
 	f.t.Cleanup(func() {
 		f.keeper.Close()
@@ -289,6 +371,25 @@ func (f *proxyFixture) web(name string) *proxiedApp {
 		}
 	})
 	return &proxiedApp{app: app, container: c}
+}
+
+func (f *proxyFixture) echoingWebSocket() *proxiedApp {
+	f.t.Helper()
+	const upgradeThenEcho = `while read -r line && [ "$line" != "$(printf '\r')" ]; do :; done
+printf 'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n'
+exec cat`
+	return f.start([]string{"nc", "-lk", "-p", "8080", "-e", "sh", "-c", upgradeThenEcho}, "nc", "-z", "127.0.0.1", "8080")
+}
+
+func (f *proxyFixture) dial() net.Conn {
+	f.t.Helper()
+	c, err := net.Dial("tcp", netip.AddrPortFrom(f.host, uint16(f.proxy.HTTPPort)).String())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { c.Close() })
+	c.SetDeadline(time.Now().Add(hung))
+	return c
 }
 
 func (f *proxyFixture) apply(routes ...deploykit.Route) {

@@ -42,7 +42,7 @@ type proxyStart struct {
 
 func NewProxyKeeper(engine ProxyEngine) *ProxyKeeper {
 	return &ProxyKeeper{
-		CheckInterval: 15 * time.Second,
+		CheckInterval: 5 * time.Second,
 		StartInterval: 500 * time.Millisecond,
 		StartTimeout:  30 * time.Second,
 		Logger:        slog.New(slog.DiscardHandler),

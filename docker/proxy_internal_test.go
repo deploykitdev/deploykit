@@ -11,7 +11,7 @@ import (
 
 func TestProxy_AnAgentUpgradeAloneDoesNotReplaceIt(t *testing.T) {
 	t.Parallel()
-	const hashOnEveryServer = "ab5103ea1d7d8a5e"
+	const hashOnEveryServer = "8f6c0e7dc3ad0db2"
 	if hash := NewProxy(NewEngine(DefaultHost, t.TempDir())).hash(); hash != hashOnEveryServer {
 		t.Errorf("hash=%s, want %s: a new hash replaces the proxy on every server, which cuts its connections", hash, hashOnEveryServer)
 	}
@@ -36,6 +36,7 @@ func TestProxy_CreateProxy_WithoutIPv6(t *testing.T) {
 			}
 			answers(http.StatusCreated, network.CreateResponse{ID: "n1"})(w, r)
 		},
+		"GET /info":               answers(http.StatusOK, map[string]string{"KernelVersion": "5.10.0-34-amd64"}),
 		"POST /volumes/create":    answers(http.StatusCreated, map[string]string{"Name": "v"}),
 		"POST /containers/create": answers(http.StatusCreated, map[string]string{"Id": "c1"}),
 	})
@@ -46,5 +47,20 @@ func TestProxy_CreateProxy_WithoutIPv6(t *testing.T) {
 	defer mu.Unlock()
 	if len(asked) != 2 || !asked[0] || asked[1] {
 		t.Errorf("networks asked for with IPv6: %v", asked)
+	}
+}
+
+func TestCanMigrateRequests(t *testing.T) {
+	t.Parallel()
+	for version, want := range map[string]bool{
+		"5.10.0-34-amd64":  false,
+		"5.14.0-503.el9":   true,
+		"6.18.44-fc-v5796": true,
+		"4.18.0-553.el8":   false,
+		"no number":        false,
+	} {
+		if got := canMigrateRequests(version); got != want {
+			t.Errorf("%s: %t", version, got)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -31,11 +32,17 @@ const (
 	caddyAdmin = "unix//run/caddy-admin.sock"
 	caddyData  = "/data"
 
+	upstreamsDir = caddyData + "/upstreams"
+	savedConfig  = caddyData + "/caddy.json"
+
+	keepWaitingConnectionsOnReload = "net.ipv4.tcp_migrate_req"
+
 	httpPort  = 80
 	httpsPort = 443
 
-	proxyStopTimeout = 10 * time.Second
-	proxyLoadTimeout = 30 * time.Second
+	proxyStopTimeout       = 10 * time.Second
+	proxyLoadTimeout       = 30 * time.Second
+	keepWebSocketsOnReload = 24 * time.Hour
 
 	shortIDLen = 12
 )
@@ -115,8 +122,8 @@ func (p *Proxy) config() (*container.Config, *container.HostConfig) {
 	}
 	config := &container.Config{
 		Image:        caddyImage,
-		Cmd:          []string{"caddy", "run", "--resume"},
-		Env:          []string{"CADDY_ADMIN=" + caddyAdmin, "XDG_CONFIG_HOME=" + caddyData + "/config", "XDG_DATA_HOME=" + caddyData},
+		Cmd:          []string{"sh", "-c", runScript},
+		Env:          []string{"CADDY_ADMIN=" + caddyAdmin, "XDG_DATA_HOME=" + caddyData},
 		ExposedPorts: exposed,
 	}
 	hostConfig := newHostConfig(&deploykit.TemplateContainer{})
@@ -151,7 +158,14 @@ func (p *Proxy) CreateProxy(ctx context.Context) error {
 	}
 	config, hostConfig := p.config()
 	config.Labels = map[string]string{labelProxy: p.Name, labelHash: p.hash()}
-	_, err := p.engine.docker.ContainerCreate(ctx, client.ContainerCreateOptions{
+	info, err := p.engine.docker.Info(ctx, client.InfoOptions{})
+	if err != nil {
+		return refusal(err)
+	}
+	if canMigrateRequests(info.Info.KernelVersion) {
+		hostConfig.Sysctls = map[string]string{keepWaitingConnectionsOnReload: "1"}
+	}
+	_, err = p.engine.docker.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name:       p.Name,
 		Config:     config,
 		HostConfig: hostConfig,
@@ -160,6 +174,13 @@ func (p *Proxy) CreateProxy(ctx context.Context) error {
 		}},
 	})
 	return refusal(err)
+}
+
+// Linux 5.14 added it: https://www.kernel.org/doc/html/latest/networking/ip-sysctl.html
+func canMigrateRequests(kernelVersion string) bool {
+	var major, minor int
+	fmt.Sscanf(kernelVersion, "%d.%d", &major, &minor)
+	return major > 5 || major == 5 && minor >= 14
 }
 
 func (p *Proxy) createNetwork(ctx context.Context, labels map[string]string) error {
@@ -254,23 +275,61 @@ func (p *Proxy) LoadRoutes(ctx context.Context, routes []deploykit.Route) error 
 	if err != nil {
 		return err
 	}
-	return p.loadConfig(ctx, config)
+	addresses := map[string]string{}
+	for _, r := range routes {
+		addresses[r.Host] = dialAddress(r)
+	}
+	return p.load(ctx, config, addresses)
 }
 
-func (p *Proxy) loadConfig(ctx context.Context, config []byte) error {
+// Caddy reads a {file.*} placeholder on every request, and leaves its listeners alone when it is given the config it
+// has. Any other config makes it close HTTP/1 connections whose first request it is still reading.
+const loadScript = `set -e
+exec 9>/dev/shm/load.lock
+flock 9
+rm -rf /dev/shm/next
+mkdir -p /dev/shm/next ` + upstreamsDir + `
+tar -xf - -C /dev/shm/next
+cd /dev/shm/next/upstreams
+save() {
+	cp "$1" ` + caddyData + `/saving
+	mv -f ` + caddyData + `/saving "$2"
+}
+for host in *; do
+	[ -e "` + upstreamsDir + `/$host" ] || save "$host" "` + upstreamsDir + `/$host"
+done
+caddy reload --config ../caddy.json --address "$CADDY_ADMIN"
+cmp -s ../caddy.json ` + savedConfig + ` || save ../caddy.json ` + savedConfig + `
+for host in *; do
+	read -r wanted <"$host"
+	read -r saved <"` + upstreamsDir + `/$host" || saved=
+	[ "$wanted" = "$saved" ] || save "$host" "` + upstreamsDir + `/$host"
+done
+for saved in ` + upstreamsDir + `/*; do
+	[ -e "${saved##*/}" ] || rm "$saved"
+done`
+
+const runScript = `caddy validate --config ` + savedConfig + ` && exec caddy run --config ` + savedConfig + `
+exec caddy run`
+
+func (p *Proxy) load(ctx context.Context, config []byte, addresses map[string]string) error {
 	x, err := p.mustFind(ctx)
 	if err != nil {
 		return err
 	}
+	archive, err := newLoadArchive(config, addresses)
+	if err != nil {
+		return err
+	}
 	exec, err := p.engine.docker.ExecCreate(ctx, x.ID, client.ExecCreateOptions{
-		Cmd:          []string{"caddy", "reload", "--config", "-", "--address", caddyAdmin},
+		Cmd:          []string{"sh", "-c", loadScript},
 		AttachStdin:  true,
 		AttachStderr: true,
 	})
 	if err != nil {
 		return refusal(err)
 	}
-	said, err := p.converse(ctx, exec.ID, config)
+	said, err := p.converse(ctx, exec.ID, archive)
 	if err != nil {
 		return fmt.Errorf("load the proxy's config: %w", err)
 	}
@@ -282,6 +341,29 @@ func (p *Proxy) loadConfig(ctx context.Context, config []byte) error {
 		return &deploykit.AppProblem{Code: deploykit.ProblemRefused, Detail: lastLine(said)}
 	}
 	return nil
+}
+
+func newLoadArchive(config []byte, addresses map[string]string) ([]byte, error) {
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	add := func(name string, content []byte) error {
+		err := w.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(content))})
+		if err != nil {
+			return err
+		}
+		_, err = w.Write(content)
+		return err
+	}
+	for host, address := range addresses {
+		if err := add("upstreams/"+host, []byte(address+"\n")); err != nil {
+			return nil, err
+		}
+	}
+	if err := add("caddy.json", config); err != nil {
+		return nil, err
+	}
+	err := w.Close()
+	return b.Bytes(), err
 }
 
 func (p *Proxy) converse(ctx context.Context, execID string, stdin []byte) (stderr string, err error) {
@@ -318,7 +400,12 @@ type caddyConfig struct {
 }
 
 type caddyAdminConfig struct {
-	Listen string `json:"listen"`
+	Listen string             `json:"listen"`
+	Config caddyPersistConfig `json:"config"`
+}
+
+type caddyPersistConfig struct {
+	Persist bool `json:"persist"`
 }
 
 type caddyServer struct {
@@ -345,6 +432,8 @@ type caddyHandler struct {
 	Handler    string          `json:"handler"`
 	Upstreams  []caddyUpstream `json:"upstreams,omitempty"`
 	StatusCode int             `json:"status_code,omitempty"`
+
+	StreamCloseDelay time.Duration `json:"stream_close_delay,omitempty"`
 }
 
 type caddyUpstream struct {
@@ -355,8 +444,12 @@ func newCaddyConfig(routes []deploykit.Route) *caddyConfig {
 	server := caddyServer{Listen: []string{":" + strconv.Itoa(httpPort)}, AutomaticHTTPS: caddyAutoHTTPS{Disable: true}}
 	for _, r := range routes {
 		server.Routes = append(server.Routes, caddyRoute{
-			Match:    []caddyMatch{{Host: []string{r.Host}}},
-			Handle:   []caddyHandler{{Handler: "reverse_proxy", Upstreams: []caddyUpstream{{Dial: dialAddress(r)}}}},
+			Match: []caddyMatch{{Host: []string{r.Host}}},
+			Handle: []caddyHandler{{
+				Handler:          "reverse_proxy",
+				Upstreams:        []caddyUpstream{{Dial: "{file." + upstreamsDir + "/" + r.Host + "}"}},
+				StreamCloseDelay: keepWebSocketsOnReload,
+			}},
 			Terminal: true,
 		})
 	}
