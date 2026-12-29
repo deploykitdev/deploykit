@@ -2,11 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { api, ApiError, formErrors, toApiError, type Connection, type Credentials, type Provider, type Role } from "../../api";
 import { Alert } from "../../components/Alert";
-import { AppLogo } from "../../components/AppLogo";
 import { Button, IconButton } from "../../components/Button";
-import { Card, CardHeader } from "../../components/Card";
-import { cx } from "../../components/cx";
-import { ActionCell, ActionHeader, Cell, DataTable, foldCell, foldTitle, HeaderCell, Row, RowTitle, TableBody, TableHead } from "../../components/DataTable";
+import { Card } from "../../components/Card";
 import { Dialog } from "../../components/Dialog";
 import { EmptyState } from "../../components/EmptyState";
 import { Field } from "../../components/Field";
@@ -14,7 +11,7 @@ import { CloudIcon, MoreIcon } from "../../components/icons";
 import { Input } from "../../components/Input";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../../components/Menu";
 import { PasswordInput } from "../../components/PasswordInput";
-import { SkeletonGroup, SkeletonText } from "../../components/Skeleton";
+import { SkeletonText } from "../../components/Skeleton";
 import { Time } from "../../components/Time";
 import { useToast } from "../../components/Toast";
 import { t } from "../../lang";
@@ -22,10 +19,9 @@ import { FormAlert } from "../account/AccountPage";
 import { useOrganization } from "../organization/OrganizationLayout";
 import { canChangeConnections } from "../organization/roles";
 import { checkConnectionName, checkCredentials, type ConnectionErrors } from "./checks";
+import { ConnectCard, connectionCount, ConnectionRow, ConnectionTable, ConnectionTableSkeleton } from "./ConnectionTable";
 import { fieldCopy, providerCopy, providerTitle } from "./providers";
 import { SettingsPage } from "./SettingsPage";
-
-const connectionCell = cx(foldTitle, "sm:w-2/3 sm:max-w-0");
 
 type Failure = { title: string; error: ApiError };
 
@@ -84,7 +80,7 @@ export function ConnectionsView({
       section="connections"
       facts={
         connections
-          ? [connections.length > 0 ? t("{n} connected", { n: connections.length }) : t("None connected yet")]
+          ? [connectionCount(connections.length)]
           : loadError
             ? undefined
             : [<SkeletonText size="sm" width={88} />]
@@ -108,40 +104,22 @@ export function ConnectionsView({
           {loadError.message}
         </Alert>
       ) : !loaded ? (
-        <Card>
-          <SkeletonGroup label={t("Loading connections")}>
-            <DataTable aria-hidden>
-              <ConnectionsHead />
-              <TableBody>
-                {[32, 40].map((w) => (
-                  <Row key={w}>
-                    <Cell className={connectionCell}>
-                      <SkeletonText size="sm" width={`${w}%`} />
-                      <SkeletonText size="xs" width={`${w - 12}%`} className="mt-0.5" />
-                    </Cell>
-                    <Cell className={foldCell}>
-                      <SkeletonText width={72} />
-                    </Cell>
-                    <Cell />
-                  </Row>
-                ))}
-              </TableBody>
-            </DataTable>
-          </SkeletonGroup>
-        </Card>
+        <ConnectionTableSkeleton />
       ) : (
         <>
           {connections.length > 0 ? (
-            <Card>
-              <DataTable>
-                <ConnectionsHead />
-                <TableBody>
-                  {connections.map((c) => (
-                    <ConnectionRow key={c.id} connection={c} providers={providers} admin={admin} onEdit={onEdit} />
-                  ))}
-                </TableBody>
-              </DataTable>
-            </Card>
+            <ConnectionTable>
+              {connections.map((c) => (
+                <ConnectionRow
+                  key={c.id}
+                  name={c.name}
+                  provider={providerTitle(providers, c.provider)}
+                  logo={c.provider}
+                  connected={<Time date={new Date(c.createdAt)} />}
+                  menu={admin && <ConnectionMenu connection={c} providers={providers} onEdit={onEdit} />}
+                />
+              ))}
+            </ConnectionTable>
           ) : (
             !admin && (
               <Card>
@@ -151,7 +129,17 @@ export function ConnectionsView({
               </Card>
             )
           )}
-          {admin && <ProvidersCard providers={providers} onConnect={(provider) => onEdit?.({ kind: "connect", provider })} />}
+          {admin && (
+            <ConnectCard
+              title={t("Connect a provider")}
+              options={providers.map((p) => ({ key: p.name, title: p.title, logo: p.name, about: providerCopy(p.name).about }))}
+              empty={t("This install can't connect to any provider.")}
+              onConnect={(key) => {
+                const provider = providers.find((p) => p.name === key);
+                if (provider) onEdit?.({ kind: "connect", provider });
+              }}
+            />
+          )}
         </>
       )}
       <ConnectionDialog
@@ -177,93 +165,20 @@ export function ConnectionsView({
   );
 }
 
-function ConnectionsHead() {
-  return (
-    <TableHead className={foldCell}>
-      <HeaderCell>{t("Connection")}</HeaderCell>
-      <HeaderCell className={foldCell}>{t("Connected")}</HeaderCell>
-      <ActionHeader />
-    </TableHead>
-  );
-}
-
-function ConnectionRow({
-  connection: c,
-  providers,
-  admin,
-  onEdit,
-}: {
-  connection: Connection;
-  providers: Provider[];
-  admin: boolean;
-  onEdit?: (editing: Editing) => void;
-}) {
-  const title = providerTitle(providers, c.provider);
+function ConnectionMenu({ connection: c, providers, onEdit }: { connection: Connection; providers: Provider[]; onEdit?: (editing: Editing) => void }) {
   const fields = providers.find((p) => p.name === c.provider)?.fields ?? [];
-  const created = new Date(c.createdAt);
-  const label = t("Actions for {name}", { name: c.name });
   return (
-    <Row>
-      <Cell className={connectionCell}>
-        <span className="flex min-w-0 items-center gap-3">
-          <AppLogo name={title} template={c.provider} />
-          <RowTitle
-            title={c.name}
-            meta={c.name !== title ? [title] : undefined}
-            folded={[
-              title,
-              <>
-                {t("Connected")} <Time date={created} />
-              </>,
-            ]}
-          />
-        </span>
-      </Cell>
-      <Cell className={cx(foldCell, "whitespace-nowrap")}>
-        <Time date={created} />
-      </Cell>
-      <ActionCell label={label}>
-        {admin && (
-          <Menu>
-            <MenuTrigger render={<IconButton icon={MoreIcon} label={label} size="sm" />} />
-            <MenuPopup align="end">
-              <MenuItem onClick={() => onEdit?.({ kind: "rename", connection: c })}>{t("Rename")}</MenuItem>
-              {fields.length > 0 && <MenuItem onClick={() => onEdit?.({ kind: "replace", connection: c })}>{providerCopy(c.provider).replace}</MenuItem>}
-              <MenuSeparator />
-              <MenuItem destructive onClick={() => onEdit?.({ kind: "disconnect", connection: c })}>
-                {t("Disconnect")}
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
-        )}
-      </ActionCell>
-    </Row>
-  );
-}
-
-function ProvidersCard({ providers, onConnect }: { providers: Provider[]; onConnect: (provider: Provider) => void }) {
-  return (
-    <Card>
-      <CardHeader title={t("Connect a provider")} />
-      {providers.length > 0 ? (
-        <ul>
-          {providers.map((p) => {
-            const about = providerCopy(p.name).about;
-            return (
-              <li key={p.name} className="flex min-h-14 items-center gap-3 border-line px-4 py-2 sm:px-5 [&+&]:border-t">
-                <AppLogo name={p.title} template={p.name} />
-                <RowTitle title={p.title} meta={about ? [about] : undefined} className="flex-1" />
-                <Button size="sm" onClick={() => onConnect(p)} aria-label={t("Connect {provider}", { provider: p.title })}>
-                  {t("Connect")}
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="px-4 py-4 text-ui text-muted sm:px-5">{t("This install can't connect to any provider.")}</p>
-      )}
-    </Card>
+    <Menu>
+      <MenuTrigger render={<IconButton icon={MoreIcon} label={t("Actions for {name}", { name: c.name })} size="sm" />} />
+      <MenuPopup align="end">
+        <MenuItem onClick={() => onEdit?.({ kind: "rename", connection: c })}>{t("Rename")}</MenuItem>
+        {fields.length > 0 && <MenuItem onClick={() => onEdit?.({ kind: "replace", connection: c })}>{providerCopy(c.provider).replace}</MenuItem>}
+        <MenuSeparator />
+        <MenuItem destructive onClick={() => onEdit?.({ kind: "disconnect", connection: c })}>
+          {t("Disconnect")}
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
   );
 }
 

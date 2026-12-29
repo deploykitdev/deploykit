@@ -38,7 +38,6 @@ export function GitHubConnectionPage({
         back={<BackLink to={`${settings}/${gitHubPaths.hosts}`}>Git</BackLink>}
         title={c.account}
         documentTitle={[c.account, "Git", "Settings"]}
-        mono
         status={<StatusLabel kind={trouble?.status ?? "healthy"}>{trouble?.word ?? "Connected"}</StatusLabel>}
         facts={["GitHub", <span>Connected <Time date={c.added} now={now} /> by {c.by}</span>]}
         actions={admin && <DisconnectMenu account={c.account} installed={problem !== "uninstalled"} apps={appsOf(c).length} asking={disconnecting} />}
