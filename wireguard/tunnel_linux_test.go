@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -516,6 +517,10 @@ func TestTunnel_PutsBackWhatWasChangedByHand(t *testing.T) {
 		"turned off":         {"ip", "link", "set", "deploykit0", "down"},
 		"interface deleted":  {"ip", "link", "del", "deploykit0"},
 		"packet size":        {"ip", "link", "set", "deploykit0", "mtu", "1300"},
+		"default route":      {"ip", "route", "add", "default", "dev", "deploykit0"},
+		"IPv6 default route": {"ip", "route", "add", "::/0", "dev", "deploykit0"},
+		"rules turned off":   {"nft", "add table inet deploykit0 { flags dormant; }"},
+		"rule added":         {"nft", "insert rule inet deploykit0 only_replies_and_pings accept"},
 		"everything deleted": {"sh", "-c", "ip link del deploykit0; nft flush ruleset"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -533,6 +538,245 @@ func TestTunnel_PutsBackWhatWasChangedByHand(t *testing.T) {
 			a.ping(b.address)
 		})
 	}
+}
+
+func TestTunnel_PutsBackWireGuardsSettingsChangedByHand(t *testing.T) {
+	stranger := must(wgtypes.GeneratePrivateKey())(t)
+	ofItsPeer := func(change wgtypes.PeerConfig) func(a *server) wgtypes.Config {
+		return func(a *server) wgtypes.Config {
+			change.PublicKey = must(wgtypes.ParseKey(string(a.other.key)))(t)
+			return wgtypes.Config{Peers: []wgtypes.PeerConfig{change}}
+		}
+	}
+	for name, change := range map[string]func(a *server) wgtypes.Config{
+		"secret":            func(*server) wgtypes.Config { return wgtypes.Config{PrivateKey: &stranger} },
+		"port":              func(*server) wgtypes.Config { return wgtypes.Config{ListenPort: new(4444)} },
+		"firewall mark":     func(*server) wgtypes.Config { return wgtypes.Config{FirewallMark: new(77)} },
+		"preshared key":     ofItsPeer(wgtypes.PeerConfig{PresharedKey: &stranger}),
+		"keepalive":         ofItsPeer(wgtypes.PeerConfig{PersistentKeepaliveInterval: new(time.Duration(0))}),
+		"allowed addresses": ofItsPeer(wgtypes.PeerConfig{AllowedIPs: []net.IPNet{{IP: net.IPv4zero, Mask: net.CIDRMask(0, 32)}}}),
+		"a stranger with its peer's address": func(a *server) wgtypes.Config {
+			address := net.IPNet{IP: a.other.address.AsSlice(), Mask: net.CIDRMask(32, 32)}
+			return wgtypes.Config{Peers: []wgtypes.PeerConfig{{PublicKey: stranger.PublicKey(), AllowedIPs: []net.IPNet{address}}}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+			a.ping(b.address)
+			before := a.settings()
+			a.configure(change(a))
+			if a.settings() == before {
+				t.Fatal("the change by hand changed nothing")
+			}
+			a.set()
+			if after := a.settings(); after != before {
+				t.Fatalf("settings:\n%s\nwant\n%s", after, before)
+			}
+			a.ping(b.address)
+		})
+	}
+}
+
+func TestTunnel_KeepsAnEndpointItsPeerWasJustHeardFrom(t *testing.T) {
+	a, b := newServer(t, "a"), newServer(t, "b")
+	connect(t, a, b, "192.0.2.1/24", "192.0.2.2/24")
+	a.address, b.address = addressA, addressB
+	a.other, b.other = b, a
+	nobody, itsOwn := netip.MustParseAddrPort("192.0.2.99:51830"), netip.MustParseAddrPort("192.0.2.2:51830")
+	a.endpoint, b.endpoint = netip.MustParseAddrPort("192.0.2.1:51830"), nobody
+	a.set()
+	b.set()
+	for a.peers()[0].Endpoint == nobody {
+		time.Sleep(10 * time.Millisecond)
+	}
+	b.run("ip", "link", "del", "deploykit0")
+	a.set()
+	if got := a.peers()[0].Endpoint; got != itsOwn {
+		t.Fatalf("endpoint=%s, want %s kept", got, itsOwn)
+	}
+	a.set()
+	if got := a.peers()[0].Endpoint; got != nobody {
+		t.Fatalf("endpoint=%s, want %s tried once it wasn't heard from again", got, nobody)
+	}
+}
+
+func TestTunnel_RenewsManyPeersAtOnce(t *testing.T) {
+	s := newServer(t, "a")
+	config := &deploykit.TunnelConfig{Secret: s.secret, Address: s.address, Port: s.port}
+	for i := range 100 {
+		_, key := newSecret(t)
+		config.Peers = append(config.Peers, deploykit.TunnelPeerConfig{
+			Key:     key,
+			Address: netip.AddrFrom4([4]byte{10, 93, 1, byte(i)}),
+			TryAt:   netip.AddrPortFrom(netip.MustParseAddr("192.0.2.2"), uint16(1000+i)),
+		})
+	}
+	set := func() {
+		t.Helper()
+		s.do(func() {
+			if err := s.tunnel.SetTunnel(t.Context(), config); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	set()
+	before := s.settings()
+	for i := range config.Peers {
+		config.Peers[i].Renew = true
+	}
+	set()
+	if after := s.settings(); after != before {
+		t.Fatalf("settings:\n%s\nwant\n%s", after, before)
+	}
+}
+
+func TestTunnel_FitsThroughEveryWayOut(t *testing.T) {
+	for name, tt := range map[string]struct {
+		routes []string
+		want   string
+	}{
+		"one":                      {[]string{"default via 192.0.2.2"}, "mtu 1420 "},
+		"a narrow one":             {[]string{"default via 198.51.100.2"}, "mtu 1320 "},
+		"both at once":             {[]string{"default nexthop via 192.0.2.2 nexthop via 198.51.100.2"}, "mtu 1320 "},
+		"a narrow route":           {[]string{"default via 192.0.2.2 mtu 1450"}, "mtu 1370 "},
+		"narrower with IPv4":       {[]string{"default via 192.0.2.2 mtu 1450", "::/0 via 2001:db8::2"}, "mtu 1370 "},
+		"too narrow for WireGuard": {[]string{"default via 192.0.2.2 mtu 1300"}, "mtu 1280 "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+			connect(t, a, b, "2001:db8::1/64", "2001:db8::2/64")
+			connect(t, a, b, "198.51.100.1/24", "198.51.100.2/24")
+			a.run("sh", "-c", "ip link set $(ip -o addr show to 198.51.100.1 | cut -d ' ' -f 2) mtu 1400")
+			for _, r := range tt.routes {
+				a.run("ip", append([]string{"route", "add"}, strings.Fields(r)...)...)
+			}
+			a.set()
+			if link := a.run("ip", "link", "show", "deploykit0"); !strings.Contains(link, tt.want) {
+				t.Fatalf("link:\n%s\nwant %s", link, tt.want)
+			}
+		})
+	}
+}
+
+func TestTunnel_LetsNobodyInToAPublishedPort(t *testing.T) {
+	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
+	container := newServer(t, "container")
+	connect(t, b, container, "172.30.0.1/24", "172.30.0.2/24")
+	container.run("ip", "route", "add", "default", "via", "172.30.0.1")
+	b.run("sysctl", "-qw", "net.ipv4.ip_forward=1")
+	b.run("nft", `table ip docker {
+		chain published { type nat hook prerouting priority dstnat; fib daddr type local udp dport 80 dnat to 172.30.0.2:5000; }
+	}`)
+	var listener *net.UDPConn
+	container.do(func() { listener = must(net.ListenUDP("udp4", &net.UDPAddr{Port: 5000}))(t) })
+	defer listener.Close()
+
+	send := func(to string) {
+		a.do(func() {
+			conn := must(net.Dial("udp4", net.JoinHostPort(to, "80")))(t)
+			defer conn.Close()
+			must(conn.Write([]byte(to)))(t)
+		})
+	}
+	send(b.address.String())
+	a.ping(b.address)
+	send("192.0.2.2")
+	got := make([]byte, 100)
+	listener.SetReadDeadline(time.Now().Add(time.Minute))
+	n, _, err := listener.ReadFromUDP(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(got[:n]); s != "192.0.2.2" {
+		t.Fatalf("a packet for %s got through the tunnel", s)
+	}
+}
+
+func TestTunnel_KeptByNetworkKeepers(t *testing.T) {
+	a, b := newServer(t, "a"), newServer(t, "b")
+	connect(t, a, b, "192.0.2.1/24", "192.0.2.2/24")
+	a.address, b.address = addressA, addressB
+	const nobody = "192.0.2.99:51830"
+	addressOf := map[*server]netip.AddrPort{a: netip.MustParseAddrPort("192.0.2.1:51830"), b: netip.MustParseAddrPort("192.0.2.2:51830")}
+	keep := func(s, other *server) *deploykit.NetworkKeeper {
+		keeper := deploykit.NewNetworkKeeper(tunnelOf{s}, &networkInMemory{deploykit.NetworkRecord{Secret: s.secret}})
+		keeper.CheckInterval, keeper.ConnectInterval, keeper.TryEndpointFor = time.Second, 200*time.Millisecond, time.Second
+		if err := keeper.Open(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { keeper.Close() })
+		if err := keeper.ApplyNetwork(&deploykit.NetworkSpec{Address: s.address, Port: s.port, Peers: []deploykit.NetworkPeer{
+			{ServerID: deploykit.ServerID{1}, Address: other.address, Key: other.key, Endpoints: []netip.AddrPort{netip.MustParseAddrPort(nobody), addressOf[other]}},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		return keeper
+	}
+	mustConnect := func(keeper *deploykit.NetworkKeeper, at netip.AddrPort) {
+		t.Helper()
+		connected := errors.New("connected")
+		if err := keeper.WatchNetwork(t.Context(), func(r *deploykit.NetworkReport) error {
+			if len(r.Peers) == 1 && r.Peers[0].State == deploykit.PeerConnected && r.Peers[0].Endpoint == at {
+				return connected
+			}
+			return nil
+		}); !errors.Is(err, connected) {
+			t.Fatal(err)
+		}
+	}
+	keeperOfA, keeperOfB := keep(a, b), keep(b, a)
+	mustConnect(keeperOfA, addressOf[b])
+	mustConnect(keeperOfB, addressOf[a])
+	a.ping(b.address)
+
+	b.run("sh", "-c", "ip link del deploykit0; nft flush ruleset")
+	b.ping(a.address)
+	mustConnect(keeperOfB, addressOf[a])
+
+	if err := keeperOfA.ApplyNetwork(&deploykit.NetworkSpec{Address: a.address, Port: a.port}); err != nil {
+		t.Fatal(err)
+	}
+	for strings.Contains(a.run("sh", "-c", "ip link; nft list ruleset"), "deploykit0") {
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+type tunnelOf struct{ s *server }
+
+var _ deploykit.Tunnel = tunnelOf{}
+
+func (o tunnelOf) SetTunnel(ctx context.Context, want *deploykit.TunnelConfig) (err error) {
+	o.s.do(func() { err = o.s.tunnel.SetTunnel(ctx, want) })
+	return err
+}
+
+func (o tunnelOf) DeleteTunnel(ctx context.Context) (err error) {
+	o.s.do(func() { err = o.s.tunnel.DeleteTunnel(ctx) })
+	return err
+}
+
+func (o tunnelOf) FindTunnelPeers(ctx context.Context) (peers []deploykit.TunnelPeer, err error) {
+	o.s.do(func() { peers, err = o.s.tunnel.FindTunnelPeers(ctx) })
+	return peers, err
+}
+
+func (o tunnelOf) AskPeers(ctx context.Context, from netip.Addr, peers []netip.Addr) (asked []netip.Addr) {
+	o.s.do(func() { asked = o.s.tunnel.AskPeers(ctx, from, peers) })
+	return asked
+}
+
+func (o tunnelOf) FindLocalAddresses(ctx context.Context) (addresses []netip.Addr, err error) {
+	o.s.do(func() { addresses, err = o.s.tunnel.FindLocalAddresses(ctx) })
+	return addresses, err
+}
+
+type networkInMemory struct{ record deploykit.NetworkRecord }
+
+func (m *networkInMemory) LoadNetwork() (*deploykit.NetworkRecord, error) { return &m.record, nil }
+
+func (m *networkInMemory) SaveNetwork(record *deploykit.NetworkRecord) error {
+	m.record = *record
+	return nil
 }
 
 func TestTunnel_FollowsItsPeers(t *testing.T) {
@@ -659,12 +903,21 @@ func TestTunnel_FindLocalAddresses(t *testing.T) {
 	a.run("ip", "addr", "add", "100.64.0.7/32", "dev", "tailscale0")
 	a.run("ip", "link", "set", "tailscale0", "up")
 
+	a.run("ip", "link", "add", "deploykit0", "type", "wireguard")
+	a.run("ip", "addr", "add", "10.93.0.1/32", "dev", "deploykit0")
+	a.run("ip", "link", "set", "deploykit0", "up")
+	a.run("ip", "route", "add", "default", "dev", "deploykit0", "metric", "500")
+	a.run("ip", "link", "add", "br0", "type", "bridge")
+	a.run("ip", "addr", "add", "203.0.113.1/24", "dev", "br0")
+	a.run("ip", "link", "set", "br0", "up")
+	a.run("ip", "route", "add", "default", "metric", "600", "nexthop", "via", "192.0.2.2", "nexthop", "via", "203.0.113.2")
+
 	a.do(func() {
 		found, err := a.tunnel.FindLocalAddresses(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := []netip.Addr{netip.MustParseAddr("192.0.2.1")}; !slices.Equal(found, want) {
+		if want := []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("203.0.113.1")}; !slices.Equal(found, want) {
 			t.Fatalf("addresses=%v, want %v", found, want)
 		}
 	})
@@ -771,7 +1024,7 @@ func (s *server) peers() (peers []deploykit.TunnelPeer) {
 
 func (s *server) ping(to netip.Addr) {
 	s.t.Helper()
-	s.run("sh", "-c", "for i in $(seq 60); do ping -c 1 -W 1 "+to.String()+" && exit; done; exit 1")
+	s.run("sh", "-c", "for i in $(seq 60); do ping -c 1 -W 1 "+to.String()+" && exit; sleep 1; done; exit 1")
 }
 
 func (s *server) reaches(address string) {
@@ -799,7 +1052,34 @@ func (s *server) breakNft(worksIf string) {
 
 func (s *server) setup() string {
 	s.t.Helper()
-	return s.run("sh", "-c", "ip link show type wireguard | sed 's/^[0-9]*://'; ip -br addr show type wireguard; ip route; nft list ruleset; true")
+	return s.run("sh", "-c", "ip link show type wireguard | sed 's/^[0-9]*://'; ip -br addr show type wireguard; ip route; ip -6 route show dev deploykit0 2>/dev/null; nft list ruleset; true")
+}
+
+func (s *server) configure(change wgtypes.Config) {
+	s.t.Helper()
+	s.do(func() {
+		wg := must(wgctrl.New())(s.t)
+		defer wg.Close()
+		if err := wg.ConfigureDevice("deploykit0", change); err != nil {
+			s.t.Fatal(err)
+		}
+	})
+}
+
+func (s *server) settings() string {
+	s.t.Helper()
+	var device *wgtypes.Device
+	s.do(func() {
+		wg := must(wgctrl.New())(s.t)
+		defer wg.Close()
+		device = must(wg.Device("deploykit0"))(s.t)
+	})
+	lines := []string{fmt.Sprint(device.PublicKey, device.ListenPort, device.FirewallMark)}
+	for _, p := range device.Peers {
+		lines = append(lines, fmt.Sprint(p.PublicKey, p.PresharedKey, p.Endpoint, p.PersistentKeepaliveInterval, p.AllowedIPs))
+	}
+	slices.Sort(lines[1:])
+	return strings.Join(lines, "\n")
 }
 
 func (s *server) state() string {

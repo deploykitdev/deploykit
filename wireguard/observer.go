@@ -70,7 +70,7 @@ func (o *Observer) ReachedAt(host string) *deploykit.NetworkObserver {
 }
 
 func (o *Observer) listen(ctx context.Context) {
-	packet := make([]byte, initiationLen)
+	packet := make([]byte, initiationLen+1)
 	for ctx.Err() == nil {
 		n, from, err := o.conn.ReadFromUDPAddrPort(packet)
 		if errors.Is(err, net.ErrClosed) {

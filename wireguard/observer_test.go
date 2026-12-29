@@ -25,11 +25,16 @@ func TestObserver_SeesOnlyWhatIsMeantForIt(t *testing.T) {
 
 	for _, packet := range [][]byte{
 		must(hex.DecodeString(wireguard.SentByLinux))(t),
+		must(hex.DecodeString(wireguard.SentByLinuxToAnother + "00"))(t),
 		must(hex.DecodeString(wireguard.SentByLinuxToAnother))(t),
 	} {
 		must(conn.Write(packet))(t)
 	}
 	saw := <-sightings
+	observer.Close()
+	if more := len(sightings); more != 0 {
+		t.Errorf("saw %d more", more)
+	}
 	if saw.Key != wireguard.SenderOfBoth || saw.From != conn.LocalAddr().(*net.UDPAddr).AddrPort() || saw.SentAt.Sub(time.Unix(wireguard.SentToAnotherAround, 0)).Abs() > 2*time.Second {
 		t.Errorf("saw %+v", saw)
 	}

@@ -88,7 +88,8 @@ type NetworkPeer struct {
 }
 
 func NewNetworkSpec(server *Server, others []*Server, observer *NetworkObserver) *NetworkSpec {
-	spec := &NetworkSpec{Address: server.NetworkAddress, Port: portOf(server, others), Observer: observer}
+	reported := reportedBy(others)
+	spec := &NetworkSpec{Address: server.NetworkAddress, Port: portOf(server, others, reported), Observer: observer}
 	for _, x := range others {
 		if x.ID == server.ID || x.Network == nil || x.Network.Key == "" || x.Status == ServerDeleting {
 			continue
@@ -101,62 +102,68 @@ func NewNetworkSpec(server *Server, others []*Server, observer *NetworkObserver)
 			ServerID:  x.ID,
 			Address:   x.NetworkAddress,
 			Key:       x.Network.Key,
-			Endpoints: endpointsOf(x, others),
+			Endpoints: endpointsOf(x, reported[x.ID]),
 		})
 	}
 	return spec
 }
 
-func portOf(server *Server, others []*Server) uint16 {
+func portOf(server *Server, others []*Server, reported map[ServerID][]netip.AddrPort) uint16 {
 	portOfItsOwn := firstPortOfItsOwn + binary.BigEndian.Uint16(server.NetworkAddress.AsSlice()[2:])
 	alreadyMoved := server.Network != nil && server.Network.Port == portOfItsOwn
 	if alreadyMoved {
 		return portOfItsOwn
 	}
+	reportedAt := map[netip.Addr]bool{}
+	for _, e := range reported[server.ID] {
+		reportedAt[e.Addr()] = true
+	}
 	for _, x := range others {
 		isOlder := bytes.Compare(x.ID[:], server.ID[:]) < 0
-		if isOlder && shareARouter(server, x, others) {
+		if isOlder && shareARouter(server, x, reportedAt, reported[x.ID]) {
 			return portOfItsOwn
 		}
 	}
 	return NetworkPort
 }
 
-func shareARouter(a, b *Server, others []*Server) bool {
+func shareARouter(a, b *Server, reportedA map[netip.Addr]bool, reportedB []netip.AddrPort) bool {
 	seenA, seenB := a.NetworkSighting.Addr(), b.NetworkSighting.Addr()
 	if isPublicIPv4(seenA) || isPublicIPv4(seenB) {
 		return seenA == seenB
 	}
-	reportedB := reportedAt(b, others)
-	return slices.ContainsFunc(reportedAt(a, others), func(at netip.AddrPort) bool {
-		return slices.ContainsFunc(reportedB, func(bt netip.AddrPort) bool { return at.Addr() == bt.Addr() })
-	})
+	return slices.ContainsFunc(reportedB, func(e netip.AddrPort) bool { return reportedA[e.Addr()] })
 }
 
 func isPublicIPv4(a netip.Addr) bool {
 	return a.Is4() && a.IsGlobalUnicast() && !a.IsPrivate() && !carrierRange.Contains(a)
 }
 
-func reportedAt(server *Server, others []*Server) []netip.AddrPort {
-	var now, before []netip.AddrPort
-	for _, x := range others {
-		if x.Network == nil || x.ID == server.ID {
+func reportedBy(servers []*Server) map[ServerID][]netip.AddrPort {
+	now, before := map[ServerID][]netip.AddrPort{}, map[ServerID][]netip.AddrPort{}
+	for _, x := range servers {
+		if x.Network == nil {
 			continue
 		}
-		i := slices.IndexFunc(x.Network.Peers, func(p PeerReport) bool { return p.ServerID == server.ID && p.Endpoint.IsValid() })
-		if i < 0 {
-			continue
-		}
+		at := now
 		if x.ConnectedAt.IsZero() {
-			before = append(before, x.Network.Peers[i].Endpoint)
-		} else {
-			now = append(now, x.Network.Peers[i].Endpoint)
+			at = before
+		}
+		believed := map[ServerID]bool{x.ID: true}
+		for _, p := range x.Network.Peers {
+			if p.Endpoint.IsValid() && !believed[p.ServerID] {
+				believed[p.ServerID] = true
+				at[p.ServerID] = append(at[p.ServerID], p.Endpoint)
+			}
 		}
 	}
-	return append(now, before...)
+	for id, endpoints := range before {
+		now[id] = append(now[id], endpoints...)
+	}
+	return now
 }
 
-func endpointsOf(server *Server, others []*Server) []netip.AddrPort {
+func endpointsOf(server *Server, reported []netip.AddrPort) []netip.AddrPort {
 	var endpoints []netip.AddrPort
 	add := func(e netip.AddrPort, most int) {
 		if !slices.Contains(endpoints, e) && len(endpoints) < most {
@@ -172,7 +179,7 @@ func endpointsOf(server *Server, others []*Server) []netip.AddrPort {
 	if server.NetworkSighting.IsValid() {
 		add(server.NetworkSighting, public+maxObservedEndpoints)
 	}
-	for _, e := range reportedAt(server, others) {
+	for _, e := range reported {
 		add(e, public+maxObservedEndpoints)
 	}
 	for _, e := range server.Network.Endpoints {
