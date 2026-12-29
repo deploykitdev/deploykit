@@ -1,4 +1,5 @@
 export const gitHubPaths = {
-  connection: "connections/github",
-  connect: "connections/github/new",
+  hosts: "git",
+  connection: "git/github",
+  connect: "git/github/new",
 };

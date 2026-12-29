@@ -6,6 +6,7 @@ import { NewAppPage } from "./catalog/New";
 import { people } from "./catalog/data";
 import { ConnectGitHubPage } from "./github/Connect";
 import { GitHubConnectionPage } from "./github/Connection";
+import { GitHostsPage } from "./github/GitHosts";
 import { gitHubScreens } from "./github/screens";
 import { AppLarge } from "./manage/AppLarge";
 import { AppStack } from "./manage/AppStack";
@@ -63,6 +64,15 @@ export function MockedSettings({ section }: { section: MockSettings }) {
   return (
     <Mocked>
       <SettingsSection section={section} />
+    </Mocked>
+  );
+}
+
+export function MockedGitHosts() {
+  const { organization } = useOrganization();
+  return (
+    <Mocked>
+      <GitHostsPage admin={canChangeConnections(organization.role)} />
     </Mocked>
   );
 }

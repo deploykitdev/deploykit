@@ -58,9 +58,9 @@ export function ConnectGitHubPage({ step = 0, notice, initialLogin = "" }: { ste
   return (
     <>
       <PageHeader
-        back={<BackLink to={`${settings}/connections`}>Connections</BackLink>}
+        back={<BackLink to={`${settings}/${gitHubPaths.hosts}`}>Git</BackLink>}
         title="Connect GitHub"
-        documentTitle={["Connect GitHub", "Settings"]}
+        documentTitle={["Connect GitHub", "Git", "Settings"]}
         actions={current === 1 && <DisconnectMenu account={account} installed={false} />}
         facts={["Two short visits to GitHub, then you're back here"]}
       />

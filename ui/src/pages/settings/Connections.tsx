@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { api, ApiError, formErrors, toApiError, type Connection, type Credentials, type Provider, type Role } from "../../api";
 import { Alert } from "../../components/Alert";
@@ -18,7 +18,6 @@ import { SkeletonGroup, SkeletonText } from "../../components/Skeleton";
 import { Time } from "../../components/Time";
 import { useToast } from "../../components/Toast";
 import { t } from "../../lang";
-import { GitHostsCard } from "../../mocks/github/GitHostsCard";
 import { FormAlert } from "../account/AccountPage";
 import { useOrganization } from "../organization/OrganizationLayout";
 import { canChangeConnections } from "../organization/roles";
@@ -56,7 +55,6 @@ export type ConnectionsViewProps = {
   onSave?: (change: ConnectionChange) => void;
   onDisconnect?: () => void;
   onCancel?: () => void;
-  children?: ReactNode;
 };
 
 export function ConnectionsView({
@@ -74,7 +72,6 @@ export function ConnectionsView({
   onSave,
   onDisconnect,
   onCancel,
-  children,
 }: ConnectionsViewProps) {
   const admin = canChangeConnections(role);
   // The dialog keeps its words while it fades out, after editing is gone.
@@ -148,14 +145,13 @@ export function ConnectionsView({
           ) : (
             !admin && (
               <Card>
-                <EmptyState icon={CloudIcon} title={t("No connections yet")}>
+                <EmptyState icon={CloudIcon} title={t("No providers connected yet")}>
                   {t("Owners and admins connect the organization's accounts at providers, so deploykit can create servers in them.")}
                 </EmptyState>
               </Card>
             )
           )}
           {admin && <ProvidersCard providers={providers} onConnect={(provider) => onEdit?.({ kind: "connect", provider })} />}
-          {children}
         </>
       )}
       <ConnectionDialog
@@ -248,7 +244,7 @@ function ConnectionRow({
 function ProvidersCard({ providers, onConnect }: { providers: Provider[]; onConnect: (provider: Provider) => void }) {
   return (
     <Card>
-      <CardHeader title={t("Add a connection")} />
+      <CardHeader title={t("Connect a provider")} />
       {providers.length > 0 ? (
         <ul>
           {providers.map((p) => {
@@ -473,8 +469,6 @@ export function Connections() {
       onSave={save}
       onDisconnect={disconnect}
       onCancel={close}
-    >
-      <GitHostsCard admin={canChangeConnections(organization.role)} />
-    </ConnectionsView>
+    />
   );
 }

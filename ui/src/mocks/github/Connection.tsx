@@ -15,6 +15,7 @@ import { Mono } from "../manage/shell";
 import { usePaths } from "../routes";
 import { DisconnectMenu } from "./DisconnectMenu";
 import { appsOf, northwind, type GitHubConnection, type GitHubProblem } from "./fixtures";
+import { gitHubPaths } from "./paths";
 import { problems } from "./problems";
 
 export function GitHubConnectionPage({
@@ -34,9 +35,9 @@ export function GitHubConnectionPage({
   return (
     <>
       <PageHeader
-        back={<BackLink to={`${settings}/connections`}>Connections</BackLink>}
+        back={<BackLink to={`${settings}/${gitHubPaths.hosts}`}>Git</BackLink>}
         title={c.account}
-        documentTitle={[c.account, "Connections", "Settings"]}
+        documentTitle={[c.account, "Git", "Settings"]}
         mono
         status={<StatusLabel kind={trouble?.status ?? "healthy"}>{trouble?.word ?? "Connected"}</StatusLabel>}
         facts={["GitHub", <span>Connected <Time date={c.added} now={now} /> by {c.by}</span>]}

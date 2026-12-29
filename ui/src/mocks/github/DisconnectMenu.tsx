@@ -6,6 +6,7 @@ import { MoreIcon } from "../../components/icons";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/Menu";
 import { useToast } from "../../components/Toast";
 import { usePaths } from "../routes";
+import { gitHubPaths } from "./paths";
 
 export function DisconnectMenu({ account, installed, apps = 0, asking: startsAsking = false }: { account: string; installed: boolean; apps?: number; asking?: boolean }) {
   const { settings } = usePaths();
@@ -37,7 +38,7 @@ export function DisconnectMenu({ account, installed, apps = 0, asking: startsAsk
         onAction={() => {
           setAsking(false);
           toast.add({ title: `${account} disconnected` });
-          navigate(`${settings}/connections`);
+          navigate(`${settings}/${gitHubPaths.hosts}`);
         }}
       />
     </>
