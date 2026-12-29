@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import type { Connection, Provider } from "../../api";
 import { Mocked } from "../../components/Mocked";
 import { SectionNavPage } from "../../components/SectionNav";
@@ -42,21 +42,20 @@ const mocked = (page: ReactNode) => (
   </InSettings>
 );
 
+const listed = (connections: Connection[], card: Omit<ComponentProps<typeof GitHostsCard>, "admin"> = {}) => (
+  <InSettings>
+    <ConnectionsView role="owner" connections={connections} providers={[hetzner]}>
+      <GitHostsCard admin {...card} />
+    </ConnectionsView>
+  </InSettings>
+);
+
 export const gitHubScreens: Record<string, ReactNode> = {
-  "settings-github-none": (
-    <InSettings>
-      <ConnectionsView role="owner" connections={[]} providers={[hetzner]}>
-        <GitHostsCard admin connected={false} />
-      </ConnectionsView>
-    </InSettings>
-  ),
-  "settings-github-listed": (
-    <InSettings>
-      <ConnectionsView role="owner" connections={[servers]} providers={[hetzner]}>
-        <GitHostsCard admin />
-      </ConnectionsView>
-    </InSettings>
-  ),
+  "settings-github-none": listed([], { connected: false }),
+  "settings-github-listed": listed([servers]),
+  "settings-github-listed-unfinished": listed([servers], { pending: "repositories" }),
+  "settings-github-listed-approval": listed([servers], { pending: "approval" }),
+  "settings-github-listed-problem": listed([servers], { problem: "uninstalled" }),
   "settings-github-connect": mocked(<ConnectGitHubPage />),
   "settings-github-connect-private-address": mocked(<ConnectGitHubPage notice="private-address" />),
   "settings-github-connect-expired": mocked(<ConnectGitHubPage notice="expired" initialLogin={northwind.account} />),

@@ -4,12 +4,13 @@ export type Repository = { name: string; private: boolean; branch: string; pushe
 
 export type GitHubProblem = "uninstalled" | "suspended" | "unreachable" | "permissions";
 
+export type GitHubPending = "repositories" | "approval";
+
 export type GitHubConnection = {
   account: string;
   appName: string;
   by: string;
   added: Date;
-  lastPush: Date;
   repositories: Repository[];
 };
 
@@ -18,7 +19,6 @@ export const northwind: GitHubConnection = {
   appName: "deploykit-northwind-dev",
   by: "Marta Reis",
   added: daysAgo(96, 11, 20),
-  lastPush: at(12, 58),
   repositories: [
     { name: "storefront", private: true, branch: "main", pushed: at(12, 58), apps: ["storefront"] },
     { name: "docs", private: false, branch: "main", pushed: daysAgo(1, 17, 20), apps: ["docs"] },

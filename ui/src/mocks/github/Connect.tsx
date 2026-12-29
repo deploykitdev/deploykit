@@ -14,6 +14,7 @@ import { StatusLabel } from "../../components/StatusLabel";
 import { useToast } from "../../components/Toast";
 import { Mono } from "../manage/shell";
 import { usePaths } from "../routes";
+import { DisconnectMenu } from "./DisconnectMenu";
 import { northwind } from "./fixtures";
 import { gitHubPaths } from "./paths";
 
@@ -22,7 +23,7 @@ type Owner = "organization" | "personal";
 export type ConnectNotice = "expired" | "private-address" | "approval";
 
 const access: { icon: Icon; text: string }[] = [
-  { icon: RepositoryIcon, text: "Reads the code of the repositories you choose" },
+  { icon: RepositoryIcon, text: "Reads the code of the repositories you choose, but can't change it" },
   { icon: BranchIcon, text: "Hears about pushes, to deploy them" },
   { icon: CommitIcon, text: "Shows each deployment on its commit" },
 ];
@@ -38,6 +39,8 @@ export function ConnectGitHubPage({ step = 0, notice, initialLogin = "" }: { ste
   const [login, setLogin] = useState(initialLogin);
   const [error, setError] = useState<string>();
   const account = owner === "organization" ? login.trim() : "marta-reis";
+
+  const waiting = notice === "approval";
 
   function createApp() {
     if (owner === "organization" && !gitHubLogin.test(login.trim())) {
@@ -58,12 +61,21 @@ export function ConnectGitHubPage({ step = 0, notice, initialLogin = "" }: { ste
         back={<BackLink to={`${settings}/connections`}>Connections</BackLink>}
         title="Connect GitHub"
         documentTitle={["Connect GitHub", "Settings"]}
+        actions={current === 1 && <DisconnectMenu account={account} installed={false} />}
         facts={["Two short visits to GitHub, then you're back here"]}
       />
       <div className="mt-6 flex flex-col gap-6">
         {notice === "expired" && current === 0 && (
-          <Alert status="error" title="GitHub's confirmation ran out">
-            It lasts an hour. If GitHub already lists an app called <Mono>{northwind.appName}</Mono>, delete it there, then start again.
+          <Alert
+            status="error"
+            title="The app wasn't finished in time"
+            action={
+              <Button size="sm" icon={ExternalIcon}>
+                View apps on GitHub
+              </Button>
+            }
+          >
+            GitHub allows an hour. Start again below. If GitHub already lists <Mono>{northwind.appName}</Mono>, delete it there first.
           </Alert>
         )}
         {notice === "private-address" && (
@@ -98,7 +110,7 @@ export function ConnectGitHubPage({ step = 0, notice, initialLogin = "" }: { ste
                     >
                       <ChoiceCardGroup label="Where are your repositories?" value={owner} onValueChange={(v) => setOwner(v as Owner)}>
                         <ChoiceCard value="organization" title="In an organization" description="You need to be one of its owners." />
-                        <ChoiceCard value="personal" title="In my own account" description="The one you're logged in to on GitHub." />
+                        <ChoiceCard value="personal" title="In my own account" description="Where you're logged in on GitHub." />
                       </ChoiceCardGroup>
                       {owner === "organization" && (
                         <Field label="Organization" error={error}>
@@ -128,7 +140,6 @@ export function ConnectGitHubPage({ step = 0, notice, initialLogin = "" }: { ste
                             </li>
                           ))}
                         </ul>
-                        <p className="mt-1.5 text-xs text-muted">It can't change your code.</p>
                       </div>
                       <div>
                         <Button type="submit" variant="primary" icon={ExternalIcon}>
@@ -140,13 +151,13 @@ export function ConnectGitHubPage({ step = 0, notice, initialLogin = "" }: { ste
                 },
                 {
                   title: "Choose its repositories",
-                  summary: "Pick the ones you want to deploy. You can add more later.",
+                  summary: waiting ? undefined : "Pick the ones you want to deploy. You can add more later.",
                   content:
-                    notice === "approval" ? (
+                    waiting ? (
                       <div className="flex flex-col gap-1">
                         <StatusLabel kind="queued">Waiting for approval</StatusLabel>
                         <p className="max-w-xl text-ui text-muted">
-                          GitHub has asked the owners of <Mono>{account}</Mono> to approve it. You can close this page: the connection finishes once one of them does.
+                          GitHub has asked the owners of <Mono>{account}</Mono> to approve the app. You can close this page: the connection finishes once one of them does.
                         </p>
                       </div>
                     ) : (

@@ -1,60 +1,21 @@
-import { useState, type ReactNode } from "react";
-import { useNavigate } from "react-router";
 import { Alert } from "../../components/Alert";
 import { BackLink } from "../../components/BackLink";
 import { Badge } from "../../components/Badge";
-import { Button, IconButton } from "../../components/Button";
+import { Button } from "../../components/Button";
 import { Card, CardBody, CardFooter, CardHeader } from "../../components/Card";
 import { Cell, DataTable, foldCell, foldTitle, HeaderCell, Row, RowTitle, TableBody, TableHead } from "../../components/DataTable";
-import { Dialog } from "../../components/Dialog";
 import { EmptyState } from "../../components/EmptyState";
-import { ExternalIcon, MoreIcon, RepositoryIcon } from "../../components/icons";
+import { ExternalIcon, RepositoryIcon } from "../../components/icons";
 import { KeyValueList } from "../../components/KeyValueList";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/Menu";
 import { PageHeader } from "../../components/PageHeader";
-import { StatusLabel, type StatusKind } from "../../components/StatusLabel";
+import { StatusLabel } from "../../components/StatusLabel";
 import { Time } from "../../components/Time";
-import { useToast } from "../../components/Toast";
 import { now } from "../data";
 import { Mono } from "../manage/shell";
 import { usePaths } from "../routes";
+import { DisconnectMenu } from "./DisconnectMenu";
 import { appsOf, northwind, type GitHubConnection, type GitHubProblem } from "./fixtures";
-
-type ProblemCopy = { status: StatusKind; word: string; title: string; body: ReactNode; fix?: string };
-
-const problems: Record<GitHubProblem, ProblemCopy> = {
-  uninstalled: {
-    status: "error",
-    word: "Uninstalled",
-    title: "The app was uninstalled on GitHub",
-    body: "Your apps keep running, but deploykit can't read their code, so nothing new deploys.",
-    fix: "Install again",
-  },
-  suspended: {
-    status: "error",
-    word: "Suspended",
-    title: "The app is suspended on GitHub",
-    body: "Your apps keep running, but nothing new deploys until an owner of the account lifts the suspension.",
-    fix: "Open on GitHub",
-  },
-  unreachable: {
-    status: "warning",
-    word: "Pushes don't arrive",
-    title: "GitHub can't reach this deploykit",
-    body: (
-      <>
-        <Mono>deploykit.home.arpa</Mono> only works inside your network, so pushes don't deploy. You can still deploy by hand.
-      </>
-    ),
-  },
-  permissions: {
-    status: "warning",
-    word: "Needs approval",
-    title: "deploykit needs one more permission",
-    body: "Deployments go on, but they don't show on their commits until an owner of the account approves it.",
-    fix: "Review on GitHub",
-  },
-};
+import { problems } from "./problems";
 
 export function GitHubConnectionPage({
   connection: c = northwind,
@@ -68,11 +29,7 @@ export function GitHubConnectionPage({
   disconnecting?: boolean;
 }) {
   const { settings } = usePaths();
-  const navigate = useNavigate();
-  const toast = useToast();
-  const [asking, setAsking] = useState(disconnecting);
   const trouble = problem && problems[problem];
-  const apps = appsOf(c).length;
 
   return (
     <>
@@ -82,19 +39,8 @@ export function GitHubConnectionPage({
         documentTitle={[c.account, "Connections", "Settings"]}
         mono
         status={<StatusLabel kind={trouble?.status ?? "healthy"}>{trouble?.word ?? "Connected"}</StatusLabel>}
-        facts={["GitHub", <>Connected <Time date={c.added} now={now} /> by {c.by}</>]}
-        actions={
-          admin && (
-            <Menu>
-              <MenuTrigger render={<IconButton icon={MoreIcon} label={`Actions for ${c.account}`} variant="secondary" />} />
-              <MenuPopup align="end">
-                <MenuItem destructive onClick={() => setAsking(true)}>
-                  Disconnect
-                </MenuItem>
-              </MenuPopup>
-            </Menu>
-          )
-        }
+        facts={["GitHub", <span>Connected <Time date={c.added} now={now} /> by {c.by}</span>]}
+        actions={admin && <DisconnectMenu account={c.account} installed={problem !== "uninstalled"} apps={appsOf(c).length} asking={disconnecting} />}
       />
       <div className="mt-6 flex flex-col gap-6">
         {trouble && (
@@ -120,38 +66,24 @@ export function GitHubConnectionPage({
             <KeyValueList
               items={[
                 { label: "Name", value: c.appName, mono: true },
-                { label: "Code", value: "Read" },
-                { label: "Deployments", value: problem === "permissions" ? "Waiting for approval" : "Read and write" },
-                { label: "Last push", value: problem === "unreachable" ? "None yet" : <Time date={c.lastPush} now={now} /> },
+                ...(problem === "uninstalled"
+                  ? []
+                  : [
+                      { label: "Code", value: "Read only" },
+                      { label: "Deployments", value: problem === "permissions" ? "Not allowed yet" : "Read and write" },
+                    ]),
               ]}
             />
           </CardBody>
         </Card>
       </div>
-      <Dialog
-        open={asking}
-        onOpenChange={(open) => !open && setAsking(false)}
-        title={`Disconnect ${c.account}?`}
-        description={
-          <>
-            {apps > 0 && `${apps} apps deploy from it. They keep running, but pushes stop deploying them. `}
-            deploykit uninstalls its app and deletes the key. The app stays listed on GitHub until you delete it there.
-          </>
-        }
-        actionLabel="Disconnect"
-        onAction={() => {
-          setAsking(false);
-          toast.add({ title: `${c.account} disconnected` });
-          navigate(`${settings}/connections`);
-        }}
-      />
     </>
   );
 }
 
 function RepositoriesCard({ connection: c, admin }: { connection: GitHubConnection; admin: boolean }) {
   const count = c.repositories.length;
-  const change = admin && <Button icon={ExternalIcon}>Change on GitHub</Button>;
+  const change = admin && <Button icon={ExternalIcon}>{count === 0 ? "Choose on GitHub" : "Change on GitHub"}</Button>;
   return (
     <Card>
       <CardHeader title="Repositories" />
@@ -174,10 +106,16 @@ function RepositoriesCard({ connection: c, admin }: { connection: GitHubConnecti
                 return (
                   <Row key={r.name}>
                     <Cell className={foldTitle}>
-                      <span className="flex min-w-0 items-center gap-3">
-                        <RowTitle mono title={r.name} meta={[<Mono>{r.branch}</Mono>]} folded={[pushed, apps]} />
-                        {r.private && <Badge>Private</Badge>}
-                      </span>
+                      <RowTitle
+                        title={
+                          <span className="flex items-center gap-2">
+                            <span className="truncate font-mono">{r.name}</span>
+                            {r.private && <Badge className="font-normal">Private</Badge>}
+                          </span>
+                        }
+                        meta={[<Mono>{r.branch}</Mono>]}
+                        folded={[pushed, apps]}
+                      />
                     </Cell>
                     <Cell className={foldCell}>{r.apps.length > 0 ? <Mono>{apps}</Mono> : <span className="text-muted">{apps}</span>}</Cell>
                     <Cell className={foldCell}>{pushed}</Cell>

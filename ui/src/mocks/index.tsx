@@ -17,6 +17,8 @@ import { Home } from "./team/overview/Home";
 import { largeTeam } from "./team/overview/team";
 import { order as settingsOrder } from "./team/settings/sections";
 import { AccountSettings } from "./account/Account";
+import { useOrganization } from "../pages/organization/OrganizationLayout";
+import { canChangeConnections } from "../pages/organization/roles";
 import { accountOrder, accountPath, type AccountKey } from "../pages/account/sections";
 import { SettingsIndex, SettingsLongPage, SettingsSection, SettingsSectionNav, SettingsSubPage, SettingsTabs } from "./team/settings/variants";
 
@@ -74,9 +76,10 @@ export function MockedConnectGitHub() {
 }
 
 export function MockedGitHubConnection() {
+  const { organization } = useOrganization();
   return (
     <Mocked>
-      <GitHubConnectionPage />
+      <GitHubConnectionPage admin={canChangeConnections(organization.role)} />
     </Mocked>
   );
 }
