@@ -23,6 +23,17 @@ const (
 	testPorts     = 10_000
 )
 
+func SkipWithoutDocker(tb testing.TB, err error) {
+	tb.Helper()
+	switch {
+	case err == nil:
+	case os.Getenv("CI") != "":
+		tb.Fatalf("Docker isn't running, and CI must not skip its tests: %v", err)
+	default:
+		tb.Skipf("Docker isn't running: %v", err)
+	}
+}
+
 func HoldNetworkSlot(tb testing.TB) {
 	tb.Helper()
 	cache, err := os.UserCacheDir()

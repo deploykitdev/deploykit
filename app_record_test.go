@@ -1,7 +1,6 @@
 package deploykit_test
 
 import (
-	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,11 +12,7 @@ func TestReconciler_Record(t *testing.T) {
 	t.Parallel()
 
 	testReconciler(t, "UnsavedFailureIsSavedLater", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
-		app := newShop()
-		app.Containers = slices.DeleteFunc(app.Containers, func(c deploykit.TemplateContainer) bool { return c.RunOnce })
-		for i := range app.Containers {
-			app.Containers[i].DependsOn = nil
-		}
+		app := newShopWithoutMigration()
 		mustApply(t, r, app)
 		mustReach(t, r, app, deploykit.AppRunning)
 		e.behave("web", "shop:bad", deploykit.ContainerRestarting)
@@ -42,7 +37,7 @@ func TestReconciler_Record(t *testing.T) {
 		app := newShop()
 		e.records[app.AppID] = []byte("{")
 		mustApply(t, r, app)
-		time.Sleep(time.Hour)
+		time.Sleep(2 * r.StartTimeout)
 		e.mustHaveLogged(t)
 		if state := lastState(t, r, app.AppID); state.Problem == nil || state.Problem.Code != deploykit.ProblemNoRecord {
 			t.Errorf("state=%+v", state)
@@ -99,14 +94,14 @@ func TestReconciler_GoesBackAfterUnsavedRecord(t *testing.T) {
 		e.behave("worker", "shop:bad", deploykit.ContainerRestarting)
 		r := mustOpenReconciler(t, e)
 		defer func() { r.Close() }()
-		app := newShop()
+		app := newShopWithoutMigration()
 		mustApply(t, r, app)
 		mustReach(t, r, app, deploykit.AppRunning)
 
 		e.refuseRecords(true)
 		good := newVersion(app, "shop:2")
 		mustApply(t, r, good)
-		time.Sleep(time.Hour)
+		time.Sleep(2 * r.StartTimeout)
 		if !e.has("web", "shop:1") {
 			t.Error("the last good version on record was deleted")
 		}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Server } from "../../api.ts";
-import { agentOverdueSinceCreation, brought, canUpgrade, carrierRows, enrolled, forgetting, offersInstall, olderVersion, semver, uninstallCommand, upgradeFailed } from "./agent.ts";
+import { agentOverdueSinceCreation, canUpgrade, carrierRows, forgetting, offersInstall, olderVersion, semver, uninstallCommand, upgradeFailed } from "./agent.ts";
 
 const created = "2026-12-21T12:00:00.000Z";
 const at = (minutes: number) => new Date(Date.parse(created) + minutes * 60_000);
@@ -22,13 +22,6 @@ const server: Server = {
 };
 
 const own: Server = { ...server, connectionId: undefined, region: undefined, size: undefined };
-
-test("brought and enrolled", () => {
-  assert.equal(brought(server), false);
-  assert.equal(brought(own), true);
-  assert.equal(enrolled(server), false);
-  assert.equal(enrolled({ ...server, status: "ready" }), true);
-});
 
 test("a provider's server running without its agent for over 5 minutes is overdue", () => {
   assert.equal(agentOverdueSinceCreation(server, at(4)), false);

@@ -130,18 +130,8 @@ func TestSessionCreate_RateLimit(t *testing.T) {
 		}
 		mustError(t, resp, http.StatusTooManyRequests, "Too many attempts. Try again in 60 seconds.")
 
-		req, err := http.NewRequest(http.MethodPost, url+"/api/session", strings.NewReader(`{"email":"jo@example.com","password":"correct horse battery staple"}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("X-Forwarded-For", "198.51.100.9")
-		resp, err = http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusCreated {
-			t.Fatalf("from another client: status=%d, want %d", resp.StatusCode, http.StatusCreated)
+		if got := attemptVia(t, url, `{"email":"jo@example.com","password":"correct horse battery staple"}`, "198.51.100.9"); got != http.StatusCreated {
+			t.Fatalf("from another client: status=%d, want %d", got, http.StatusCreated)
 		}
 	})
 
@@ -161,50 +151,8 @@ func TestSessionCreate_RateLimit(t *testing.T) {
 			t.Fatalf("Retry-After=%q, want %q", got, want)
 		}
 		mustError(t, resp, http.StatusTooManyRequests, "Too many attempts. Try again in 6 seconds.")
-	})
-
-	t.Run("TrustedProxy", func(t *testing.T) {
-		t.Parallel()
-		url, dataDir := startServer(t, "--trusted-proxy", "127.0.0.1")
-		emails := mustCreateUsers(t, dataDir, 12)
-		attempt := func(email, client string) int { return attemptVia(t, url, fmt.Sprintf(login, email), client) }
-		for _, email := range emails[:10] {
-			attempt(email, "198.51.100.1")
-		}
-		if got := attempt(emails[10], "198.51.100.1"); got != http.StatusTooManyRequests {
-			t.Fatalf("11th from 198.51.100.1: status=%d, want %d", got, http.StatusTooManyRequests)
-		}
-		if got := attempt(emails[11], "198.51.100.2"); got != http.StatusUnauthorized {
-			t.Fatalf("first from 198.51.100.2: status=%d, want %d", got, http.StatusUnauthorized)
-		}
-	})
-
-	// By default only the entry the proxy wrote is believed: a client on
-	// the proxy's private network can't pass forged entries through it.
-	t.Run("DefaultProxyOneHop", func(t *testing.T) {
-		t.Parallel()
-		url, dataDir := startServer(t)
-		emails := mustCreateUsers(t, dataDir, 12)
-		for i := range 10 {
-			attemptVia(t, url, fmt.Sprintf(login, emails[i]), fmt.Sprintf("203.0.113.%d, 127.0.0.5", i))
-		}
-		if got := attemptVia(t, url, fmt.Sprintf(login, emails[10]), "203.0.113.10, 127.0.0.5"); got != http.StatusTooManyRequests {
-			t.Fatalf("11th from 127.0.0.5 with forged entries: status=%d, want %d", got, http.StatusTooManyRequests)
-		}
-		if got := attemptVia(t, url, fmt.Sprintf(login, emails[11]), "198.51.100.7"); got != http.StatusUnauthorized {
-			t.Fatalf("first from 198.51.100.7: status=%d, want %d", got, http.StatusUnauthorized)
-		}
-	})
-
-	t.Run("TrustNone", func(t *testing.T) {
-		t.Parallel()
-		url, dataDir := startServer(t, "--trusted-proxy", "none")
-		emails := mustCreateUsers(t, dataDir, 11)
-		for i := range 10 {
-			attemptVia(t, url, fmt.Sprintf(login, emails[i]), fmt.Sprintf("203.0.113.%d", i))
-		}
-		if got := attemptVia(t, url, fmt.Sprintf(login, emails[10]), "203.0.113.10"); got != http.StatusTooManyRequests {
-			t.Fatalf("11th: status=%d, want %d", got, http.StatusTooManyRequests)
+		if got := attemptVia(t, url, fmt.Sprintf(login, emails[10]), "198.51.100.9"); got != http.StatusUnauthorized {
+			t.Fatalf("from another client: status=%d, want %d", got, http.StatusUnauthorized)
 		}
 	})
 }
@@ -222,6 +170,34 @@ func attemptVia(tb testing.TB, url, body, xff string) int {
 	}
 	resp.Body.Close()
 	return resp.StatusCode
+}
+
+func TestServe_TrustedProxies(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name          string
+		flags         []string
+		forwarded     string
+		clientOfLogin string
+	}{
+		{"DefaultBelievesOneHop", nil, "198.51.100.1, 10.0.0.9", "10.0.0.9"},
+		{"NamedOnesAreReadThrough", []string{"--trusted-proxy", "127.0.0.1", "--trusted-proxy", "10.0.0.9"}, "203.0.113.7, 198.51.100.1, 10.0.0.9", "198.51.100.1"},
+		{"None", []string{"--trusted-proxy", "none"}, "198.51.100.1", "127.0.0.1"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			url, dataDir := startServer(t, tt.flags...)
+			mustCreateUserWithPassword(t, dataDir, "jo@example.com", password)
+			client := newClient(t)
+			mustLogInFrom(t, client, url, "jo@example.com", tt.forwarded)
+			var session deploykit.Session
+			mustDecode(t, mustDo(t, client, http.MethodGet, url+"/api/session", ""), &session)
+			if session.Client != tt.clientOfLogin {
+				t.Fatalf("client=%q, want %q", session.Client, tt.clientOfLogin)
+			}
+		})
+	}
 }
 
 func TestServe_ErrTrustedProxy(t *testing.T) {

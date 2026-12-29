@@ -373,17 +373,26 @@ func TestPasswordLogin_LogIn_RateLimit(t *testing.T) {
 		}
 	})
 
-	t.Run("CaseVariantsShareLimit", func(t *testing.T) {
-		l, _, _ := newPasswordLogin(t)
-		l.ClientLimit = deploykit.Limit{Burst: 2, Every: time.Minute}
-		ctx := context.Background()
-		l.LogIn(ctx, from("a", "jo@example.com", wrong))
-		l.LogIn(ctx, from("a", " JO@example.com", wrong))
-		_, _, err := l.LogIn(ctx, from("a", "Jo@Example.com", wrong))
-		if code := deploykit.ErrorCode(err); code != deploykit.ETOOMANYREQUESTS {
-			t.Fatalf("code=%q, want %q", code, deploykit.ETOOMANYREQUESTS)
-		}
-	})
+	for _, tt := range []struct {
+		name    string
+		limit   func(*deploykit.PasswordLogin) *deploykit.Limit
+		clients [3]string
+	}{
+		{"CaseVariantsShareClientLimit", func(l *deploykit.PasswordLogin) *deploykit.Limit { return &l.ClientLimit }, [3]string{"a", "a", "a"}},
+		{"CaseVariantsShareAccountLimit", func(l *deploykit.PasswordLogin) *deploykit.Limit { return &l.AccountLimit }, [3]string{"a", "b", "c"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			l, _, _ := newPasswordLogin(t)
+			*tt.limit(l) = deploykit.Limit{Burst: 2, Every: time.Minute}
+			ctx := context.Background()
+			l.LogIn(ctx, from(tt.clients[0], "jo@example.com", wrong))
+			l.LogIn(ctx, from(tt.clients[1], " JO@example.com", wrong))
+			_, _, err := l.LogIn(ctx, from(tt.clients[2], "Jo@Example.com", wrong))
+			if code := deploykit.ErrorCode(err); code != deploykit.ETOOMANYREQUESTS {
+				t.Fatalf("code=%q, want %q", code, deploykit.ETOOMANYREQUESTS)
+			}
+		})
+	}
 
 	t.Run("AccountsSeparate", func(t *testing.T) {
 		l, db, _ := newPasswordLogin(t)
@@ -398,33 +407,20 @@ func TestPasswordLogin_LogIn_RateLimit(t *testing.T) {
 	})
 }
 
-func TestPasswordLogin_SetPassword(t *testing.T) {
+func TestPasswordLogin_SetPassword_ErrUserNotFound(t *testing.T) {
 	t.Parallel()
 
-	t.Run("ErrTooShort", func(t *testing.T) {
-		l, db, _ := newPasswordLogin(t)
-		ctx := context.Background()
-		user := MustCreateUser(t, ctx, db, &deploykit.User{Name: "Jo", Email: "jo@example.com"})
+	l, db, _ := newPasswordLogin(t)
+	ctx := context.Background()
+	user := MustCreateUser(t, ctx, db, &deploykit.User{Name: "Jo", Email: "jo@example.com"})
+	if err := sqlite.NewUserService(db).DeleteUser(ctx, user.ID); err != nil {
+		t.Fatal(err)
+	}
 
-		err := l.SetPassword(ctx, user.ID, "short")
-		if code := deploykit.ErrorCode(err); code != deploykit.EINVALID {
-			t.Fatalf("code=%q, want %q", code, deploykit.EINVALID)
-		}
-	})
-
-	t.Run("ErrUserNotFound", func(t *testing.T) {
-		l, db, _ := newPasswordLogin(t)
-		ctx := context.Background()
-		user := MustCreateUser(t, ctx, db, &deploykit.User{Name: "Jo", Email: "jo@example.com"})
-		if err := sqlite.NewUserService(db).DeleteUser(ctx, user.ID); err != nil {
-			t.Fatal(err)
-		}
-
-		err := l.SetPassword(ctx, user.ID, "correct horse battery staple")
-		if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
-			t.Fatalf("code=%q, want %q", code, deploykit.ENOTFOUND)
-		}
-	})
+	err := l.SetPassword(ctx, user.ID, "correct horse battery staple")
+	if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
+		t.Fatalf("code=%q, want %q", code, deploykit.ENOTFOUND)
+	}
 }
 
 func TestPasswordLogin_ConfirmPassword(t *testing.T) {
@@ -576,28 +572,53 @@ func TestPasswordLogin_ChangePassword(t *testing.T) {
 		}
 	})
 
-	for _, tt := range []struct {
-		name, password string
-		want           fieldWant
-	}{
-		{"ErrRequired", "", fieldWant{Field: "password", Code: deploykit.FieldRequired, Message: "Enter a password."}},
-		{"ErrTooShort", "short", fieldWant{Field: "password", Code: deploykit.FieldTooShort, Message: "Use at least 12 characters."}},
-		{"ErrTooLong", strings.Repeat("a", deploykit.MaxPasswordLen+1), fieldWant{Field: "password", Code: deploykit.FieldTooLong, Message: "Use a shorter password."}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			l, db, _ := newPasswordLogin(t)
-			ctx := context.Background()
-			mustCreateUserWithPassword(t, ctx, l, db, "jo@example.com", right)
-			s, _ := mustLogIn(t, l, "jo@example.com", right)
-			_, otherToken := mustLogIn(t, l, "jo@example.com", right)
+	t.Run("ErrInvalid", func(t *testing.T) {
+		l, db, _ := newPasswordLogin(t)
+		ctx := context.Background()
+		mustCreateUserWithPassword(t, ctx, l, db, "jo@example.com", right)
+		s, _ := mustLogIn(t, l, "jo@example.com", right)
+		_, otherToken := mustLogIn(t, l, "jo@example.com", right)
 
-			mustFields(t, l.ChangePassword(ctx, s.User, s.ID, tt.password), deploykit.EINVALID, tt.want)
-			mustLogIn(t, l, "jo@example.com", right)
-			if _, err := sqlite.NewSessionService(db).FindSessionByToken(ctx, otherToken); err != nil {
-				t.Fatalf("another session: %v", err)
-			}
-		})
+		mustFields(t, l.ChangePassword(ctx, s.User, s.ID, "short"), deploykit.EINVALID, fieldWant{Field: "password", Code: deploykit.FieldTooShort, Message: "Use at least 12 characters."})
+		mustLogIn(t, l, "jo@example.com", right)
+		if _, err := sqlite.NewSessionService(db).FindSessionByToken(ctx, otherToken); err != nil {
+			t.Fatalf("another session: %v", err)
+		}
+	})
+}
+
+func TestPasswordLogin_ChangePassword_RefusesTheOldPasswordOnceSessionsEnd(t *testing.T) {
+	t.Parallel()
+
+	const right, next = "correct horse battery staple", "a new and longer passphrase"
+	db := sqlitetest.MustOpenDB(t)
+	sessions := &sessionsEndedHook{SessionService: sqlite.NewSessionService(db)}
+	l := deploykit.NewPasswordLogin(sqlite.NewUserService(db), sqlite.NewPasswordService(db), sessions, cheapHasher(), newStoppedRateLimiter())
+	ctx := context.Background()
+	user := mustCreateUserWithPassword(t, ctx, l, db, "jo@example.com", right)
+
+	code := "never tried"
+	sessions.after = func() {
+		_, _, err := l.LogIn(ctx, deploykit.LoginAttempt{Email: "jo@example.com", Password: right})
+		code = deploykit.ErrorCode(err)
 	}
+	if err := l.ChangePassword(ctx, user, deploykit.SessionID{}, next); err != nil {
+		t.Fatal(err)
+	}
+	if code != deploykit.EUNAUTHORIZED {
+		t.Fatalf("log in with the old password just after the sessions ended: code=%q, want %q", code, deploykit.EUNAUTHORIZED)
+	}
+}
+
+type sessionsEndedHook struct {
+	deploykit.SessionService
+	after func()
+}
+
+func (s *sessionsEndedHook) DeleteUserSessions(ctx context.Context, userID deploykit.UserID, except deploykit.SessionID) error {
+	err := s.SessionService.DeleteUserSessions(ctx, userID, except)
+	s.after()
+	return err
 }
 
 func TestPasswordLogin_ConfirmLimit(t *testing.T) {

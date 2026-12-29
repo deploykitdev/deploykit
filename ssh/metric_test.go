@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/deploykitdev/deploykit"
@@ -63,6 +64,23 @@ func TestAgentService_CollectsMetrics(t *testing.T) {
 	waitFor(t, "the minute missed while disconnected, once", stored(append(outage, next, missed)...))
 }
 
+func TestAgentService_CollectsALongOutagesMetricsAtOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := newDeploykitInMemory(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+		srv, join := d.newServer(t, nil)
+		a := newAgent(t, join, nil)
+		a.HTTPClient = d.httpClient
+		outage := minutesFrom(time.Now().UTC().Truncate(time.Minute).Add(-24*time.Hour), 2*metricPage+1)
+		a.metrics.record(outage...)
+		a.run(t)
+		synctest.Wait()
+		if n := len(d.st.minuteTimes(srv.ID)); n != len(outage) {
+			t.Errorf("%d minutes were stored before the next collection, want all %d", n, len(outage))
+		}
+	})
+}
+
 func TestAgentService_CollectsNoMinuteOutOfRange(t *testing.T) {
 	t.Parallel()
 	d, srv, a := newMetricDeploykit(t)
@@ -105,24 +123,27 @@ func (m *slowMetrics) CreateMetricMinutes(ctx context.Context, orgID deploykit.O
 
 func TestAgentService_StoresOneServersMetricsAtATime(t *testing.T) {
 	t.Parallel()
-	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
-	metrics := &slowMetrics{store: d.st}
-	d.metrics = metrics
-	outage := minutesFrom(time.Now().UTC().Truncate(time.Minute).Add(-24*time.Hour), 5*metricPage)
-	servers := make([]*deploykit.Server, 5)
-	for i := range servers {
-		srv, join := d.newServer(t, nil)
-		servers[i] = srv
-		a := newAgent(t, join, nil)
-		a.metrics.record(outage...)
-		a.run(t)
-	}
-	for _, srv := range servers {
-		waitFor(t, "every server's minutes", func() bool { return len(d.st.minuteTimes(srv.ID)) == len(outage) })
-	}
-	if n := metrics.most.Load(); n != 1 {
-		t.Errorf("%d servers' minutes were stored at once, keeping other writes waiting", n)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		d := newDeploykitInMemory(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+		metrics := &slowMetrics{store: d.st}
+		d.metrics = metrics
+		outage := minutesFrom(time.Now().UTC().Truncate(time.Minute).Add(-time.Hour), 2)
+		servers := make([]*deploykit.Server, 5)
+		for i := range servers {
+			srv, join := d.newServer(t, nil)
+			servers[i] = srv
+			a := newAgent(t, join, nil)
+			a.HTTPClient = d.httpClient
+			a.metrics.record(outage...)
+			a.run(t)
+		}
+		for _, srv := range servers {
+			waitFor(t, "every server's minutes", func() bool { return len(d.st.minuteTimes(srv.ID)) == len(outage) })
+		}
+		if n := metrics.most.Load(); n != 1 {
+			t.Errorf("%d servers' minutes were stored at once, keeping other writes waiting", n)
+		}
+	})
 }
 
 func TestAgentService_LiveMetrics(t *testing.T) {
@@ -138,18 +159,13 @@ func TestAgentService_LiveMetrics(t *testing.T) {
 	a.run(t)
 	waitFor(t, "a session", func() bool { return d.status(org, srv.ID).Connected })
 
-	asked := time.Now()
 	live, err := d.LiveMetrics(ctx, org, srv.ID, time.Time{})
-	took := time.Since(asked)
 	if err != nil || !reflect.DeepEqual(live.Samples, a.metrics.live) {
 		t.Fatalf("live: %d samples, %v; want the agent's %d as they were", len(live.Samples), err, len(a.metrics.live))
 	}
 	last := a.metrics.live[len(a.metrics.live)-2:]
 	if next, err := d.LiveMetrics(ctx, org, srv.ID, last[0].Time); err != nil || !reflect.DeepEqual(next.Samples, last[1:]) {
 		t.Errorf("after the one before last: %v, %v; want the last", next, err)
-	}
-	if live.ClockOffset.Abs() > took+5*time.Second {
-		t.Errorf("ClockOffset=%s on the same clock, asked for %s", live.ClockOffset, took)
 	}
 	for _, orgID := range []deploykit.OrganizationID{other, {}} {
 		if _, err := d.LiveMetrics(ctx, orgID, srv.ID, time.Time{}); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
@@ -158,14 +174,37 @@ func TestAgentService_LiveMetrics(t *testing.T) {
 	}
 }
 
-func TestAgentService_CollectsMetricsFromAnAgentThatCannotStream(t *testing.T) {
+func TestAgentService_LiveMetrics_SaysHowFarTheServersClockIsAhead(t *testing.T) {
 	t.Parallel()
-	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+	synctest.Test(t, func(t *testing.T) {
+		st := newStore()
+		s := newTestService(t, st, deploykit.Keyring{Current: deploykit.NewKey()})
+		s.Now = func() time.Time { return time.Now().Add(-5 * time.Minute) }
+		d := serveInMemory(t, s, st)
+		srv, join := d.newServer(t, nil)
+		a := newAgent(t, join, nil)
+		a.HTTPClient = d.httpClient
+		a.run(t)
+		synctest.Wait()
+		live, err := d.LiveMetrics(context.Background(), org, srv.ID, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if live.ClockOffset != 5*time.Minute {
+			t.Errorf("ClockOffset=%s, want 5m0s", live.ClockOffset)
+		}
+	})
+}
+
+func sessionAnsweringMinutes(t *testing.T, d *testDeploykit, minutes []time.Time) *session {
+	t.Helper()
 	srv, _ := d.newServer(t, nil)
 	deploykitEnd, agentEnd := sshPair(t, unwrapped)
-	defer agentEnd.Close()
-	now := time.Now().UTC().Truncate(time.Minute)
-	page := metricMinutesResult{Minutes: wireMetricsOf([]*deploykit.ServerMetrics{fullMetrics(now.Add(-2 * time.Minute)), fullMetrics(now.Add(-time.Minute))})}
+	t.Cleanup(func() { agentEnd.Close() })
+	page := make([]*deploykit.ServerMetrics, len(minutes))
+	for i, at := range minutes {
+		page[i] = fullMetrics(at)
+	}
 	go func() {
 		for nc := range agentEnd.chans {
 			ch, reqs, err := nc.Accept()
@@ -173,18 +212,36 @@ func TestAgentService_CollectsMetricsFromAnAgentThatCannotStream(t *testing.T) {
 				return
 			}
 			go ssh.DiscardRequests(reqs)
-			value, _ := json.Marshal(page)
+			value, _ := json.Marshal(metricMinutesResult{Minutes: wireMetricsOf(page)})
 			res, _ := json.Marshal(result{Value: value})
 			ch.SendRequest(reqResult, false, res)
 			ch.Close()
 		}
 	}()
-	sess := &session{serverID: srv.ID, orgID: org, conn: &ssh.ServerConn{Conn: deploykitEnd}}
+	return &session{serverID: srv.ID, orgID: org, conn: &ssh.ServerConn{Conn: deploykitEnd}}
+}
+
+func TestAgentService_CollectsMetricsFromAnAgentThatCannotStream(t *testing.T) {
+	t.Parallel()
+	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+	minutes := minutesFrom(time.Now().UTC().Truncate(time.Minute).Add(-2*time.Minute), 2)
+	sess := sessionAnsweringMinutes(t, d, minutes)
 	if err := d.collectMetricMinutes(t.Context(), sess); err != nil {
 		t.Fatal(err)
 	}
-	if got := d.st.minuteTimes(srv.ID); len(got) != len(page.Minutes) {
-		t.Errorf("stored %v, want the %d minutes in the result", got, len(page.Minutes))
+	if got := d.st.minuteTimes(sess.serverID); len(got) != len(minutes) {
+		t.Errorf("stored %v, want the %d minutes in the result", got, len(minutes))
+	}
+}
+
+func TestAgentService_RefusesAPageOfTooManyMinutes(t *testing.T) {
+	t.Parallel()
+	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+	start := time.Now().UTC().Truncate(time.Minute).Add(-24 * time.Hour)
+	sess := sessionAnsweringMinutes(t, d, minutesFrom(start, maxMetricMinutes+1))
+	err := d.collectMetricMinutes(t.Context(), sess)
+	if stored := len(d.st.minuteTimes(sess.serverID)); err == nil || stored != 0 {
+		t.Errorf("err=%v with %d minutes stored, want an answer of %d refused", err, stored, maxMetricMinutes+1)
 	}
 }
 

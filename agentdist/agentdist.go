@@ -18,7 +18,11 @@ func Arches() []string {
 }
 
 func Builds() (version string, builds map[string]*io.SectionReader) {
-	sub, err := fs.Sub(dist, "dist")
+	return readInPlace(dist)
+}
+
+func readInPlace(fsys fs.FS) (version string, builds map[string]*io.SectionReader) {
+	sub, err := fs.Sub(fsys, "dist")
 	if err != nil {
 		return "", nil
 	}

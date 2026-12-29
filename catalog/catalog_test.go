@@ -140,6 +140,9 @@ func TestCatalog_FindTemplate(t *testing.T) {
 		if app.RunOnce || app.MemoryLimit != 1<<30 || app.ShmSize != 128<<20 || app.HealthCheck.StartPeriod != time.Minute {
 			t.Errorf("app=%+v", app)
 		}
+		if app.Entrypoint != nil || app.Command != nil {
+			t.Errorf("entrypoint=%q command=%q, want none, so the image's are used", app.Entrypoint, app.Command)
+		}
 		if want := []deploykit.TemplateMount{
 			{Volume: "data", Path: "/data"},
 			{Volume: "scratch", Path: "/scratch"},
@@ -151,6 +154,42 @@ func TestCatalog_FindTemplate(t *testing.T) {
 		for _, e := range app.Environment {
 			if e.Name == "SMTP_HOST" && e.Value != nil {
 				t.Errorf("SMTP_HOST=%q, want no value", *e.Value)
+			}
+		}
+	})
+
+	for name, tt := range map[string]struct {
+		need string
+		want deploykit.TemplateNeed
+	}{
+		"NeedPostgres": {"postgres: 17", deploykit.TemplateNeed{Name: "db", Engine: deploykit.EnginePostgres, Version: "17"}},
+		"NeedMySQL":    {"mysql: 8.4", deploykit.TemplateNeed{Name: "db", Engine: deploykit.EngineMySQL, Version: "8.4"}},
+		"NeedMariaDB":  {"mariadb: 11.4", deploykit.TemplateNeed{Name: "db", Engine: deploykit.EngineMariaDB, Version: "11.4"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := changeNotes(t, "deploykit.yaml", "postgres: 16, extensions: [vector], locale: C", tt.need)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Needs) != 1 || !reflect.DeepEqual(got.Needs[0], tt.want) {
+				t.Errorf("needs=%+v, want only %+v", got.Needs, tt.want)
+			}
+		})
+	}
+
+	t.Run("DependencyConditions", func(t *testing.T) {
+		t.Parallel()
+		for condition, want := range map[string]deploykit.DependencyCondition{
+			"service_started": deploykit.DependencyStarted,
+			"service_healthy": deploykit.DependencyHealthy,
+		} {
+			got, err := changeNotes(t, "compose.yaml", "cache: { condition: service_healthy }", "cache: { condition: "+condition+" }")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cache := got.Containers[1].DependsOn[0]; cache != (deploykit.TemplateDependency{Container: "cache", Condition: want}) {
+				t.Errorf("%s: the app depends on %+v, want %s", condition, cache, want)
 			}
 		}
 	})
@@ -257,6 +296,7 @@ func TestCatalog_FindTemplate_Fields(t *testing.T) {
 		{"VolumeNotDeclared", c, "volumes:\n  data:\n", "volumes:\n", "services.app.volumes"},
 		{"VolumeNotMounted", c, "volumes:\n  data:\n", "volumes:\n  data:\n  spare:\n", "volumes.spare"},
 		{"DependencyMissing", c, "cache: {", "nope: {", "services.app.depends_on.nope"},
+		{"DependencyConditionUnknown", c, "cache: { condition: service_healthy }", "cache: { condition: service_ready }", "services.app.depends_on.cache"},
 		{"DependencyOnRunOnceHealthy", c, "service_completed_successfully", "service_healthy", "services.app.depends_on.migrate"},
 		{"DependencyCircle", c, "alpine\n", "alpine\n    depends_on:\n      app: { condition: service_healthy }\n", "services"},
 		{"HealthCheckNone", c, `["CMD", "check"]`, `["NONE"]`, "services.app.healthcheck.test"},
@@ -288,14 +328,19 @@ func TestCatalog_FindTemplate_Fields(t *testing.T) {
 
 func breakNotes(tb testing.TB, file, old, new string) error {
 	tb.Helper()
+	_, err := changeNotes(tb, file, old, new)
+	return err
+}
+
+func changeNotes(tb testing.TB, file, old, new string) (*deploykit.Template, error) {
+	tb.Helper()
 	fsys := newFS()
 	f := fsys["apps/notes/"+file]
 	if !strings.Contains(string(f.Data), old) {
 		tb.Fatalf("%s doesn't hold %q", file, old)
 	}
 	f.Data = []byte(strings.Replace(string(f.Data), old, new, 1))
-	_, err := findNotes(tb, fsys)
-	return err
+	return findNotes(tb, fsys)
 }
 
 func TestCatalog_FindTemplate_Refused(t *testing.T) {
@@ -357,7 +402,7 @@ func TestCatalog_FindTemplate_Refused(t *testing.T) {
 	})
 }
 
-func TestCatalog_RealApps(t *testing.T) {
+func TestCatalog_RealApps_SurviveADeploymentPlan(t *testing.T) {
 	t.Parallel()
 	c, err := catalog.Read(os.DirFS("testdata"))
 	if err != nil {
@@ -369,23 +414,6 @@ func TestCatalog_RealApps(t *testing.T) {
 	}
 	if len(slugs) == 0 {
 		t.Fatal("testdata holds no apps")
-	}
-	for _, slug := range slugs {
-		if _, err := c.FindTemplate(slug); err != nil {
-			t.Errorf("%s: %v", slug, err)
-		}
-	}
-}
-
-func TestCatalog_RealApps_SurviveADeploymentPlan(t *testing.T) {
-	t.Parallel()
-	c, err := catalog.Read(os.DirFS("testdata"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	slugs, err := c.Slugs()
-	if err != nil {
-		t.Fatal(err)
 	}
 	for _, slug := range slugs {
 		t.Run(slug, func(t *testing.T) {

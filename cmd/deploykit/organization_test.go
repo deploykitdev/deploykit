@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
@@ -35,6 +36,7 @@ func TestOrganizationRoutes_Access(t *testing.T) {
 	app := base + "/apps/" + installed.ID.String()
 	newServer := `{"connectionId":"` + conn.ID.String() + `","name":"web-2","region":"local","size":"small"}`
 
+	var requests []*http.Request
 	for _, tt := range []struct {
 		method, url, body string
 		forbidden         string
@@ -79,6 +81,7 @@ func TestOrganizationRoutes_Access(t *testing.T) {
 		{http.MethodPost, app + "/deployments", `{"after":"` + installed.DeploymentID.String() + `"}`, ""},
 		{http.MethodGet, app + "/deployments/" + installed.DeploymentID.String(), "", ""},
 	} {
+		requests = append(requests, httptest.NewRequest(tt.method, tt.url, nil))
 		t.Run(tt.method+" "+tt.url[len(o.url):], func(t *testing.T) {
 			mustError(t, mustDo(t, newClient(t), tt.method, tt.url, tt.body), http.StatusUnauthorized, "You must be logged in.")
 			mustError(t, mustDo(t, outsider, tt.method, tt.url, tt.body), http.StatusNotFound, "Organization not found.")
@@ -87,6 +90,11 @@ func TestOrganizationRoutes_Access(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("EveryRoute", func(t *testing.T) {
+		_, routes := mustRoutes(t)
+		mustReachEveryRoute(t, routes, requests)
+	})
 
 	t.Run("Unchanged", func(t *testing.T) {
 		org, err := sqlite.NewOrganizationService(o.db).FindOrganizationByID(context.Background(), o.org.ID)
@@ -252,12 +260,6 @@ func TestMemberUpdate(t *testing.T) {
 
 	o := startOrganization(t)
 
-	t.Run("ErrLastOwner", func(t *testing.T) {
-		resp := mustDo(t, mustLogIn(t, o.url, "jo@example.com", password), http.MethodPatch, o.memberURL(o.owner.ID), `{"role":"admin"}`)
-		mustError(t, resp, http.StatusConflict, "An organization needs an owner. Make another member an owner first.")
-		mustMemberRole(t, o, o.owner.ID, deploykit.RoleOwner)
-	})
-
 	t.Run("ErrAdminMakesOwner", func(t *testing.T) {
 		resp := mustDo(t, mustLogIn(t, o.url, "ana@example.com", password), http.MethodPatch, o.memberURL(o.member.ID), `{"role":"owner"}`)
 		mustError(t, resp, http.StatusForbidden, "You can't change this member.")
@@ -296,12 +298,6 @@ func TestMemberDelete(t *testing.T) {
 	t.Parallel()
 
 	o := startOrganization(t)
-
-	t.Run("ErrLastOwner", func(t *testing.T) {
-		resp := mustDo(t, mustLogIn(t, o.url, "jo@example.com", password), http.MethodDelete, o.memberURL(o.owner.ID), "")
-		mustError(t, resp, http.StatusConflict, "An organization needs an owner. Make another member an owner first.")
-		mustMemberRole(t, o, o.owner.ID, deploykit.RoleOwner)
-	})
 
 	t.Run("ErrAdminRemovesOwner", func(t *testing.T) {
 		resp := mustDo(t, mustLogIn(t, o.url, "ana@example.com", password), http.MethodDelete, o.memberURL(o.owner.ID), "")

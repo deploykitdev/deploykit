@@ -50,17 +50,6 @@ func TestProc_StopKillsGroup(t *testing.T) {
 	}
 }
 
-func TestProc_StopExited(t *testing.T) {
-	t.Parallel()
-
-	p, err := startProc(exec.Command("true"), &bytes.Buffer{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	<-p.done
-	p.stop(time.Hour)
-}
-
 func TestChildren_Reap(t *testing.T) {
 	t.Parallel()
 

@@ -30,6 +30,7 @@ test("a person's key counts once, and deploykit's own or a cloud image's never",
 test("apps restart with Docker's own package, not with Ubuntu's or containerd's", () => {
   const update = (name: string, installed?: string) => [{ name, installed, available: "29", security: false }];
   assert.equal(restartsApps(update("docker-ce", "28")), true);
+  assert.equal(restartsApps([...update("vim", "1"), ...update("docker-ce", "28"), ...update("curl", "1")]), true);
   assert.equal(restartsApps(update("docker-ce")), false);
   assert.equal(restartsApps(update("docker.io", "28")), false);
   assert.equal(restartsApps(update("containerd.io", "28")), false);

@@ -75,10 +75,11 @@ func TestHasher(t *testing.T) {
 		{"ErrNotArgon2", "$2a$10$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz01234"},
 		{"ErrArgon2i", "$argon2i$v=19$m=64,t=1,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8"},
 		{"ErrVersion", "$argon2id$v=16$m=64,t=1,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8"},
-		{"ErrMemoryTooHigh", "$argon2id$v=19$m=4294967295,t=1,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8"},
 		{"ErrZeroMemory", "$argon2id$v=19$m=0,t=1,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8"},
 		{"ErrMemoryJustOverCap", "$argon2id$v=19$m=1048577,t=1,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8"},
 		{"ErrZeroTime", "$argon2id$v=19$m=64,t=0,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8"},
+		{"ErrZeroThreads", "$argon2id$v=19$m=64,t=1,p=0$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8"},
+		{"ErrNoKey", "$argon2id$v=19$m=64,t=1,p=1$c29tZXNhbHQ$"},
 		{"ErrSalt", "$argon2id$v=19$m=64,t=1,p=1$not*base64$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8"},
 		{"ErrEmpty", ""},
 	} {

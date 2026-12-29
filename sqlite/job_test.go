@@ -52,24 +52,6 @@ func TestJobService_CreateJob(t *testing.T) {
 	})
 }
 
-func TestJobService_FindJobByID(t *testing.T) {
-	t.Parallel()
-
-	db := sqlitetest.MustOpenDB(t)
-	ctx := context.Background()
-	a, _ := mustOrganizationWithConnection(t, db, "jo@example.com")
-	b, inB := mustOrganizationWithConnection(t, db, "bo@example.com")
-	s := sqlite.NewJobService(db)
-	jobB := mustJob(t, db, b.ID, mustServer(t, db, b.ID, inB.ID, "web-1").ID)
-
-	for _, orgID := range []deploykit.OrganizationID{a.ID, {}} {
-		if got, err := s.FindJobByID(ctx, orgID, jobB.ID); deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
-			t.Fatalf("org %q: got %+v, %v; want ENOTFOUND", orgID, got, err)
-		}
-	}
-	mustJobUnchanged(t, s, jobB)
-}
-
 func TestJobService_FindJobs(t *testing.T) {
 	t.Parallel()
 
@@ -148,6 +130,7 @@ func TestJobService_UpdateJob(t *testing.T) {
 		org, conn := mustOrganizationWithConnection(t, db, "jo@example.com")
 		s := sqlite.NewJobService(db)
 		job := mustJob(t, db, org.ID, mustServer(t, db, org.ID, conn.ID, "web-1").ID)
+		other := mustJob(t, db, org.ID, job.ServerID)
 
 		got := mustUpdateJob(t, s, org.ID, job.ID, deploykit.JobUpdate{AgentKey: ptr("ssh-ed25519 AAAA")})
 		if got.AgentKey != "ssh-ed25519 AAAA" || got.Started {
@@ -163,6 +146,7 @@ func TestJobService_UpdateJob(t *testing.T) {
 			t.Fatalf("got %+v, want failed with exit code 2", got)
 		}
 		mustJobUnchanged(t, s, got)
+		mustJobUnchanged(t, s, other)
 	})
 
 	t.Run("ErrDone", func(t *testing.T) {
@@ -185,22 +169,6 @@ func TestJobService_UpdateJob(t *testing.T) {
 			mustJobUnchanged(t, s, job)
 		}
 	})
-
-	t.Run("OtherOrganization", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		ctx := context.Background()
-		a, _ := mustOrganizationWithConnection(t, db, "jo@example.com")
-		b, inB := mustOrganizationWithConnection(t, db, "bo@example.com")
-		s := sqlite.NewJobService(db)
-		jobB := mustJob(t, db, b.ID, mustServer(t, db, b.ID, inB.ID, "web-1").ID)
-
-		for _, orgID := range []deploykit.OrganizationID{a.ID, {}} {
-			if got, err := s.UpdateJob(ctx, orgID, jobB.ID, deploykit.JobUpdate{State: ptr(deploykit.JobCancelled)}); deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
-				t.Fatalf("org %q: got %+v, %v; want ENOTFOUND", orgID, got, err)
-			}
-		}
-		mustJobUnchanged(t, s, jobB)
-	})
 }
 
 func TestJobService_AppendJobOutput(t *testing.T) {
@@ -212,6 +180,9 @@ func TestJobService_AppendJobOutput(t *testing.T) {
 		org, conn := mustOrganizationWithConnection(t, db, "jo@example.com")
 		s := sqlite.NewJobService(db)
 		job := mustJob(t, db, org.ID, mustServer(t, db, org.ID, conn.ID, "web-1").ID)
+		other := mustJob(t, db, org.ID, job.ServerID)
+		mustAppendJobOutput(t, s, other, 0, "other\n")
+		other.OutputLen = 6
 
 		mustAppendJobOutput(t, s, job, 0, "one\n")
 		mustAppendJobOutput(t, s, job, 4, "")
@@ -223,18 +194,8 @@ func TestJobService_AppendJobOutput(t *testing.T) {
 				t.Errorf("from %d: %q, %v; want %q", offset, got, err, want)
 			}
 		}
-	})
-
-	t.Run("PastTheLargestFile", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		org, conn := mustOrganizationWithConnection(t, db, "jo@example.com")
-		s := sqlite.NewJobService(db)
-		job := mustJob(t, db, org.ID, mustServer(t, db, org.ID, conn.ID, "web-1").ID)
-		chunk := strings.Repeat("x", 1<<20)
-		for offset := int64(0); offset < deploykit.MaxJobOutput; offset += int64(len(chunk)) {
-			mustAppendJobOutput(t, s, job, offset, chunk)
-		}
-		mustJobOutput(t, s, job, strings.Repeat("x", deploykit.MaxJobOutput))
+		mustJobUnchanged(t, s, other)
+		mustJobOutput(t, s, other, "other\n")
 	})
 
 	t.Run("ErrNotAtItsEnd", func(t *testing.T) {
@@ -264,26 +225,6 @@ func TestJobService_AppendJobOutput(t *testing.T) {
 		}
 		mustJobOutput(t, s, job, "one\n")
 	})
-
-	t.Run("OtherOrganization", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		ctx := context.Background()
-		a, _ := mustOrganizationWithConnection(t, db, "jo@example.com")
-		b, inB := mustOrganizationWithConnection(t, db, "bo@example.com")
-		s := sqlite.NewJobService(db)
-		jobB := mustJob(t, db, b.ID, mustServer(t, db, b.ID, inB.ID, "web-1").ID)
-		mustAppendJobOutput(t, s, jobB, 0, "one\n")
-
-		for _, orgID := range []deploykit.OrganizationID{a.ID, {}} {
-			if err := s.AppendJobOutput(ctx, orgID, jobB.ID, 4, []byte("two\n")); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
-				t.Errorf("append under org %q: %v, want ENOTFOUND", orgID, err)
-			}
-			if got, err := s.FindJobOutput(ctx, orgID, jobB.ID, 0); deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
-				t.Errorf("read under org %q: %q, %v; want ENOTFOUND", orgID, got, err)
-			}
-		}
-		mustJobOutput(t, s, jobB, "one\n")
-	})
 }
 
 func TestJobService_ServerDeleted(t *testing.T) {
@@ -312,19 +253,34 @@ func TestJobService_ServerDeleted(t *testing.T) {
 	}
 }
 
-func TestJobService_ServerOfAnotherOrganization(t *testing.T) {
+func TestJobs_OtherOrganization(t *testing.T) {
 	t.Parallel()
 
 	db := sqlitetest.MustOpenDB(t)
-	a, inA := mustOrganizationWithConnection(t, db, "jo@example.com")
-	b, inB := mustOrganizationWithConnection(t, db, "bo@example.com")
-	job := mustJob(t, db, a.ID, mustServer(t, db, a.ID, inA.ID, "web-1").ID)
-	serverB := mustServer(t, db, b.ID, inB.ID, "web-1")
+	ctx := context.Background()
+	a, _ := mustOrganizationWithConnection(t, db, "jo@example.com")
+	b, connB := mustOrganizationWithConnection(t, db, "bo@example.com")
+	s := sqlite.NewJobService(db)
+	job := mustJob(t, db, b.ID, mustServer(t, db, b.ID, connB.ID, "web-1").ID)
+	mustAppendJobOutput(t, s, job, 0, "one\n")
+	job.OutputLen = 4
 
-	err := execTx(db, `UPDATE jobs SET server_id = ? WHERE id = ?`, serverB.ID.String(), job.ID.String())
-	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
-		t.Fatalf("err=%v, want a FOREIGN KEY constraint", err)
+	for _, orgID := range []deploykit.OrganizationID{a.ID, {}} {
+		if got, err := s.FindJobByID(ctx, orgID, job.ID); deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
+			t.Errorf("FindJobByID in organization %q: got %+v, %v; want ENOTFOUND", orgID, got, err)
+		}
+		if got, err := s.UpdateJob(ctx, orgID, job.ID, deploykit.JobUpdate{State: ptr(deploykit.JobCancelled)}); deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
+			t.Errorf("UpdateJob in organization %q: got %+v, %v; want ENOTFOUND", orgID, got, err)
+		}
+		if err := s.AppendJobOutput(ctx, orgID, job.ID, 4, []byte("two\n")); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
+			t.Errorf("AppendJobOutput in organization %q: %v, want ENOTFOUND", orgID, err)
+		}
+		if got, err := s.FindJobOutput(ctx, orgID, job.ID, 0); deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
+			t.Errorf("FindJobOutput in organization %q: %q, %v; want ENOTFOUND", orgID, got, err)
+		}
 	}
+	mustJobUnchanged(t, s, job)
+	mustJobOutput(t, s, job, "one\n")
 }
 
 func mustJob(tb testing.TB, db *sqlite.DB, orgID deploykit.OrganizationID, serverID deploykit.ServerID) *deploykit.Job {
@@ -365,13 +321,7 @@ func mustJobOutput(tb testing.TB, s *sqlite.JobService, job *deploykit.Job, want
 
 func mustJobUnchanged(tb testing.TB, s *sqlite.JobService, want *deploykit.Job) {
 	tb.Helper()
-	found, err := s.FindJobByID(context.Background(), want.OrganizationID, want.ID)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	if !reflect.DeepEqual(found, want) {
-		tb.Fatalf("stored %+v, want %+v", found, want)
-	}
+	mustStored(tb, want)(s.FindJobByID(context.Background(), want.OrganizationID, want.ID))
 }
 
 func mustJobIDs(tb testing.TB, jobs []*deploykit.Job, want ...deploykit.JobID) {

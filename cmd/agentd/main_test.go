@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,9 +20,12 @@ import (
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/docker"
 	"github.com/deploykitdev/deploykit/internal/enginetest"
+	"github.com/deploykitdev/deploykit/internal/scripttest"
 	"github.com/deploykitdev/deploykit/internal/sqlitetest"
+	"github.com/deploykitdev/deploykit/linux"
 	"github.com/deploykitdev/deploykit/sqlite"
 	"github.com/deploykitdev/deploykit/ssh"
+	"github.com/deploykitdev/deploykit/systemd"
 )
 
 func TestRun_KeepsAppsRunning(t *testing.T) {
@@ -60,7 +64,8 @@ func TestRun_KeepsAppsRunning(t *testing.T) {
 		Want:         deploykit.WantRunning,
 		Containers: []deploykit.TemplateContainer{{
 			Name: "web", Image: enginetest.Image, Command: []string{"sh", "-c", "cat /etc/greeting; exec sleep 600"},
-			Mounts: []deploykit.TemplateMount{{File: "files/greeting", Path: "/etc/greeting", ReadOnly: true}},
+			Mounts:      []deploykit.TemplateMount{{File: "files/greeting", Path: "/etc/greeting", ReadOnly: true}},
+			HealthCheck: &deploykit.TemplateHealthCheck{Test: []string{"CMD", "test", "-s", "/etc/greeting"}, Interval: time.Second},
 		}},
 		Files: []deploykit.TemplateFile{{Path: "files/greeting", Content: []byte("hello\n")}},
 	}
@@ -113,7 +118,7 @@ func TestRun_KeepsAppsRunning(t *testing.T) {
 		if len(found) == 1 {
 			second = found[0]
 		}
-		return len(found) == 1 && second.Status == deploykit.ContainerRunning
+		return len(found) == 1 && second.Status == deploykit.ContainerHealthy
 	})
 	stop()
 
@@ -124,6 +129,88 @@ func TestRun_KeepsAppsRunning(t *testing.T) {
 	if err := errors.Join(engine.StopContainer(t.Context(), second, 0), engine.StartContainer(t.Context(), second)); err != nil {
 		t.Errorf("uninstalling the agent took an app's files with it: %v", err)
 	}
+}
+
+func TestRun_CommandsThatSystemdAndSSHDStart(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "dk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	getenv := func(name string) string { return map[string]string{"DEPLOYKIT_AGENT_ROOT": root}[name] }
+
+	t.Run("JobRun", func(t *testing.T) {
+		bin := t.TempDir()
+		asked := filepath.Join(bin, "asked")
+		scripttest.MustWrite(t, filepath.Join(bin, "systemd-run"), "#!/bin/sh\necho \"$@\" >"+asked+"\n")
+		scripttest.SetPath(t, bin, "sh")
+		jobs := systemd.NewJobRunner(linux.NewMachine(), t.TempDir(), "deploykit-agent")
+		id := newID[deploykit.Job]()
+		if err := jobs.StartJob(t.Context(), id, []string{"sh", "-c", "echo hi; exit 3"}); err != nil {
+			t.Fatal(err)
+		}
+		options, err := os.ReadFile(asked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, command, _ := strings.Cut(string(options), " -- ")
+		if err := run(t.Context(), strings.Fields(command), getenv, nil, io.Discard, io.Discard); err != nil {
+			t.Fatalf("%s: %v", options, err)
+		}
+		var said strings.Builder
+		job, err := jobs.AttachJob(t.Context(), id, 0, false, &said)
+		if err != nil || job.ExitCode == nil {
+			t.Fatalf("job=%+v err=%v", job, err)
+		}
+		if *job.ExitCode != 3 || said.String() != "hi\n" {
+			t.Errorf("exit code=%d said=%q, want 3 and hi", *job.ExitCode, said.String())
+		}
+	})
+
+	t.Run("InstallUpdates", func(t *testing.T) {
+		bin := t.TempDir()
+		scripttest.MustWrite(t, filepath.Join(bin, "apt-get"), "#!/bin/sh\necho \"$@\"\n")
+		scripttest.SetPath(t, bin)
+		var said strings.Builder
+		if err := run(t.Context(), []string{"deploykit-agent", "install-updates"}, getenv, nil, &said, io.Discard); err != nil || !strings.Contains(said.String(), " upgrade ") {
+			t.Errorf("err=%v said=%q, want an upgrade", err, said.String())
+		}
+	})
+
+	t.Run("FixBaseline", func(t *testing.T) {
+		err := run(t.Context(), []string{"deploykit-agent", "fix-baseline", "telepathy", "off"}, getenv, nil, io.Discard, io.Discard)
+		var failed *deploykit.BaselineFixError
+		if !errors.As(err, &failed) || failed.Problem != deploykit.BaselineConfigFailed || !strings.Contains(err.Error(), `"telepathy" "off"`) {
+			t.Errorf("err=%v, want %s for the item and what is wanted", err, deploykit.BaselineConfigFailed)
+		}
+	})
+
+	t.Run("Connect", func(t *testing.T) {
+		socket := filepath.Join(root, ssh.DefaultPaths().Bridge)
+		if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		agent, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer agent.Close()
+		go func() {
+			conn, err := agent.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			io.CopyN(conn, conn, int64(len("hello")))
+		}()
+		stdin, deploykitSays := io.Pipe()
+		defer deploykitSays.Close()
+		go io.WriteString(deploykitSays, "hello")
+		var said strings.Builder
+		if err := run(t.Context(), []string{"deploykit-agent", "connect", "--stdio"}, getenv, stdin, &said, io.Discard); err != nil || said.String() != "hello" {
+			t.Errorf("err=%v said=%q, want what the agent answered", err, said.String())
+		}
+	})
 }
 
 func runAgent(t *testing.T, getenv func(string) string) (stop func()) {
@@ -205,9 +292,7 @@ func mustOpenEngine(t *testing.T, host string) *docker.Engine {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { engine.Close() })
-	if err := engine.Ping(t.Context()); err != nil {
-		t.Skip("Docker isn't running")
-	}
+	enginetest.SkipWithoutDocker(t, engine.Ping(t.Context()))
 	return engine
 }
 

@@ -46,7 +46,8 @@ func TestAgentService_Apps_Apply(t *testing.T) {
 	apps := d.Apps(org, srv.ID)
 
 	t.Run("LargerThanAnSSHPacket", func(t *testing.T) {
-		big := bytes.Repeat([]byte{0, 0xff}, deploykit.MaxTemplateFilesLen/2)
+		const largestPacket = 256 << 10
+		big := bytes.Repeat([]byte{0, 0xff}, largestPacket/2)
 		spec := specOf(deploykit.TemplateFile{Path: "files/big", Content: big})
 		spec.Apps = append(spec.Apps, specOf(deploykit.TemplateFile{Path: "files/big", Content: big}).Apps...)
 		if err := apps.Apply(t.Context(), spec); err != nil {

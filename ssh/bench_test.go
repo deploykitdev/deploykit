@@ -25,7 +25,7 @@ func BenchmarkReadLogs(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		n := 0
-		if err := apps.ReadLogs(b.Context(), newAppID(), deploykit.LogFilter{}, func(*deploykit.LogLine) error { n++; return nil }); err != nil || n != lines {
+		if err := apps.ReadLogs(b.Context(), newID[deploykit.App](), deploykit.LogFilter{}, func(*deploykit.LogLine) error { n++; return nil }); err != nil || n != lines {
 			b.Fatalf("%d lines, %v", n, err)
 		}
 	}
@@ -74,8 +74,4 @@ func BenchmarkIdleSession(b *testing.B) {
 	b.ReportMetric(float64(after.HeapInuse-before.HeapInuse)/servers-stored, "heap-B/session")
 	b.ReportMetric(float64(after.StackInuse-before.StackInuse)/servers, "stack-B/session")
 	b.ReportMetric(float64(runtime.NumGoroutine()-goroutines)/servers, "goroutines/session")
-}
-
-func newAppID() deploykit.AppID {
-	return deploykit.NewID[deploykit.App](&deploykit.IDGenerator{}, time.Now())
 }

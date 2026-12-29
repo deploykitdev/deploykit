@@ -35,6 +35,7 @@ test("appStatus says what holds the app up, the server first", () => {
     [app({ phase: "starting" }), "Starting"],
     [app({ phase: "degraded" }), "Degraded"],
     [app({ phase: "failed" }), "Failed"],
+    [app({ phase: "failed", containers: [{ name: "db", status: "starting", ready: false }] }), "Slow to start"],
     [app({ phase: "failed", wentBackTo: [old] }), "Deploy failed"],
     [app(), "Waiting for the server"],
     [app({ deploymentId: "dep_1" }), "Waiting for the server"],

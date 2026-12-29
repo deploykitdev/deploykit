@@ -123,22 +123,6 @@ func TestUserService_CreateFirstUser_Race(t *testing.T) {
 	}
 }
 
-func TestUserService_FindUserByID(t *testing.T) {
-	t.Parallel()
-
-	t.Run("ErrNotFound", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		id, err := deploykit.ParseID[deploykit.User]("user_01m9v8b92xepwrsf3x16q26sv7")
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = sqlite.NewUserService(db).FindUserByID(context.Background(), id)
-		if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
-			t.Fatalf("code=%q, want %q", code, deploykit.ENOTFOUND)
-		}
-	})
-}
-
 func TestUserService_FindUsers(t *testing.T) {
 	t.Parallel()
 
@@ -190,6 +174,7 @@ func TestUserService_UpdateUser(t *testing.T) {
 		s := sqlite.NewUserService(db)
 		ctx := context.Background()
 		user := MustCreateUser(t, ctx, db, &deploykit.User{Name: "Jo", Email: "jo@example.com"})
+		other := mustUser(t, db, "ana@example.com")
 
 		now = created.Add(time.Hour)
 		name, email := " Joanna ", "joanna@example.com"
@@ -211,6 +196,7 @@ func TestUserService_UpdateUser(t *testing.T) {
 		if found.Name != "Joanna" || found.Email != email || !found.UpdatedAt.Equal(now) {
 			t.Fatalf("stored %q %q %v, want %q %q %v", found.Name, found.Email, found.UpdatedAt, "Joanna", email, now)
 		}
+		mustStored(t, other)(s.FindUserByID(ctx, other.ID))
 	})
 
 	t.Run("OwnEmailOtherCase", func(t *testing.T) {
@@ -271,6 +257,7 @@ func TestUserService_SetUserAvatar(t *testing.T) {
 		ctx := context.Background()
 		s := sqlite.NewUserService(db)
 		id := mustUser(t, db, "jo@example.com").ID
+		other := mustUser(t, db, "ana@example.com")
 
 		now = created.Add(time.Hour)
 		user, replaced := mustSetUserAvatar(t, ctx, s, id, "avatars/a.jpg", "/storage/public/avatars/a.jpg")
@@ -280,6 +267,7 @@ func TestUserService_SetUserAvatar(t *testing.T) {
 		if _, replaced = mustSetUserAvatar(t, ctx, s, id, "avatars/b.png", "/storage/public/avatars/b.png"); replaced != "avatars/a.jpg" {
 			t.Fatalf("replaced=%q, want avatars/a.jpg", replaced)
 		}
+		mustStored(t, other)(s.FindUserByID(ctx, other.ID))
 		found, err := s.FindUserByID(ctx, id)
 		if err != nil {
 			t.Fatal(err)

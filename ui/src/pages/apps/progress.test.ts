@@ -57,7 +57,7 @@ test("a failure offers another try and says whether the previous version runs", 
   const down = trouble(app({ phase: "failed", problem: exited }));
   assert.deepEqual([down?.status, down?.title, down?.canTryAgain], ["error", "Shop couldn't start", true]);
   const back = trouble(app({ phase: "failed", problem: exited, wentBackTo: [container("web", true)] }));
-  assert.deepEqual([back?.status, back?.title, back?.text], ["warning", "The new deployment couldn't start", "web ended with code 1. The previous one is still running."]);
+  assert.deepEqual([back?.status, back?.title, back?.text, back?.canTryAgain], ["warning", "The new deployment couldn't start", "web ended with code 1. The previous one is still running.", true]);
   const comingBack = trouble(app({ phase: "failed", problem: exited, wentBackTo: [container("web", false)] }));
   assert.match(comingBack?.text ?? "", /is bringing the previous one back/);
 });
@@ -82,8 +82,10 @@ test("nothing in a version that failed is still waiting", () => {
 
 test("a failed version may still come up only while all that isn't ready is up and never crashed", () => {
   const timedOut: AppProblem = { code: "timed_out", message: "db took too long to get ready.", container: "db" };
-  const title = (...containers: ContainerState[]) => trouble(app({ phase: "failed", problem: timedOut, containers }))?.title;
+  const late = (...containers: ContainerState[]) => trouble(app({ phase: "failed", problem: timedOut, containers }));
+  const title = (...containers: ContainerState[]) => late(...containers)?.title;
   assert.equal(title(container("db", false), container("cache", true)), "Shop is taking longer than usual");
+  assert.equal(late(container("db", false), container("cache", true))?.canTryAgain, true);
   assert.equal(title(container("db", false), { name: "web", status: "waiting", ready: false }), "Shop couldn't start");
   assert.equal(title({ ...container("db", false), restarts: 3 }), "Shop couldn't start");
 });

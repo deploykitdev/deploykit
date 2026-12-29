@@ -78,6 +78,10 @@ func TestCatalogService(t *testing.T) {
 			t.Fatalf("got %d requests, want 2", repo.requests)
 		}
 		mustFind(t, s)
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		mustFind(t, openService(t, unreachable, file))
 	})
 
 	test("PicksUpChange", func(t *testing.T, file string) {

@@ -3,6 +3,7 @@ package sqlite_test
 import (
 	"net/netip"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -182,5 +183,9 @@ func TestServerService_CreateServer_NetworkAddress(t *testing.T) {
 
 	if s := mustBroughtServer(t, f.db, other.ID, "web", []byte("n"), storedNow()); s.NetworkAddress != netip.MustParseAddr("10.93.0.1") {
 		t.Errorf("another organization's first server is at %s, want its own first address", s.NetworkAddress)
+	}
+	err := execTx(f.db, `UPDATE servers SET network_address = '10.93.0.1' WHERE name = 'web-a'`)
+	if err == nil || !strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		t.Errorf("err=%v, want an address taken only once in an organization", err)
 	}
 }

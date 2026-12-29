@@ -131,18 +131,34 @@ func TestRateLimiter_Allow(t *testing.T) {
 func TestRateLimiter_Reset(t *testing.T) {
 	t.Parallel()
 
-	l, _ := newRateLimiter()
-	ctx := context.Background()
-	limit := deploykit.Limit{Burst: 1, Every: time.Hour}
-	l.Allow(ctx, "a", limit)
-	l.Allow(ctx, "b", limit)
-	if err := l.Reset(ctx, "a"); err != nil {
-		t.Fatal(err)
-	}
-	if ok, _, _ := l.Allow(ctx, "a", limit); !ok {
-		t.Fatal("a refused after Reset")
-	}
-	if ok, _, _ := l.Allow(ctx, "b", limit); ok {
-		t.Fatal("b allowed: Reset of a reset b too")
-	}
+	t.Run("OnlyItsKey", func(t *testing.T) {
+		l, _ := newRateLimiter()
+		ctx := context.Background()
+		limit := deploykit.Limit{Burst: 1, Every: time.Hour}
+		l.Allow(ctx, "a", limit)
+		l.Allow(ctx, "b", limit)
+		if err := l.Reset(ctx, "a"); err != nil {
+			t.Fatal(err)
+		}
+		if ok, _, _ := l.Allow(ctx, "a", limit); !ok {
+			t.Fatal("a refused after Reset")
+		}
+		if ok, _, _ := l.Allow(ctx, "b", limit); ok {
+			t.Fatal("b allowed: Reset of a reset b too")
+		}
+	})
+
+	t.Run("LongKey", func(t *testing.T) {
+		l, _ := newRateLimiter()
+		ctx := context.Background()
+		limit := deploykit.Limit{Burst: 1, Every: time.Hour}
+		long := strings.Repeat("a", 100)
+		l.Allow(ctx, long, limit)
+		if err := l.Reset(ctx, long); err != nil {
+			t.Fatal(err)
+		}
+		if ok, _, _ := l.Allow(ctx, long, limit); !ok {
+			t.Fatal("long key refused after Reset")
+		}
+	})
 }

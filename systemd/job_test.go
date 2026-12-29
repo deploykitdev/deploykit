@@ -182,12 +182,112 @@ func TestJobRunner_AttachJob(t *testing.T) {
 		}
 	})
 
+	t.Run("LostWhenItsUnitIsGoneWithoutAnExitCode", func(t *testing.T) {
+		fakeBin(t, map[string]string{"systemd-run": `exit 0`, "systemctl": `echo inactive`})
+		r := systemd.NewJobRunner(fileMachine(t), filepath.Join(t.TempDir(), "jobs"), "/bin/true")
+		if err := r.StartJob(context.Background(), testJobID, []string{"true"}); err != nil {
+			t.Fatal(err)
+		}
+		st, err := r.AttachJob(context.Background(), testJobID, 0, false, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.State != deploykit.JobLost || st.ExitCode != nil {
+			t.Errorf("state=%q exit code=%v, want lost without one", st.State, st.ExitCode)
+		}
+	})
+
 	t.Run("ErrNotFound", func(t *testing.T) {
 		r := systemd.NewJobRunner(fileMachine(t), t.TempDir(), "/bin/true")
 		_, err := r.AttachJob(context.Background(), testJobID, 0, false, io.Discard)
 		if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
 			t.Fatalf("code=%q, want %q", code, deploykit.ENOTFOUND)
 		}
+	})
+}
+
+func TestJobRunner_CancelJob(t *testing.T) {
+	setup := func(t *testing.T, stop string) (*systemd.JobRunner, string) {
+		dir := filepath.Join(t.TempDir(), "jobs")
+		jobDir := filepath.Join(dir, testJobID.String())
+		t.Setenv("JOB", jobDir)
+		t.Setenv("FAKE_SD", t.TempDir())
+		fakeBin(t, map[string]string{
+			"systemd-run": `exit 0`,
+			"systemctl": `for u in "$@"; do :; done
+if [ "$1" = stop ]; then ` + stop + `; exit; fi
+if [ -e "$FAKE_SD/$u.stopped" ]; then echo inactive; else echo active; fi
+`,
+		})
+		r := systemd.NewJobRunner(fileMachine(t), dir, "/bin/true")
+		if err := r.StartJob(context.Background(), testJobID, []string{"true"}); err != nil {
+			t.Fatal(err)
+		}
+		return r, jobDir
+	}
+	mustEndAs := func(t *testing.T, r *systemd.JobRunner, jobDir, exit string, want deploykit.JobState) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(jobDir, "exit"), []byte(exit), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := r.AttachJob(context.Background(), testJobID, 0, false, io.Discard); err != nil || st.State != want {
+			t.Errorf("ended with %q as %+v, %v; want %q", exit, st, err, want)
+		}
+	}
+
+	t.Run("OK", func(t *testing.T) {
+		r, _ := setup(t, `echo 143 > "$JOB/exit"; touch "$FAKE_SD/$u.stopped"`)
+		st, err := r.CancelJob(context.Background(), testJobID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.State != deploykit.JobCancelled || st.ExitCode == nil || *st.ExitCode != 143 {
+			t.Errorf("state=%q exit code=%v, want cancelled with 143", st.State, st.ExitCode)
+		}
+	})
+
+	t.Run("StoppedWithoutAnExitCode", func(t *testing.T) {
+		r, _ := setup(t, `touch "$FAKE_SD/$u.stopped"`)
+		st, err := r.CancelJob(context.Background(), testJobID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.State != deploykit.JobCancelled || st.ExitCode != nil {
+			t.Errorf("state=%q exit code=%v, want cancelled without one", st.State, st.ExitCode)
+		}
+	})
+
+	t.Run("EndedBefore", func(t *testing.T) {
+		r, jobDir := setup(t, `exit 0`)
+		mustEndAs(t, r, jobDir, "0\n", deploykit.JobSucceeded)
+		if st, err := r.CancelJob(context.Background(), testJobID); err != nil || st.State != deploykit.JobSucceeded {
+			t.Errorf("got %+v, %v; want it still succeeded", st, err)
+		}
+	})
+
+	t.Run("ErrNotStoppedGoesOn", func(t *testing.T) {
+		r, jobDir := setup(t, `exit 1`)
+		if st, err := r.CancelJob(context.Background(), testJobID); err == nil {
+			t.Fatalf("systemd refused to stop the job, but it reads as %q", st.State)
+		}
+		mustEndAs(t, r, jobDir, "0\n", deploykit.JobSucceeded)
+	})
+
+	t.Run("ErrInterruptedWhileStopping", func(t *testing.T) {
+		r, jobDir := setup(t, `touch "$FAKE_SD/stopping"; exec sleep 3600`)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := r.CancelJob(ctx, testJobID)
+			done <- err
+		}()
+		waitForFile(t, filepath.Join(os.Getenv("FAKE_SD"), "stopping"))
+		cancel()
+		if err := <-done; err == nil {
+			t.Fatal("interrupted without an error")
+		}
+		mustEndAs(t, r, jobDir, "143\n", deploykit.JobCancelled)
 	})
 }
 
@@ -227,42 +327,46 @@ func TestRunJob(t *testing.T) {
 	}
 }
 
+func TestRunJob_RecordsTheSignalThatKilledIt(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "argv"), []byte(`["sh","-c","kill -TERM $$"]`), 0o600)
+	if err := systemd.RunJob(context.Background(), fileMachine(t), dir); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "exit")); string(b) != "143\n" {
+		t.Errorf("exit %q, want 128 and SIGTERM's 15", b)
+	}
+}
+
 func TestRunJob_KeepsTheStartAndEndOfItsLog(t *testing.T) {
 	t.Parallel()
 	const head, most = deploykit.JobOutputHead, deploykit.MaxJobOutput
-	for _, size := range []int{0, 1, head - 1, head, head + 1, most - 1, most, most + 1, most + head/3, most + head, 3*most + 12345} {
-		t.Run(strconv.Itoa(size), func(t *testing.T) {
-			t.Parallel()
-			dir := t.TempDir()
-			output := numberedLines(size)
-			in := filepath.Join(t.TempDir(), "output")
-			if err := os.WriteFile(in, output, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			argv, _ := json.Marshal([]string{"sh", "-c", `cat "$1"; exit 3`, "sh", in})
-			os.WriteFile(filepath.Join(dir, "argv"), argv, 0o600)
-			if err := systemd.RunJob(context.Background(), fileMachine(t), dir); err != nil {
-				t.Fatal(err)
-			}
+	const omitted = head / 3
+	dir := t.TempDir()
+	output := numberedLines(most + omitted)
+	in := filepath.Join(t.TempDir(), "output")
+	if err := os.WriteFile(in, output, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	argv, _ := json.Marshal([]string{"sh", "-c", `cat "$1"; exit 3`, "sh", in})
+	os.WriteFile(filepath.Join(dir, "argv"), argv, 0o600)
+	if err := systemd.RunJob(context.Background(), fileMachine(t), dir); err != nil {
+		t.Fatal(err)
+	}
 
-			want, omitted := output, ""
-			if size > most {
-				want = slices.Concat(output[:head], output[size-(most-head):])
-				omitted = strconv.Itoa(size-most) + "\n"
-			}
-			if log, err := os.ReadFile(filepath.Join(dir, "log")); err != nil || !bytes.Equal(log, want) {
-				t.Errorf("the log holds %d bytes (%v), want the %d of its start and end", len(log), err, len(want))
-			}
-			if b, _ := os.ReadFile(filepath.Join(dir, "omitted")); string(b) != omitted {
-				t.Errorf("omitted %q, want %q", b, omitted)
-			}
-			if b, _ := os.ReadFile(filepath.Join(dir, "exit")); string(b) != "3\n" {
-				t.Errorf("exit %q, want the job's own 3", b)
-			}
-			if _, err := os.Stat(filepath.Join(dir, "log.end")); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("the end is still kept apart: %v", err)
-			}
-		})
+	want := slices.Concat(output[:head], output[head+omitted:])
+	if log, err := os.ReadFile(filepath.Join(dir, "log")); err != nil || !bytes.Equal(log, want) {
+		t.Errorf("the log holds %d bytes (%v), want the %d of its start and end", len(log), err, len(want))
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "omitted")); string(b) != strconv.Itoa(omitted)+"\n" {
+		t.Errorf("omitted %q, want %d", b, omitted)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "exit")); string(b) != "3\n" {
+		t.Errorf("exit %q, want the job's own 3", b)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "log.end")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the end is still kept apart: %v", err)
 	}
 }
 

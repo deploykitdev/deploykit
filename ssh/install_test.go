@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/deploykitdev/deploykit"
 )
@@ -160,6 +161,37 @@ func TestAgentService_ReissueJoin_ReadyServerRunsAgain(t *testing.T) {
 	if got.Status != deploykit.ServerRunning {
 		t.Errorf("status = %s, want running", got.Status)
 	}
+}
+
+func TestAgentService_ReissueJoin_EndsTheLiveSession(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := newDeploykitInMemory(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+		connected := func() (*deploykit.Server, *session) {
+			srv, join := d.newServer(t, nil)
+			a := newAgent(t, join, nil)
+			a.HTTPClient = d.httpClient
+			a.run(t)
+			synctest.Wait()
+			sess := d.current(srv.ID)
+			if sess == nil {
+				t.Fatal("no session")
+			}
+			return srv, sess
+		}
+		reissued, forgotten := connected()
+		_, bystander := connected()
+		if _, err := d.ReissueJoin(context.Background(), org, reissued.ID); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if forgotten.ctx.Err() == nil {
+			t.Error("the forgotten agent keeps its session")
+		}
+		if bystander.ctx.Err() != nil {
+			t.Error("another server's session ended too")
+		}
+	})
 }
 
 func TestAgentService_CreateServer_ErrNoBuilds(t *testing.T) {

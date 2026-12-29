@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,14 +98,67 @@ func TestAuthenticate_TouchSession(t *testing.T) {
 	})
 }
 
+func TestAuthenticate_Refuses(t *testing.T) {
+	t.Parallel()
+
+	broken := errors.New("disk on fire")
+	secret, _ := deploykit.NewAccessTokenSecret()
+	for _, tt := range []struct {
+		name, header, value string
+		sessions            *touchSessions
+		tokens              *touchTokens
+		status              int
+		message             string
+	}{
+		{"TokenDeletedMeanwhile", "Authorization", "Bearer " + secret, nil, &touchTokens{token: &deploykit.AccessToken{}, touchErr: deploykit.Errorf(deploykit.ENOTFOUND, "Token not found.")}, http.StatusUnauthorized, "Invalid or expired access token."},
+		{"TokenCantBeRead", "Authorization", "Bearer " + secret, nil, &touchTokens{findErr: broken}, http.StatusInternalServerError, "Internal error."},
+		{"SessionCantBeRead", "Cookie", sessionCookie{}.name() + "=dks_token", &touchSessions{findErr: broken}, nil, http.StatusInternalServerError, "Internal error."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := authenticate(slog.New(slog.DiscardHandler), sessionCookie{}, tt.sessions, tt.tokens, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				t.Error("the request went on")
+			}))
+			r := httptest.NewRequest(http.MethodGet, "/api/user", nil)
+			r.Header.Set(tt.header, tt.value)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.message) {
+				t.Fatalf("status=%d body=%s, want %d %q", w.Code, w.Body, tt.status, tt.message)
+			}
+			if got := w.Result().Cookies(); len(got) != 0 {
+				t.Fatalf("cookies=%v, want the session's left alone", got)
+			}
+		})
+	}
+}
+
+type touchTokens struct {
+	deploykit.AccessTokenService
+	token    *deploykit.AccessToken
+	findErr  error
+	touchErr error
+}
+
+func (s *touchTokens) FindAccessTokenBySecret(context.Context, string) (*deploykit.AccessToken, error) {
+	return s.token, s.findErr
+}
+
+func (s *touchTokens) TouchAccessToken(context.Context, *deploykit.AccessToken) error {
+	return s.touchErr
+}
+
 type touchSessions struct {
 	deploykit.SessionService
 	session *deploykit.Session
+	findErr error
 	touch   func(*deploykit.Session) error
 	touches int
 }
 
 func (s *touchSessions) FindSessionByToken(ctx context.Context, token string) (*deploykit.Session, error) {
+	if s.findErr != nil {
+		return nil, s.findErr
+	}
 	session := *s.session
 	return &session, nil
 }

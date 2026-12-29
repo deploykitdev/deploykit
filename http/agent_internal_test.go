@@ -1,9 +1,11 @@
 package http
 
 import (
-	"context"
 	"crypto/tls"
+	"log/slog"
+	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 )
 
@@ -39,9 +41,13 @@ func TestRequestOrigin(t *testing.T) {
 				r.TLS = &tls.ConnectionState{}
 			}
 			if tt.viaProxy {
-				r = r.WithContext(context.WithValue(r.Context(), trustedProxyKey{}, true))
+				r.RemoteAddr = "10.0.0.9:4000"
 			}
-			if got := requestOrigin(r); got != tt.want {
+			var got string
+			withClient(slog.New(slog.DiscardHandler), []netip.Prefix{netip.MustParsePrefix("10.0.0.9/32")}, 1, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				got = requestOrigin(r)
+			})).ServeHTTP(httptest.NewRecorder(), r)
+			if got != tt.want {
 				t.Fatalf("requestOrigin=%q, want %q", got, tt.want)
 			}
 		})

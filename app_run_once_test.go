@@ -145,7 +145,7 @@ func TestReconciler_RunOnce(t *testing.T) {
 		e.refuseRecords(true)
 		app := newShop()
 		mustApply(t, r, app)
-		time.Sleep(time.Hour)
+		time.Sleep(2 * r.StartTimeout)
 		if logged := e.logged(); slices.Contains(logged, "start migrate") {
 			t.Errorf("logged=%q", logged)
 		}

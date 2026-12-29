@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
@@ -23,76 +25,99 @@ import (
 func TestTrial(t *testing.T) {
 	t.Parallel()
 	engine := mustOpenEngine(t)
+	enginetest.HoldNetworkSlot(t)
+	notes := newNotes()
+	app, logs := mustTrial(t, engine, notes)
+	if err := app.Open(t.Context()); err != nil {
+		t.Fatalf("%v\n%s", err, logs)
+	}
+	url := app.URL("web")
+	want := "Mine " + url + " " + app.Value("ADMIN_PASSWORD") + " ${TITLE}\nprice=$5 footer=unset\n"
+	if got := get(t, url); got != want {
+		t.Errorf("page=%q, want %q", got, want)
+	}
 
-	t.Run("OK", func(t *testing.T) {
-		t.Parallel()
-		enginetest.HoldNetworkSlot(t)
+	second, _ := mustTrial(t, engine, notes)
+	if err := second.Open(t.Context()); err == nil || !strings.Contains(err.Error(), "already running") {
+		t.Errorf("second run: err=%v", err)
+	}
+	if err := second.Close(); err != nil {
+		t.Error(err)
+	}
+	get(t, url)
+
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mustLeaveNothing(t, engine, app)
+}
+
+func TestTrial_ErrServiceFails(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
 		notes := newNotes()
-		app, logs := mustTrial(t, engine, notes)
-		if err := app.Open(t.Context()); err != nil {
-			t.Fatalf("%v\n%s", err, logs)
-		}
-		url := app.URL("web")
-		want := "Mine " + url + " " + app.Value("ADMIN_PASSWORD") + " ${TITLE}\nprice=$5 footer=unset\n"
-		if got := get(t, url); got != want {
-			t.Errorf("page=%q, want %q", got, want)
-		}
-
-		second, _ := mustTrial(t, engine, notes)
-		if err := second.Open(t.Context()); err == nil || !strings.Contains(err.Error(), "already running") {
-			t.Errorf("second run: err=%v", err)
-		}
-		if err := second.Close(); err != nil {
-			t.Error(err)
-		}
-		get(t, url)
-
-		if err := app.Close(); err != nil {
-			t.Fatal(err)
-		}
-		mustLeaveNothing(t, engine, app)
-	})
-
-	t.Run("ErrServiceFails", func(t *testing.T) {
-		t.Parallel()
-		enginetest.HoldNetworkSlot(t)
-		notes := newNotes()
-		notes.Containers[0].Command = []string{"sh", "-c", "echo it broke; exit 3"}
-		app, logs := mustTrial(t, engine, notes)
-		if err := app.Open(t.Context()); err == nil {
-			t.Error("a failed migration passed")
-		}
-		if !strings.Contains(logs.String(), "[migrate] it broke\n") {
-			t.Errorf("the failed service's logs aren't shown:\n%s", logs)
-		}
-		if err := app.Close(); err != nil {
-			t.Fatal(err)
-		}
-		mustLeaveNothing(t, engine, app)
-	})
-
-	t.Run("ErrDomainPortWrong", func(t *testing.T) {
-		t.Parallel()
-		enginetest.HoldNetworkSlot(t)
-		notes := newNotes()
-		notes.Domains[0].Port = 9999
 		notes.Needs = nil
-		notes.Containers = notes.Containers[1:]
-		notes.Containers[0].DependsOn = nil
-		app, _ := mustTrial(t, engine, notes)
-		const problem = "the domain web goes to port 9999 of web, and nothing answers on it"
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		app.Stage = func(stage string) {
-			if stage == "Waiting for web, port 9999 doesn't answer yet" {
-				cancel()
-			}
+		engine := &fakeEngine{
+			logs:    []*deploykit.LogLine{{Container: "migrate", Text: "it broke"}},
+			started: func(c *deploykit.Container) { c.Status, c.ExitCode = deploykit.ContainerExited, new(3) },
 		}
-		err := app.Open(ctx)
-		if err == nil || !strings.Contains(err.Error(), problem) {
+		app, logs := mustTrial(t, engine, notes)
+		if err := app.Open(t.Context()); err == nil || err.Error() != "Notes didn't start: migrate ended with code 3" {
 			t.Errorf("err=%v", err)
 		}
+		if got := logs.String(); got != "[migrate] it broke\n" {
+			t.Errorf("logs=%q, want the failed service's", got)
+		}
 	})
+}
+
+func TestTrial_ErrDomainDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		listen      bool
+		stage, want string
+	}{
+		"NobodyListens": {false, "Waiting for web, port 8080 doesn't answer yet", "the domain web goes to port 8080 of web, and nothing answers on it"},
+		"ServerError":   {true, "Waiting for web, port 8080 answers with 502 Bad Gateway", "the domain web goes to port 8080 of web, and it answers with 502 Bad Gateway"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			notes := newNotes()
+			notes.Needs, notes.Containers = nil, notes.Containers[1:]
+			notes.Containers[0].DependsOn = nil
+			engine := &fakeEngine{}
+			app, _ := mustTrial(t, engine, notes)
+			engine.started = func(c *deploykit.Container) {
+				c.Status = deploykit.ContainerHealthy
+				if tt.listen {
+					answerWith(t, app.URL("web"), http.StatusBadGateway)
+				}
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			app.Stage = func(stage string) {
+				if stage == tt.stage {
+					cancel()
+				}
+			}
+			if err := app.Open(ctx); err == nil || err.Error() != tt.want {
+				t.Errorf("err=%v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func answerWith(tb testing.TB, url string, status int) {
+	l, err := net.Listen("tcp", strings.TrimPrefix(url, "http://"))
+	if err != nil {
+		tb.Error(err)
+		return
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+	srv.Listener.Close()
+	srv.Listener = l
+	srv.Start()
+	tb.Cleanup(srv.Close)
 }
 
 func TestTrial_ErrMigrationStuck(t *testing.T) {
@@ -158,6 +183,8 @@ func TestTrial_ReservesItsPorts(t *testing.T) {
 	}
 }
 
+const serveUntilStopped = "{ trap exit TERM; httpd -f -p 8080 -h /tmp & wait; }"
+
 func newNotes() *deploykit.Template {
 	return &deploykit.Template{
 		Slug:    newSlug(),
@@ -192,7 +219,7 @@ func newNotes() *deploykit.Template {
 				Image: "busybox:1.37",
 				Command: []string{"sh", "-c", `cp /etc/notes/index.html /tmp/ &&
 					echo "price=$PRICE footer=${FOOTER-unset}" >> /tmp/index.html &&
-					exec httpd -f -p 8080 -h /tmp`},
+					` + serveUntilStopped},
 				Environment: []deploykit.TemplateEnv{{Name: "PRICE", Value: new("$$5")}, {Name: "FOOTER"}},
 				Mounts:      []deploykit.TemplateMount{{File: "templates/index.html", Path: "/etc/notes/index.html", ReadOnly: true}},
 				DependsOn:   []deploykit.TemplateDependency{{Container: "migrate", Condition: deploykit.DependencyCompleted}},
@@ -217,9 +244,7 @@ func mustOpenEngine(tb testing.TB) *docker.Engine {
 		tb.Skip("starts containers")
 	}
 	engine, err := openEngine(tb.Context(), withOwnCache(tb))
-	if err != nil {
-		tb.Skip("Docker isn't running")
-	}
+	enginetest.SkipWithoutDocker(tb, err)
 	tb.Cleanup(func() { engine.Close() })
 	return engine
 }

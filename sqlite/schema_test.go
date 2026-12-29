@@ -29,6 +29,23 @@ func TestSchema(t *testing.T) {
 	}
 }
 
+func TestRows_PointOnlyIntoTheirOrganization(t *testing.T) {
+	t.Parallel()
+	f := newAppFixture(t)
+	org, conn := mustOrganizationWithConnection(t, f.db, "bo@example.com")
+	server := mustServer(t, f.db, org.ID, conn.ID, "web-1")
+
+	for _, tt := range []struct{ query, parent, id string }{
+		{`UPDATE servers SET connection_id = ? WHERE id = ?`, conn.ID.String(), f.server.ID.String()},
+		{`UPDATE jobs SET server_id = ? WHERE id = ?`, server.ID.String(), mustJob(t, f.db, f.org.ID, f.server.ID).ID.String()},
+		{`UPDATE apps SET server_id = ? WHERE id = ?`, server.ID.String(), f.mustApp(t, "A").ID.String()},
+	} {
+		if err := execTx(f.db, tt.query, tt.parent, tt.id); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+			t.Errorf("%s: err=%v, want a FOREIGN KEY constraint", tt.query, err)
+		}
+	}
+}
+
 func TestSchemaViolations(t *testing.T) {
 	t.Parallel()
 

@@ -213,6 +213,46 @@ func TestAvatarEncoder_MaxDecodeMemory(t *testing.T) {
 	}
 }
 
+func TestAvatarEncoder_MaxDecodeMemory_UnusualSamplingDecodesAtFullSize(t *testing.T) {
+	t.Parallel()
+
+	full, ok := ximage.Memory(jpegHeader(0xc0, 6016, 6016, 0x11, 0x11, 0x11))
+	if !ok {
+		t.Fatal("Memory can't read a 4:4:4 JPEG")
+	}
+	if n, ok := ximage.Memory(jpegHeader(0xc0, 6016, 6016, 0x22, 0x21, 0x11)); !ok || n < full {
+		t.Fatalf("Memory=%d, %v; want at least the %d of 4:4:4", n, ok, full)
+	}
+}
+
+func TestAvatarEncoder_JPEGMarkersWithoutLength(t *testing.T) {
+	t.Parallel()
+
+	plain := mustJPEG(t, middle(64, 48))
+	want, ok := ximage.Memory(plain)
+	if !ok {
+		t.Fatal("Memory can't read a JPEG")
+	}
+	for _, tt := range []struct {
+		name    string
+		between []byte
+	}{
+		{"Fill", []byte{0xff, 0xff, 0xff}},
+		{"Stuffed", []byte{0xff, 0x00}},
+		{"Restart", []byte{0xff, 0xd0}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := slices.Insert(bytes.Clone(plain), 2, tt.between...)
+			if n, ok := ximage.Memory(src); !ok || n != want {
+				t.Fatalf("Memory=%d, %v; want %d as without them", n, ok, want)
+			}
+			if _, _, err := ximage.NewAvatarEncoder().EncodeAvatar(src); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func varied(x, y int, alpha uint8) color.NRGBA {
 	return color.NRGBA{uint8(x / 5), uint8(y / 4), uint8(128 + 60*math.Sin(float64(x)/37)*math.Cos(float64(y)/23)), alpha}
 }

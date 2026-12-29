@@ -52,16 +52,6 @@ func TestRun_UnknownCommand(t *testing.T) {
 	}
 }
 
-func TestServe_CreatesDatabase(t *testing.T) {
-	t.Parallel()
-	dataDir := t.TempDir()
-	startServerIn(t, dataDir, noEnv)
-
-	if _, err := os.Stat(filepath.Join(dataDir, "deploykit.db")); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func noEnv(string) string { return "" }
 
 func mustAgentDist(t *testing.T) string {

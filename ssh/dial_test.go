@@ -58,23 +58,25 @@ func TestDialPlan(t *testing.T) {
 
 func TestAgentService_DialLoopWakesOnlyForItsServer(t *testing.T) {
 	t.Parallel()
-	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
-	dialledLater := func() *deploykit.Server { return &deploykit.Server{IPv4: loopback, ListenPort: 1} }
-	changed, _ := d.newServer(t, dialledLater())
-	quiet, _ := d.newServer(t, dialledLater())
-	waitFor(t, "both loops to wait", func() bool {
-		return d.st.agentReadCount(changed.ID) == 1 && d.st.agentReadCount(quiet.ID) == 1
+	synctest.Test(t, func(t *testing.T) {
+		d := newDeploykitInMemory(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+		dialledLater := func() *deploykit.Server { return &deploykit.Server{IPv4: loopback, ListenPort: 1} }
+		changed, _ := d.newServer(t, dialledLater())
+		quiet, _ := d.newServer(t, dialledLater())
+		synctest.Wait()
+
+		d.mu.Lock()
+		d.signalLocked(changed.ID)
+		d.mu.Unlock()
+		synctest.Wait()
+
+		if n := d.st.agentReadCount(changed.ID); n != 2 {
+			t.Errorf("the changed server was read %d times, want 2", n)
+		}
+		if n := d.st.agentReadCount(quiet.ID); n != 1 {
+			t.Errorf("the other server was read %d times, want 1", n)
+		}
 	})
-
-	d.mu.Lock()
-	d.signalLocked(changed.ID)
-	d.mu.Unlock()
-
-	waitFor(t, "the changed server's loop to read it again", func() bool { return d.st.agentReadCount(changed.ID) > 1 })
-	time.Sleep(50 * time.Millisecond)
-	if n := d.st.agentReadCount(quiet.ID); n != 1 {
-		t.Fatalf("the other server was read %d times more, want 0", n-1)
-	}
 }
 
 func TestAgentService_DialLoopSleepsWhileConnected(t *testing.T) {
@@ -143,8 +145,13 @@ func TestAgentService_DialLoopEndsWithItsServer(t *testing.T) {
 	})
 }
 
-// fail2ban bans after 5 failures in 10 minutes by default; the ssh
-// carrier must stay under that and spread its tries out.
+// fail2ban bans an address that fails maxretry times within findtime:
+// https://github.com/fail2ban/fail2ban/blob/1.1.0/config/jail.conf
+const (
+	fail2banMaxRetry = 5
+	fail2banFindTime = 10 * time.Minute
+)
+
 func TestAgentService_SSHFailuresStayUnderFail2ban(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
@@ -162,17 +169,77 @@ func TestAgentService_SSHFailuresStayUnderFail2ban(t *testing.T) {
 	for i := range times {
 		in := 0
 		for _, u := range times[i:] {
-			if u.Sub(times[i]) < s.SSHFailureWindow {
+			if u.Sub(times[i]) <= fail2banFindTime {
 				in++
 			}
 		}
-		if in > s.SSHFailureLimit {
-			t.Fatalf("%d failures within %s of %s", in, s.SSHFailureWindow, times[i])
+		if in >= fail2banMaxRetry {
+			t.Fatalf("%d failures within %s, for which fail2ban bans deploykit", in, fail2banFindTime)
 		}
 	}
 	if len(times) < 2 || times[1].Sub(times[0]) != s.SSHFailureWindow/time.Duration(s.SSHFailureLimit) {
 		t.Fatalf("failures at %v, want them spread one per %s", times, s.SSHFailureWindow/time.Duration(s.SSHFailureLimit))
 	}
+}
+
+func TestAgentService_DialSSH_WaitsAfterARefusedLogin(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := newDeploykitInMemory(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+		sshd := newFakeSSHDInMemory(t, filepath.Join(t.TempDir(), "authorized_keys"), nil)
+		d.dialTCP = func(context.Context, netip.AddrPort) (net.Conn, error) {
+			ours, theirs := bufferedPipe()
+			go sshd.serve(theirs)
+			return ours, nil
+		}
+		srv, _ := d.newServer(t, nil)
+		srv = d.st.server(srv.ID)
+		srv.IPv4, srv.SSHPort = loopback, 22
+
+		if err := d.dialSSH(srv); !errors.Is(err, errSSHRefused) {
+			t.Fatalf("the first login: %v, want errSSHRefused", err)
+		}
+		if err := d.dialSSH(srv); !errors.Is(err, errSSHWait) {
+			t.Errorf("a login right after it: %v, want errSSHWait", err)
+		}
+		time.Sleep(d.SSHFailureWindow / time.Duration(d.SSHFailureLimit))
+		if err := d.dialSSH(srv); !errors.Is(err, errSSHRefused) {
+			t.Errorf("a login after the wait: %v, want it tried and refused again", err)
+		}
+	})
+}
+
+func TestAgentService_RefusedSSHLoginLeavesTheListenCarrier(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := newDialingDeploykit(t)
+		srv, join := d.newServer(t, nil)
+		a := newAgent(t, join, nil)
+		d.enroll(t, srv, a)
+		defer a.endSessions()
+		sshd := newFakeSSHDInMemory(t, filepath.Join(t.TempDir(), "authorized_keys"), nil)
+		sshPort, listenPort := 22, 9000
+		d.dialTCP = func(_ context.Context, ap netip.AddrPort) (net.Conn, error) {
+			if int(ap.Port()) == listenPort {
+				return dialListeningInMemory(a), nil
+			}
+			ours, theirs := bufferedPipe()
+			go sshd.serve(theirs)
+			return ours, nil
+		}
+		if _, err := d.st.UpdateServer(context.Background(), org, srv.ID, deploykit.ServerUpdate{IPv4: &loopback, SSHPort: &sshPort, ListenPort: &listenPort}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		d.startDialing(srv.ID)
+		synctest.Wait()
+		if !sshd.offered.Load() {
+			t.Error("deploykit didn't try to log in to the server's sshd")
+		}
+		if st := d.status(org, srv.ID); st.Via != deploykit.CarrierListen {
+			t.Errorf("session %+v, want one over listen", st)
+		}
+	})
 }
 
 func TestAgentService_RecordDialProblem_WritesOnlyAChange(t *testing.T) {

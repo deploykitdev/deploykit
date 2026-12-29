@@ -107,52 +107,43 @@ func TestPasswordSignup_SignUp(t *testing.T) {
 		}
 	})
 
-	nameRequired := fieldWant{Field: "name", Code: deploykit.FieldRequired, Message: "Enter a name."}
-	emailInvalid := fieldWant{Field: "email", Code: deploykit.FieldInvalid, Message: "Enter an email address, like you@company.com."}
-	passwordTooShort := fieldWant{Field: "password", Code: deploykit.FieldTooShort, Message: "Use at least 12 characters."}
-	for _, tt := range []struct {
-		name string
-		in   deploykit.Signup
-		want []fieldWant
-	}{
-		{"ErrNoName", deploykit.Signup{Name: " ", Email: "jo@example.com", Password: strongPassword}, []fieldWant{nameRequired}},
-		{"ErrBadEmail", deploykit.Signup{Name: "Jo", Email: "jo", Password: strongPassword}, []fieldWant{emailInvalid}},
-		{"ErrEmailTooLong", deploykit.Signup{Name: "Jo", Email: strings.Repeat("a", 300) + "@example.com", Password: strongPassword}, []fieldWant{{Field: "email", Code: deploykit.FieldTooLong, Message: "Use a shorter email address."}}},
-		{"ErrShortPassword", deploykit.Signup{Name: "Jo", Email: "jo@example.com", Password: "short"}, []fieldWant{passwordTooShort}},
-		{"ErrLongPassword", deploykit.Signup{Name: "Jo", Email: "jo@example.com", Password: strings.Repeat("a", deploykit.MaxPasswordLen+1)}, []fieldWant{{Field: "password", Code: deploykit.FieldTooLong, Message: "Use a shorter password."}}},
-		{"ErrAll", deploykit.Signup{Name: " ", Email: "jo", Password: "short"}, []fieldWant{nameRequired, emailInvalid, passwordTooShort}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			s, _, hasher := newPasswordSignup(t)
-			_, _, err := s.SignUp(context.Background(), tt.in)
-			mustFields(t, err, deploykit.EINVALID, tt.want...)
-			if n := hasher.hashes.Load(); n != 0 {
-				t.Fatalf("hashes=%d, want 0", n)
-			}
-		})
-	}
+	t.Run("ErrInvalid_ReportsEveryFieldBeforeHashing", func(t *testing.T) {
+		s, _, hasher := newPasswordSignup(t)
+		_, _, err := s.SignUp(context.Background(), deploykit.Signup{Name: " ", Email: "jo", Password: "short"})
+		mustFields(t, err, deploykit.EINVALID,
+			fieldWant{Field: "name", Code: deploykit.FieldRequired, Message: "Enter a name."},
+			fieldWant{Field: "email", Code: deploykit.FieldInvalid, Message: "Enter an email address, like you@company.com."},
+			fieldWant{Field: "password", Code: deploykit.FieldTooShort, Message: "Use at least 12 characters."},
+		)
+		if n := hasher.hashes.Load(); n != 0 {
+			t.Fatalf("hashes=%d, want 0", n)
+		}
+	})
 
-	t.Run("ErrClientLimit", func(t *testing.T) {
+	t.Run("InvalidNotCounted", func(t *testing.T) {
 		s, _, _ := newPasswordSignup(t)
 		s.ClientLimit = deploykit.Limit{Burst: 2, Every: time.Hour}
 		ctx := context.Background()
 		for range 2 {
-			s.SignUp(ctx, deploykit.Signup{Name: "Jo", Email: "jo@example.com", Password: "short"})
+			s.SignUp(ctx, deploykit.Signup{Name: "Jo", Email: "jo@example.com", Password: "short", Client: "a"})
 		}
-		_, _, err := s.SignUp(ctx, deploykit.Signup{Name: "Jo", Email: "jo@example.com", Password: strongPassword, Client: "a"})
-		if deploykit.ErrorCode(err) == deploykit.ETOOMANYREQUESTS {
-			t.Fatal("invalid attempts without a client counted")
+		if _, _, err := s.SignUp(ctx, deploykit.Signup{Name: "Jo", Email: "jo@example.com", Password: strongPassword, Client: "a"}); err != nil {
+			t.Fatalf("after two invalid attempts: %v", err)
 		}
-		s2, _, _ := newPasswordSignup(t)
-		s2.Open = true
-		s2.ClientLimit = deploykit.Limit{Burst: 2, Every: time.Hour}
-		s2.SignUp(ctx, deploykit.Signup{Name: "A", Email: "a@example.com", Password: strongPassword, Client: "a"})
-		s2.SignUp(ctx, deploykit.Signup{Name: "A", Email: "a@example.com", Password: strongPassword, Client: "a"})
-		_, _, err = s2.SignUp(ctx, deploykit.Signup{Name: "B", Email: "b@example.com", Password: strongPassword, Client: "a"})
+	})
+
+	t.Run("ErrClientLimit", func(t *testing.T) {
+		s, _, _ := newPasswordSignup(t)
+		s.Open = true
+		s.ClientLimit = deploykit.Limit{Burst: 2, Every: time.Hour}
+		ctx := context.Background()
+		s.SignUp(ctx, deploykit.Signup{Name: "A", Email: "a@example.com", Password: strongPassword, Client: "a"})
+		s.SignUp(ctx, deploykit.Signup{Name: "A", Email: "a@example.com", Password: strongPassword, Client: "a"})
+		_, _, err := s.SignUp(ctx, deploykit.Signup{Name: "B", Email: "b@example.com", Password: strongPassword, Client: "a"})
 		if code := deploykit.ErrorCode(err); code != deploykit.ETOOMANYREQUESTS {
 			t.Fatalf("third from one client: code=%q, want %q", code, deploykit.ETOOMANYREQUESTS)
 		}
-		if _, _, err := s2.SignUp(ctx, deploykit.Signup{Name: "B", Email: "b@example.com", Password: strongPassword, Client: "b"}); err != nil {
+		if _, _, err := s.SignUp(ctx, deploykit.Signup{Name: "B", Email: "b@example.com", Password: strongPassword, Client: "b"}); err != nil {
 			t.Fatalf("from another client: %v", err)
 		}
 	})

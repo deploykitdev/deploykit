@@ -290,15 +290,7 @@ func mustOpenAgain(tb testing.TB, db *sqlite.DB) *sqlite.DB {
 
 func mustExec(tb testing.TB, db *sqlite.DB, query string, args ...any) {
 	tb.Helper()
-	tx, err := db.BeginTx(context.Background(), nil)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(query, args...); err != nil {
-		tb.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
+	if err := execTx(db, query, args...); err != nil {
 		tb.Fatal(err)
 	}
 }

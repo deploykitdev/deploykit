@@ -113,6 +113,9 @@ func TestProxy_KeepsItsGatewayWhenItJoinsAnotherNetwork(t *testing.T) {
 func TestProxy_TellsTheAppWhoAsks(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS != "linux" || os.Getuid() != 0 {
+		if os.Getenv("DEPLOYKIT_TEST_ROOT") != "" {
+			t.Fatal("DEPLOYKIT_TEST_ROOT is set, and this isn't root on Linux")
+		}
 		t.Skip("only root can make a client that is outside this computer")
 	}
 	f := newProxyFixture(t)

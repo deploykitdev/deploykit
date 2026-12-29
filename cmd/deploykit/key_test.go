@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +18,11 @@ func TestServe_AppKey(t *testing.T) {
 
 	t.Run("Created", func(t *testing.T) {
 		t.Parallel()
-		_, dataDir := startServer(t)
+		dataDir := t.TempDir()
+		startServerIn(t, dataDir, noEnv)
+		if _, err := os.Stat(filepath.Join(dataDir, "deploykit.db")); err != nil {
+			t.Fatal(err)
+		}
 		path := filepath.Join(dataDir, "key")
 		info, err := os.Stat(path)
 		if err != nil {
@@ -57,7 +62,7 @@ func TestServe_AppKey(t *testing.T) {
 
 	t.Run("ErrKeyFileInvalid", func(t *testing.T) {
 		t.Parallel()
-		dataDir := t.TempDir()
+		dataDir := newDataDir(t)
 		const garbage = "dkk_notakeybutsecretlooking"
 		if err := os.WriteFile(filepath.Join(dataDir, "key"), []byte(garbage+"\n"), 0o600); err != nil {
 			t.Fatal(err)
@@ -73,7 +78,7 @@ func TestServe_AppKey(t *testing.T) {
 
 	t.Run("Env", func(t *testing.T) {
 		t.Parallel()
-		dataDir := t.TempDir()
+		dataDir := newDataDir(t)
 		key := deploykit.NewKey()
 		startServerIn(t, dataDir, envOf("DEPLOYKIT_KEY", key.Encode()))
 		if _, err := os.Stat(filepath.Join(dataDir, "key")); !os.IsNotExist(err) {
@@ -105,7 +110,7 @@ func TestServe_AppKey(t *testing.T) {
 
 	t.Run("ErrKeyFileFlagMissing", func(t *testing.T) {
 		t.Parallel()
-		dataDir := t.TempDir()
+		dataDir := newDataDir(t)
 		path := filepath.Join(t.TempDir(), "key")
 		_, err := serveErr(t, dataDir, noEnv, "--key-file", path)
 		if err == nil {
@@ -118,7 +123,7 @@ func TestServe_AppKey(t *testing.T) {
 
 	t.Run("ErrEnvAndKeyFile", func(t *testing.T) {
 		t.Parallel()
-		_, err := serveErr(t, t.TempDir(), envOf("DEPLOYKIT_KEY", deploykit.NewKey().Encode()), "--key-file", "key")
+		_, err := serveErr(t, newDataDir(t), envOf("DEPLOYKIT_KEY", deploykit.NewKey().Encode()), "--key-file", "key")
 		if err == nil || !strings.Contains(err.Error(), "not both") {
 			t.Fatalf("err=%v, want one saying not both", err)
 		}
@@ -132,7 +137,7 @@ func TestServe_AppKey(t *testing.T) {
 			if name == "DEPLOYKIT_PREVIOUS_KEYS" {
 				getenv = envOf("DEPLOYKIT_KEY", deploykit.NewKey().Encode(), name, garbage)
 			}
-			log, err := serveErr(t, t.TempDir(), getenv)
+			log, err := serveErr(t, newDataDir(t), getenv)
 			if err == nil || !strings.Contains(err.Error(), name) {
 				t.Fatalf("err=%v, want one naming %s", err, name)
 			}
@@ -141,6 +146,35 @@ func TestServe_AppKey(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestServe_PreviousKeyCanBeDroppedAfterOneStart(t *testing.T) {
+	t.Parallel()
+
+	a := startApps(t)
+	keyFile := filepath.Join(a.dataDir, "key")
+	old, current := mustReadKeyFile(t, keyFile), deploykit.NewKey()
+	app := a.mustInstall(t, mustLogIn(t, a.url, "ana@example.com", password), "Wiki", 3000)
+	secrets := a.mustPlan(t, app.ID, app.DeploymentID).Secrets
+	conn := &deploykit.Connection{Provider: "hetzner", Name: "Hetzner"}
+	if err := a.connectionsUnder(t, old).CreateConnection(t.Context(), a.org.ID, conn, deploykit.Credentials{"token": "hunter2"}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, keys := range []string{current.Encode() + "\n" + old.Encode(), current.Encode()} {
+		if err := os.WriteFile(keyFile, []byte(keys+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		startServerIn(t, a.dataDir, noEnv)
+	}
+
+	credentials, err := a.connectionsUnder(t, current).FindConnectionCredentials(t.Context(), a.org.ID, conn.ID)
+	if err != nil || credentials["token"] != "hunter2" {
+		t.Fatalf("credentials=%v, %v", credentials, err)
+	}
+	if got := a.mustPlan(t, app.ID, app.DeploymentID).Secrets; len(got) == 0 || !maps.Equal(got, secrets) {
+		t.Fatalf("the app's secrets changed: %v, want %v", got, secrets)
+	}
 }
 
 func serveErr(t *testing.T, dataDir string, getenv func(string) string, flags ...string) (log string, err error) {

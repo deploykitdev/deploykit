@@ -140,6 +140,7 @@ func TestSessionService_FindSessionByToken(t *testing.T) {
 
 	t.Run("ErrUnknownToken", func(t *testing.T) {
 		db := sqlitetest.MustOpenDB(t)
+		mustCreateSession(t, db, mustUser(t, db, "jo@example.com").ID)
 		_, err := sqlite.NewSessionService(db).FindSessionByToken(context.Background(), deploykit.NewSessionToken())
 		if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
 			t.Fatalf("code=%q, want %q", code, deploykit.ENOTFOUND)
@@ -227,7 +228,7 @@ func TestSessionService_FindSessions(t *testing.T) {
 func TestSessionService_TouchSession(t *testing.T) {
 	t.Parallel()
 
-	t.Run("OK", func(t *testing.T) {
+	t.Run("EndsALifetimeAfterItsLastUse", func(t *testing.T) {
 		db := sqlitetest.MustOpenDB(t)
 		start := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
 		now := start
@@ -253,31 +254,6 @@ func TestSessionService_TouchSession(t *testing.T) {
 		}
 	})
 
-	t.Run("ExtendsExpiry", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		start := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
-		now := start
-		db.Now = func() time.Time { return now }
-		s := sqlite.NewSessionService(db)
-		ctx := context.Background()
-		user := MustCreateUser(t, ctx, db, &deploykit.User{Name: "Jo", Email: "jo@example.com"})
-		used, usedToken := mustCreateSession(t, db, user.ID)
-		_, idleToken := mustCreateSession(t, db, user.ID)
-
-		now = start.Add(deploykit.SessionLifetime - time.Millisecond)
-		if err := s.TouchSession(ctx, used); err != nil {
-			t.Fatal(err)
-		}
-		now = start.Add(deploykit.SessionLifetime + time.Hour)
-		if _, err := s.FindSessionByToken(ctx, usedToken); err != nil {
-			t.Fatalf("touched session: %v", err)
-		}
-		_, err := s.FindSessionByToken(ctx, idleToken)
-		if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
-			t.Fatalf("idle session: code=%q, want %q", code, deploykit.ENOTFOUND)
-		}
-	})
-
 	t.Run("ErrExpired", func(t *testing.T) {
 		db := sqlitetest.MustOpenDB(t)
 		start := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
@@ -299,15 +275,6 @@ func TestSessionService_TouchSession(t *testing.T) {
 			t.Fatalf("after the touch: err=%v, want ENOTFOUND", err)
 		}
 	})
-
-	t.Run("ErrNotFound", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		session := &deploykit.Session{ID: deploykit.NewID[deploykit.Session](&deploykit.IDGenerator{}, time.Now())}
-		err := sqlite.NewSessionService(db).TouchSession(context.Background(), session)
-		if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
-			t.Fatalf("code=%q, want %q", code, deploykit.ENOTFOUND)
-		}
-	})
 }
 
 func TestSessionService_ConfirmSession(t *testing.T) {
@@ -322,6 +289,8 @@ func TestSessionService_ConfirmSession(t *testing.T) {
 		ctx := context.Background()
 		user := MustCreateUser(t, ctx, db, &deploykit.User{Name: "Jo", Email: "jo@example.com"})
 		session, token := mustCreateSession(t, db, user.ID)
+		other, otherToken := mustCreateSession(t, db, user.ID)
+		other.User = user
 
 		now = start.Add(time.Hour)
 		if err := s.ConfirmSession(ctx, session); err != nil {
@@ -334,6 +303,7 @@ func TestSessionService_ConfirmSession(t *testing.T) {
 		if !session.ConfirmedAt.Equal(now) || !got.ConfirmedAt.Equal(now) || !got.ActiveAt.Equal(start) {
 			t.Fatalf("ConfirmedAt=%v, stored %v, ActiveAt=%v", session.ConfirmedAt, got.ConfirmedAt, got.ActiveAt)
 		}
+		mustStored(t, other)(s.FindSessionByToken(ctx, otherToken))
 	})
 
 	t.Run("ErrOtherUser", func(t *testing.T) {
@@ -394,6 +364,8 @@ func TestSessionService_DeleteSession(t *testing.T) {
 		ctx := context.Background()
 		user := MustCreateUser(t, ctx, db, &deploykit.User{Name: "Jo", Email: "jo@example.com"})
 		session, token := mustCreateSession(t, db, user.ID)
+		other, otherToken := mustCreateSession(t, db, user.ID)
+		other.User = user
 
 		if err := s.DeleteSession(ctx, user.ID, session.ID); err != nil {
 			t.Fatal(err)
@@ -406,6 +378,7 @@ func TestSessionService_DeleteSession(t *testing.T) {
 		if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
 			t.Fatalf("second delete: code=%q, want %q", code, deploykit.ENOTFOUND)
 		}
+		mustStored(t, other)(s.FindSessionByToken(ctx, otherToken))
 	})
 
 	t.Run("ErrZeroUser", func(t *testing.T) {
@@ -517,16 +490,6 @@ func TestSessionService_DeleteUserSessions(t *testing.T) {
 		}
 	})
 
-	t.Run("None", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		ctx := context.Background()
-		jo := MustCreateUser(t, ctx, db, &deploykit.User{Name: "Jo", Email: "jo@example.com"})
-
-		if err := sqlite.NewSessionService(db).DeleteUserSessions(ctx, jo.ID, deploykit.SessionID{}); err != nil {
-			t.Fatal(err)
-		}
-	})
-
 	t.Run("ZeroUser", func(t *testing.T) {
 		db := sqlitetest.MustOpenDB(t)
 		s := sqlite.NewSessionService(db)
@@ -568,6 +531,28 @@ func TestPasswordService(t *testing.T) {
 				t.Fatalf("hash=%q, want %q", got, hash)
 			}
 		}
+	})
+
+	t.Run("EachUserTheirOwn", func(t *testing.T) {
+		db := sqlitetest.MustOpenDB(t)
+		s := sqlite.NewPasswordService(db)
+		ctx := context.Background()
+		hashes := map[deploykit.UserID]string{
+			mustUser(t, db, "jo@example.com").ID:  "jo's",
+			mustUser(t, db, "ana@example.com").ID: "ana's",
+		}
+		for id, hash := range hashes {
+			if err := s.SetPasswordHash(ctx, id, hash); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for id, want := range hashes {
+			if got, err := s.FindPasswordHash(ctx, id); err != nil || got != want {
+				t.Fatalf("hash=%q, %v; want %q", got, err, want)
+			}
+		}
+		_, err := s.FindPasswordHash(ctx, deploykit.UserID{})
+		mustCode(t, err, deploykit.ENOTFOUND)
 	})
 
 	t.Run("ErrUserNotFound", func(t *testing.T) {

@@ -89,6 +89,19 @@ func TestReconciler_GoesBack(t *testing.T) {
 		mustReach(t, r, app, deploykit.AppRunning)
 	})
 
+	testReconciler(t, "UnchangedServicesThatRecoverMakeAFailedDeploymentLive", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+		app := newShop()
+		mustApply(t, r, app)
+		mustReach(t, r, app, deploykit.AppRunning)
+		e.become("web", deploykit.ContainerUnhealthy)
+		next := newVersion(app, "shop:1")
+		mustApply(t, r, next)
+		mustReach(t, r, next, deploykit.AppFailed)
+		time.Sleep(time.Minute)
+		e.become("web", deploykit.ContainerHealthy)
+		mustReach(t, r, next, deploykit.AppRunning)
+	})
+
 	testReconciler(t, "KeepsRunningWhatItFellBackTo", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
 		app := newShop()
 		mustApply(t, r, app)
@@ -158,7 +171,7 @@ func TestReconciler_GoesBack(t *testing.T) {
 		next := newVersion(app, "shop:bad")
 		mustApply(t, r, next)
 		mustReach(t, r, next, deploykit.AppFailed)
-		time.Sleep(time.Minute)
+		time.Sleep(2 * r.MinUptime)
 		serving := func() map[string]bool {
 			ready := map[string]bool{}
 			for _, c := range lastState(t, r, app.AppID).WentBackTo {

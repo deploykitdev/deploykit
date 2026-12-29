@@ -45,6 +45,38 @@ func TestDB_Open_Pragmas(t *testing.T) {
 	if got := db.write.Stats().MaxOpenConnections; got != 1 {
 		t.Errorf("writer MaxOpenConnections=%d, want 1", got)
 	}
+	var mode string
+	if err := db.read.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil {
+		t.Fatal(err)
+	}
+	if mode != "wal" {
+		t.Errorf("journal_mode=%q, want wal", mode)
+	}
+}
+
+func TestDB_BeginTx_TakesTheWriteLockBeforeTheFirstWrite(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "db")
+	open := func() *DB {
+		db := NewDB(path)
+		db.migrations = fstest.MapFS{}
+		return mustOpen(t, db)
+	}
+	db, anotherProcess := open(), open()
+	if _, err := anotherProcess.write.Exec(`PRAGMA busy_timeout = 0`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if tx, err := anotherProcess.BeginTx(t.Context(), nil); !isBusy(err) {
+		if err == nil {
+			tx.Rollback()
+		}
+		t.Fatalf("err=%v, want SQLITE_BUSY", err)
+	}
 }
 
 func TestDB_Open_WaitsLongerForOtherProcesses(t *testing.T) {

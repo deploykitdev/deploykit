@@ -98,17 +98,17 @@ func TestMachine_CheckBaseline_DockerThatAnswers(t *testing.T) {
 }
 
 func TestMachine_FixBaseline(t *testing.T) {
-	t.Run("StartsADockerThatIsInstalled", func(t *testing.T) {
+	t.Run("FinishesAnInterruptedInstallAndStartsDocker", func(t *testing.T) {
 		s := newBaselineServer(t, "installed", "docker.service", "masked", "docker.service")
 		s.answerAsDocker()
 		s.mustFix(docker, on)
-		s.mustRun("systemctl unmask docker.service", "systemctl enable --now docker.service")
+		s.mustRun("dpkg --force-confdef --force-confold --configure -a", "systemctl unmask docker.service", "systemctl enable --now docker.service")
 		s.mustNotRun("get.docker.com", "restart")
 	})
 
 	t.Run("InstallsDocker", func(t *testing.T) {
 		s := newBaselineServer(t)
-		s.serveInstaller("echo get.docker.com \"$(cat $APT_CONFIG)\" >> $LOG; touch $STATE/installed-docker.service\n")
+		s.serveInstaller(http.StatusOK, "echo get.docker.com \"$(cat $APT_CONFIG)\" >> $LOG; touch $STATE/installed-docker.service\n")
 		s.answerAsDocker()
 		s.mustFix(docker, on)
 		s.mustRun("dpkg --force-confdef --force-confold --configure -a", "get.docker.com", `Dpkg::Use-Pty "0";`, `Dpkg::Options:: "--force-confold";`, "systemctl enable --now docker.service")
@@ -116,17 +116,10 @@ func TestMachine_FixBaseline(t *testing.T) {
 
 	t.Run("InstallsADockerThatOnlyLeftItsInitScript", func(t *testing.T) {
 		s := newBaselineServer(t, "leftover", "docker.service")
-		s.serveInstaller("echo get.docker.com >> $LOG; touch $STATE/installed-docker.service\n")
+		s.serveInstaller(http.StatusOK, "echo get.docker.com >> $LOG; touch $STATE/installed-docker.service\n")
 		s.answerAsDocker()
 		s.mustFix(docker, on)
 		s.mustRun("get.docker.com", "systemctl enable --now docker.service")
-	})
-
-	t.Run("FinishesAnInterruptedInstall", func(t *testing.T) {
-		s := newBaselineServer(t, "installed", "docker.service")
-		s.answerAsDocker()
-		s.mustFix(docker, on)
-		s.mustRun("dpkg --force-confdef --force-confold --configure -a", "systemctl enable --now docker.service")
 	})
 
 	t.Run("ABrokenPackageOfTheOwnersCostsOneTry", func(t *testing.T) {
@@ -145,13 +138,21 @@ func TestMachine_FixBaseline(t *testing.T) {
 
 	t.Run("ErrDockerInstall", func(t *testing.T) {
 		s := newBaselineServer(t)
-		s.serveInstaller("echo 'E: Unable to locate package docker-ce'; exit 100\n")
+		s.serveInstaller(http.StatusOK, "echo 'E: Unable to locate package docker-ce'; exit 100\n")
 		s.mustFail(docker, on, deploykit.BaselineInstallFailed, "Unable to locate package")
+	})
+
+	t.Run("ErrInstallerNotFound", func(t *testing.T) {
+		s := newBaselineServer(t)
+		s.serveInstaller(http.StatusNotFound, "echo ran-the-error-page >> $LOG; touch $STATE/installed-docker.service\n")
+		s.answerAsDocker()
+		s.mustFail(docker, on, deploykit.BaselineInstallFailed, "")
+		s.mustNotRun("ran-the-error-page")
 	})
 
 	t.Run("ErrDockerDoesNotStart", func(t *testing.T) {
 		s := newBaselineServer(t, "installed", "docker.service")
-		s.m.ServiceStarts = time.Second
+		s.m.ServiceStarts = 100 * time.Millisecond
 		s.mustFail(docker, on, deploykit.BaselineStartFailed, "")
 		s.mustNotRun("restart", "stop")
 	})
@@ -308,8 +309,11 @@ func (s *baselineServer) answerAsDocker() {
 	s.m.DockerVersion = func(context.Context) (string, error) { return "29.1.0", nil }
 }
 
-func (s *baselineServer) serveInstaller(script string) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(script)) }))
+func (s *baselineServer) serveInstaller(status int, script string) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		w.Write([]byte(script))
+	}))
 	s.t.Cleanup(srv.Close)
 	s.m.DockerInstallURL = srv.URL
 }

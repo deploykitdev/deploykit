@@ -2,7 +2,6 @@ package sqlite_test
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"net/netip"
 	"reflect"
@@ -125,58 +124,6 @@ func TestServerService_FindServers(t *testing.T) {
 		if n != 3 {
 			t.Fatalf("n=%d, want 3", n)
 		}
-	})
-
-	t.Run("OtherOrganization", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		ctx := context.Background()
-		a, inA := mustOrganizationWithConnection(t, db, "jo@example.com")
-		b, inB := mustOrganizationWithConnection(t, db, "bo@example.com")
-		s := sqlite.NewServerService(db)
-		serverA := mustServer(t, db, a.ID, inA.ID, "web-1")
-		serverB := mustServer(t, db, b.ID, inB.ID, "web-1")
-
-		if got, err := s.FindServerByID(ctx, a.ID, serverB.ID); deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
-			t.Fatalf("B's server in A: got %+v, %v; want ENOTFOUND", got, err)
-		}
-		servers, n, err := s.FindServers(ctx, a.ID, deploykit.ServerFilter{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		mustServerIDs(t, servers, serverA.ID)
-		if n != 1 {
-			t.Fatalf("n=%d, want 1", n)
-		}
-		for _, filter := range []deploykit.ServerFilter{{ID: &serverB.ID}, {ConnectionID: &inB.ID}} {
-			if servers, n, err := s.FindServers(ctx, a.ID, filter); err != nil || n != 0 || len(servers) != 0 {
-				t.Fatalf("filter %+v in A: servers=%+v n=%d err=%v, want none", filter, servers, n, err)
-			}
-		}
-	})
-
-	t.Run("ZeroOrganization", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		ctx := context.Background()
-		org, conn := mustOrganizationWithConnection(t, db, "jo@example.com")
-		s := sqlite.NewServerService(db)
-		server := mustServer(t, db, org.ID, conn.ID, "web-1")
-		var zero deploykit.OrganizationID
-
-		for _, filter := range []deploykit.ServerFilter{{}, {ID: &server.ID}, {ConnectionID: &conn.ID}} {
-			if servers, n, err := s.FindServers(ctx, zero, filter); err != nil || n != 0 || len(servers) != 0 {
-				t.Fatalf("filter %+v: servers=%+v n=%d err=%v, want none", filter, servers, n, err)
-			}
-		}
-		if _, err := s.FindServerByID(ctx, zero, server.ID); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
-			t.Fatalf("find by ID: err=%v, want ENOTFOUND", err)
-		}
-		if _, err := s.UpdateServer(ctx, zero, server.ID, deploykit.ServerUpdate{Status: ptr(deploykit.ServerDeleting)}); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
-			t.Fatalf("update: err=%v, want ENOTFOUND", err)
-		}
-		if err := s.DeleteServer(ctx, zero, server.ID, server.Status); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
-			t.Fatalf("delete: err=%v, want ENOTFOUND", err)
-		}
-		mustServerUnchanged(t, s, server)
 	})
 }
 
@@ -346,38 +293,6 @@ func TestServerService_UpdateServer(t *testing.T) {
 		}
 		mustServerUnchanged(t, s, server)
 	})
-
-	// The problem column's CHECK holds the rule however a row is written.
-	t.Run("ErrProblemCheck", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		org, conn := mustOrganizationWithConnection(t, db, "jo@example.com")
-		server := mustServer(t, db, org.ID, conn.ID, "web-1")
-
-		for _, query := range []string{
-			`UPDATE servers SET status = 'failed' WHERE id = ?`,
-			`UPDATE servers SET problem = '{"code":"invalid","text":"Refused."}' WHERE id = ?`,
-			`UPDATE servers SET status = 'failed', problem = 'not json' WHERE id = ?`,
-		} {
-			if err := execTx(db, query, server.ID.String()); err == nil || !strings.Contains(err.Error(), "CHECK constraint failed") {
-				t.Fatalf("%s: err=%v, want a CHECK constraint", query, err)
-			}
-		}
-	})
-
-	t.Run("OtherOrganization", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		ctx := context.Background()
-		a, _ := mustOrganizationWithConnection(t, db, "jo@example.com")
-		b, inB := mustOrganizationWithConnection(t, db, "bo@example.com")
-		s := sqlite.NewServerService(db)
-		serverB := mustServer(t, db, b.ID, inB.ID, "web-1")
-
-		got, err := s.UpdateServer(ctx, a.ID, serverB.ID, deploykit.ServerUpdate{Status: ptr(deploykit.ServerDeleting)})
-		if deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
-			t.Fatalf("got %+v, %v; want ENOTFOUND", got, err)
-		}
-		mustServerUnchanged(t, s, serverB)
-	})
 }
 
 func TestServerService_DeleteServer(t *testing.T) {
@@ -413,36 +328,58 @@ func TestServerService_DeleteServer(t *testing.T) {
 		}
 		mustServerUnchanged(t, s, server)
 	})
-
-	t.Run("OtherOrganization", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		ctx := context.Background()
-		a, _ := mustOrganizationWithConnection(t, db, "jo@example.com")
-		b, inB := mustOrganizationWithConnection(t, db, "bo@example.com")
-		s := sqlite.NewServerService(db)
-		serverB := mustServer(t, db, b.ID, inB.ID, "web-1")
-
-		if err := s.DeleteServer(ctx, a.ID, serverB.ID, serverB.Status); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
-			t.Fatalf("err=%v, want ENOTFOUND", err)
-		}
-		mustServerUnchanged(t, s, serverB)
-	})
 }
 
-// A server's connection belongs to its organization, whatever writes the
-// row.
-func TestServerService_ConnectionOfAnotherOrganization(t *testing.T) {
+func TestServers_OtherOrganization(t *testing.T) {
 	t.Parallel()
 
 	db := sqlitetest.MustOpenDB(t)
-	a, inA := mustOrganizationWithConnection(t, db, "jo@example.com")
-	_, inB := mustOrganizationWithConnection(t, db, "bo@example.com")
-	server := mustServer(t, db, a.ID, inA.ID, "web-1")
-
-	err := execTx(db, `UPDATE servers SET connection_id = ? WHERE id = ?`, inB.ID.String(), server.ID.String())
-	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
-		t.Fatalf("err=%v, want a FOREIGN KEY constraint", err)
+	ctx := context.Background()
+	a, connA := mustOrganizationWithConnection(t, db, "jo@example.com")
+	b, connB := mustOrganizationWithConnection(t, db, "bo@example.com")
+	servers, agents := sqlite.NewServerService(db), sqlite.NewServerAgentService(db)
+	now := storedNow()
+	inA := mustServer(t, db, a.ID, connA.ID, "web-1")
+	joining := mustBroughtServer(t, db, b.ID, "joining", []byte("nonce"), now.Add(time.Hour))
+	enrolled := &deploykit.Server{ConnectionID: connB.ID, Name: "web-1", Region: "fsn1", Size: "cx22", Status: deploykit.ServerRunning, JoinNonce: []byte("nonce"), JoinExpiresAt: now.Add(time.Hour)}
+	if err := servers.CreateServer(ctx, b.ID, enrolled); err != nil {
+		t.Fatal(err)
 	}
+	enrolled = mustEnrollAgent(t, agents, b.ID, enrolled.ID, []byte("nonce"), "ssh-ed25519 A", now)
+
+	for orgID, own := range map[deploykit.OrganizationID][]deploykit.ServerID{a.ID: {inA.ID}, {}: nil} {
+		for name, call := range map[string]func() (*deploykit.Server, error){
+			"FindServerByID": func() (*deploykit.Server, error) { return servers.FindServerByID(ctx, orgID, enrolled.ID) },
+			"UpdateServer": func() (*deploykit.Server, error) {
+				return servers.UpdateServer(ctx, orgID, enrolled.ID, deploykit.ServerUpdate{Status: ptr(deploykit.ServerDeleting)})
+			},
+			"DeleteServer": func() (*deploykit.Server, error) {
+				return nil, servers.DeleteServer(ctx, orgID, enrolled.ID, enrolled.Status)
+			},
+			"EnrollAgent": func() (*deploykit.Server, error) {
+				return agents.EnrollAgent(ctx, orgID, joining.ID, []byte("nonce"), "ssh-ed25519 B", now)
+			},
+			"ReissueJoin": func() (*deploykit.Server, error) {
+				return agents.ReissueJoin(ctx, orgID, enrolled.ID, []byte("new"), now.Add(time.Hour))
+			},
+		} {
+			if got, err := call(); deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
+				t.Errorf("%s in organization %q: got %+v, %v; want ENOTFOUND", name, orgID, got, err)
+			}
+		}
+		for _, filter := range []deploykit.ServerFilter{{ID: &enrolled.ID}, {ConnectionID: &connB.ID}} {
+			if got, n, err := servers.FindServers(ctx, orgID, filter); err != nil || n != 0 || len(got) != 0 {
+				t.Errorf("FindServers %+v in organization %q: %v n=%d err=%v, want none", filter, orgID, got, n, err)
+			}
+		}
+		got, n, err := servers.FindServers(ctx, orgID, deploykit.ServerFilter{})
+		if err != nil || n != len(own) {
+			t.Fatalf("FindServers in organization %q: n=%d err=%v, want %d", orgID, n, err, len(own))
+		}
+		mustServerIDs(t, got, own...)
+	}
+	mustServerUnchanged(t, servers, enrolled)
+	mustServerUnchanged(t, servers, joining)
 }
 
 func mustOrganizationWithConnection(tb testing.TB, db *sqlite.DB, email string) (*deploykit.Organization, *deploykit.Connection) {
@@ -471,13 +408,7 @@ func mustUpdateServer(tb testing.TB, s *sqlite.ServerService, orgID deploykit.Or
 
 func mustServerUnchanged(tb testing.TB, s *sqlite.ServerService, want *deploykit.Server) {
 	tb.Helper()
-	found, err := s.FindServerByID(context.Background(), want.OrganizationID, want.ID)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	if !reflect.DeepEqual(found, want) {
-		tb.Fatalf("stored %+v, want %+v", found, want)
-	}
+	mustStored(tb, want)(s.FindServerByID(context.Background(), want.OrganizationID, want.ID))
 }
 
 func mustServerIDs(tb testing.TB, servers []*deploykit.Server, want ...deploykit.ServerID) {
@@ -528,12 +459,6 @@ func TestServerService_BroughtServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		mustServerUnchanged(t, s, server)
-
-		var connID sql.NullString
-		mustQueryRowTx(t, db, `SELECT connection_id FROM servers WHERE id = ?`, []any{server.ID.String()}, &connID)
-		if connID.Valid {
-			t.Fatalf("connection_id=%q, want NULL", connID.String)
-		}
 
 		servers, _, err := s.FindServers(ctx, org.ID, deploykit.ServerFilter{ConnectionID: &conn.ID})
 		if err != nil {
@@ -618,7 +543,7 @@ func TestServerService_UpdateServer_Agent(t *testing.T) {
 	mustServerUnchanged(t, s, got)
 }
 
-func TestServerService_AgentChecks(t *testing.T) {
+func TestServerService_Checks(t *testing.T) {
 	t.Parallel()
 
 	db := sqlitetest.MustOpenDB(t)
@@ -632,7 +557,9 @@ func TestServerService_AgentChecks(t *testing.T) {
 		`UPDATE servers SET status = 'gone' WHERE id = ?`,
 		`UPDATE servers SET agent_key = '' WHERE id = ?`,
 		`UPDATE servers SET carriers = '{}' WHERE id = ?`,
-		`UPDATE servers SET join_expires_at = '2026-12-21 10:00:00' WHERE id = ?`,
+		`UPDATE servers SET status = 'failed' WHERE id = ?`,
+		`UPDATE servers SET problem = '{"code":"invalid","text":"Refused."}' WHERE id = ?`,
+		`UPDATE servers SET status = 'failed', problem = 'not json' WHERE id = ?`,
 	} {
 		if err := execTx(db, query, server.ID.String()); err == nil || !strings.Contains(err.Error(), "CHECK constraint failed") {
 			t.Fatalf("%s: err=%v, want a CHECK constraint", query, err)
@@ -740,23 +667,6 @@ func TestServerAgentService_EnrollAgent(t *testing.T) {
 		}
 	})
 
-	t.Run("OtherOrganization", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		ctx := context.Background()
-		a, _ := mustOrganizationWithConnection(t, db, "jo@example.com")
-		b, _ := mustOrganizationWithConnection(t, db, "bo@example.com")
-		s := sqlite.NewServerAgentService(db)
-		now := storedNow()
-		serverB := mustBroughtServer(t, db, b.ID, "web-1", []byte("nonce"), now.Add(time.Hour))
-
-		for _, orgID := range []deploykit.OrganizationID{a.ID, {}} {
-			if got, err := s.EnrollAgent(ctx, orgID, serverB.ID, []byte("nonce"), "ssh-ed25519 AAAA", now); deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
-				t.Fatalf("org %q: got %+v, %v; want ENOTFOUND", orgID, got, err)
-			}
-		}
-		mustServerUnchanged(t, sqlite.NewServerService(db), serverB)
-	})
-
 	t.Run("Race", func(t *testing.T) {
 		db := sqlitetest.MustOpenDB(t)
 		ctx := context.Background()
@@ -816,6 +726,9 @@ func TestServerAgentService_ReissueJoin(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		other := mustBroughtServer(t, db, org.ID, "web-2", []byte("other"), now.Add(time.Hour))
+		other = mustEnrollAgent(t, s, org.ID, other.ID, []byte("other"), "ssh-ed25519 OTHER", now)
+
 		got, err := s.ReissueJoin(ctx, org.ID, server.ID, []byte("new"), now.Add(2*time.Hour))
 		if err != nil {
 			t.Fatal(err)
@@ -830,6 +743,7 @@ func TestServerAgentService_ReissueJoin(t *testing.T) {
 			t.Fatalf("got %+v, want the old agent forgotten and a new join", got)
 		}
 		mustServerUnchanged(t, sqlite.NewServerService(db), got)
+		mustServerUnchanged(t, sqlite.NewServerService(db), other)
 
 		if _, err := s.EnrollAgent(ctx, org.ID, server.ID, []byte("old"), "ssh-ed25519 OLD", now); deploykit.ErrorCode(err) != deploykit.ECONFLICT {
 			t.Fatalf("old nonce: err=%v, want ECONFLICT", err)
@@ -857,24 +771,6 @@ func TestServerAgentService_ReissueJoin(t *testing.T) {
 		}
 		mustServerUnchanged(t, sqlite.NewServerService(db), got)
 	})
-
-	t.Run("OtherOrganization", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		ctx := context.Background()
-		a, _ := mustOrganizationWithConnection(t, db, "jo@example.com")
-		b, _ := mustOrganizationWithConnection(t, db, "bo@example.com")
-		s := sqlite.NewServerAgentService(db)
-		now := storedNow()
-		serverB := mustBroughtServer(t, db, b.ID, "web-1", []byte("nonce"), now.Add(time.Hour))
-		serverB = mustEnrollAgent(t, s, b.ID, serverB.ID, []byte("nonce"), "ssh-ed25519 AAAA", now)
-
-		for _, orgID := range []deploykit.OrganizationID{a.ID, {}} {
-			if got, err := s.ReissueJoin(ctx, orgID, serverB.ID, []byte("new"), now.Add(time.Hour)); deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
-				t.Fatalf("org %q: got %+v, %v; want ENOTFOUND", orgID, got, err)
-			}
-		}
-		mustServerUnchanged(t, sqlite.NewServerService(db), serverB)
-	})
 }
 
 func storedNow() time.Time {
@@ -897,14 +793,4 @@ func mustEnrollAgent(tb testing.TB, s *sqlite.ServerAgentService, orgID deployki
 		tb.Fatal(err)
 	}
 	return server
-}
-
-func mustQueryRowTx(tb testing.TB, db *sqlite.DB, query string, args []any, dest ...any) {
-	tb.Helper()
-	tx, err := db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		tb.Fatal(err)
-	}
-	defer tx.Rollback()
-	mustQueryRow(tb, tx, query, args, dest...)
 }

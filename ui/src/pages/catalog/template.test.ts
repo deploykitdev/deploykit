@@ -64,9 +64,14 @@ test("asked folds grouped questions, and a group is optional only if all of it i
       { name: "C", ask: { label: "Who can register", type: "text" } },
       { name: "D", ask: { label: "Server", type: "text", group: "Email", optional: true } },
       { name: "E", ask: { label: "Port", type: "number", group: "Email" } },
+      { name: "F", ask: { label: "Bucket", type: "text", group: "Storage", optional: true } },
+      { name: "G", ask: { label: "Region", type: "text", group: "Storage", optional: true } },
     ],
   });
   assert.equal(got.secrets, 1);
   assert.deepEqual(got.questions.map((q) => q.label), ["Who can register"]);
-  assert.deepEqual(got.groups, [{ title: "Email", count: 2, optional: false }]);
+  assert.deepEqual(got.groups, [
+    { title: "Email", count: 2, optional: false },
+    { title: "Storage", count: 2, optional: true },
+  ]);
 });

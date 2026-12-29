@@ -11,7 +11,9 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -31,6 +33,7 @@ var (
 )
 
 func TestTunnel_JoinsTwoServers(t *testing.T) {
+	t.Parallel()
 	for name, cable := range map[string][2]string{
 		"IPv4": {"192.0.2.1/24", "192.0.2.2/24"},
 		"IPv6": {"2001:db8::1/64", "2001:db8::2/64"},
@@ -54,6 +57,7 @@ func TestTunnel_JoinsTwoServers(t *testing.T) {
 }
 
 func TestTunnel_JoinsTwoServersBehindDifferentRouters(t *testing.T) {
+	t.Parallel()
 	observer, a, b := behindDifferentRouters(t)
 	addresses := map[*server]netip.Addr{a: addressA, b: addressB, observer: netip.MustParseAddr("10.93.0.3")}
 	set := func(s *server, peers map[*server]netip.AddrPort) {
@@ -89,6 +93,7 @@ func TestTunnel_JoinsTwoServersBehindDifferentRouters(t *testing.T) {
 }
 
 func TestObserver_JoinsTheOnlyTwoServersBehindDifferentRouters(t *testing.T) {
+	t.Parallel()
 	deploykitHost, a, b := behindDifferentRouters(t)
 	a.address, b.address = addressA, addressB
 	a.other, b.other = b, a
@@ -126,6 +131,7 @@ func TestObserver_JoinsTheOnlyTwoServersBehindDifferentRouters(t *testing.T) {
 }
 
 func TestTunnel_KeepsTheObserverApart(t *testing.T) {
+	t.Parallel()
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	_, key := newSecret(t)
 	a.observer = &deploykit.NetworkObserver{Key: key, Address: "192.0.2.2:51831"}
@@ -183,6 +189,7 @@ func behindDifferentRouters(t *testing.T) (public, a, b *server) {
 }
 
 func TestTunnel_RefusesEverythingButPings(t *testing.T) {
+	t.Parallel()
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 
 	var listener *net.UDPConn
@@ -212,6 +219,7 @@ func TestTunnel_RefusesEverythingButPings(t *testing.T) {
 }
 
 func TestTunnel_RefusesContainersAndNeighbours(t *testing.T) {
+	t.Parallel()
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	container := newServer(t, "container")
 	connect(t, a, container, "172.30.0.1/24", "172.30.0.2/24")
@@ -239,6 +247,7 @@ func TestTunnel_RefusesContainersAndNeighbours(t *testing.T) {
 }
 
 func TestTunnel_LetsNoPingThroughToWhatIsBehindAServer(t *testing.T) {
+	t.Parallel()
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	container := newServer(t, "container")
 	connect(t, b, container, "172.30.0.1/24", "172.30.0.2/24")
@@ -271,6 +280,7 @@ func TestTunnel_LetsNoPingThroughToWhatIsBehindAServer(t *testing.T) {
 }
 
 func TestTunnel_LeavesOtherForwardedTrafficAlone(t *testing.T) {
+	t.Parallel()
 	a, _ := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	left, right := newServer(t, "left"), newServer(t, "right")
 	connect(t, a, left, "172.30.1.1/24", "172.30.1.2/24")
@@ -289,6 +299,7 @@ func TestTunnel_LeavesOtherForwardedTrafficAlone(t *testing.T) {
 }
 
 func TestTunnel_LeavesTheRestOfItsAddressesToAnotherNetwork(t *testing.T) {
+	t.Parallel()
 	a, _ := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	container, office := newServer(t, "container"), newServer(t, "office")
 	connect(t, a, container, "172.30.0.1/24", "172.30.0.2/24")
@@ -306,6 +317,7 @@ func TestTunnel_LeavesTheRestOfItsAddressesToAnotherNetwork(t *testing.T) {
 }
 
 func TestTunnel_WorksBesideAVPNThatTakesAllTraffic(t *testing.T) {
+	t.Parallel()
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	a.run("ip", "link", "add", "vpn0", "type", "dummy")
 	a.run("ip", "link", "set", "vpn0", "up")
@@ -316,6 +328,7 @@ func TestTunnel_WorksBesideAVPNThatTakesAllTraffic(t *testing.T) {
 }
 
 func TestTunnel_ChangesNothingThatIsRight(t *testing.T) {
+	t.Parallel()
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	a.ping(b.address)
 
@@ -327,6 +340,7 @@ func TestTunnel_ChangesNothingThatIsRight(t *testing.T) {
 }
 
 func TestTunnel_KeepsItsSessionWhenNothingChanged(t *testing.T) {
+	t.Parallel()
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	a.ping(b.address)
 
@@ -421,6 +435,7 @@ func TestTunnel_StaysUpWhileNftFailsForAMoment(t *testing.T) {
 }
 
 func TestTunnel_AnIdlePeerAnswersWhenAsked(t *testing.T) {
+	t.Parallel()
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	a.ping(b.address)
 	ask := func() (asked []netip.Addr) {
@@ -444,6 +459,7 @@ func TestTunnel_AnIdlePeerAnswersWhenAsked(t *testing.T) {
 }
 
 func TestTunnel_RenewsAPeer(t *testing.T) {
+	t.Parallel()
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	a.ping(b.address)
 	b.run("ip", "link", "set", "deploykit0", "down")
@@ -462,6 +478,7 @@ func TestTunnel_RenewsAPeer(t *testing.T) {
 }
 
 func TestTunnel_MovesToAnotherPort(t *testing.T) {
+	t.Parallel()
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	a.ping(b.address)
 	b.port = 52002
@@ -493,6 +510,7 @@ func TestTunnel_DeletesItsRulesOnceNftablesIsBack(t *testing.T) {
 }
 
 func TestTunnel_StaysUpWhenTheAgentStops(t *testing.T) {
+	t.Parallel()
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	stopped, stop := context.WithCancel(t.Context())
 	stop()
@@ -505,6 +523,7 @@ func TestTunnel_StaysUpWhenTheAgentStops(t *testing.T) {
 }
 
 func TestTunnel_PutsBackWhatWasChangedByHand(t *testing.T) {
+	t.Parallel()
 	for name, change := range map[string][]string{
 		"rules deleted":      {"nft", "delete", "table", "inet", "deploykit0"},
 		"rules flushed":      {"nft", "flush", "table", "inet", "deploykit0"},
@@ -536,6 +555,7 @@ func TestTunnel_PutsBackWhatWasChangedByHand(t *testing.T) {
 }
 
 func TestTunnel_FollowsItsPeers(t *testing.T) {
+	t.Parallel()
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	a.ping(b.address)
 
@@ -558,6 +578,7 @@ func TestTunnel_FollowsItsPeers(t *testing.T) {
 }
 
 func TestTunnel_KeepsTheEndpointThatWorks(t *testing.T) {
+	t.Parallel()
 	a, b := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	a.ping(b.address)
 	works := b.endpoint
@@ -575,6 +596,7 @@ func TestTunnel_KeepsTheEndpointThatWorks(t *testing.T) {
 }
 
 func TestTunnel_Delete(t *testing.T) {
+	t.Parallel()
 	a, _ := joined(t, [2]string{"192.0.2.1/24", "192.0.2.2/24"})
 	for range 2 {
 		a.do(func() {
@@ -648,6 +670,7 @@ func useThePrivateRange(s *server) {
 }
 
 func TestTunnel_FindLocalAddresses(t *testing.T) {
+	t.Parallel()
 	a, b := newServer(t, "a"), newServer(t, "b")
 	connect(t, a, b, "192.0.2.1/24", "192.0.2.2/24")
 	a.run("ip", "route", "add", "default", "via", "192.0.2.2")
@@ -687,6 +710,9 @@ type server struct {
 func newServer(t testing.TB, name string) *server {
 	t.Helper()
 	if os.Geteuid() != 0 {
+		if os.Getenv("DEPLOYKIT_TEST_ROOT") != "" {
+			t.Fatal("DEPLOYKIT_TEST_ROOT is set, and this isn't root")
+		}
 		t.Skip("needs root, for network namespaces of its own")
 	}
 	s := &server{t: t, name: name, tunnel: wireguard.NewTunnel(), address: addressA, port: deploykit.NetworkPort}
@@ -717,12 +743,12 @@ func joined(t *testing.T, cable [2]string) (a, b *server) {
 	return a, b
 }
 
-var cables int
+var cables atomic.Int64
 
 func connect(t testing.TB, a, b *server, addressOfA, addressOfB string) {
 	t.Helper()
-	cables++
-	nameA, nameB := "cable"+string(rune('a'+cables%26))+"0", "cable"+string(rune('a'+cables%26))+"1"
+	cable := "cable" + strconv.FormatInt(cables.Add(1), 10)
+	nameA, nameB := cable+"a", cable+"b"
 	a.do(func() {
 		attrs := netlink.NewLinkAttrs()
 		attrs.Name = nameA
@@ -771,7 +797,7 @@ func (s *server) peers() (peers []deploykit.TunnelPeer) {
 
 func (s *server) ping(to netip.Addr) {
 	s.t.Helper()
-	s.run("sh", "-c", "for i in $(seq 60); do ping -c 1 -W 1 "+to.String()+" && exit; done; exit 1")
+	s.run("sh", "-c", "for i in $(seq 60); do ping -c 1 -W 1 "+to.String()+" && exit; sleep 1; done; exit 1")
 }
 
 func (s *server) reaches(address string) {

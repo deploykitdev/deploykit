@@ -114,6 +114,37 @@ func TestMetricService_CreateMetricMinutes(t *testing.T) {
 		}
 	})
 
+	t.Run("LeavesOtherServersAlone", func(t *testing.T) {
+		db, s, server := mustMetricServer(t)
+		other := mustBroughtServer(t, db, server.OrganizationID, "web-2", []byte("n"), metricNoon)
+		old, recent := metricNoon.Add(-8*24*time.Hour), metricNoon.Add(-time.Minute)
+		otherMinute := metricMinute(old, 0.5)
+		db.Now = func() time.Time { return old.Add(time.Minute) }
+		mustCreateMetrics(t, s, other, otherMinute)
+		db.Now = func() time.Time { return metricNoon }
+		mustCreateMetrics(t, s, server, metricMinute(old, 0.9), metricMinute(recent, 0.9))
+
+		if n := sqlitetest.MustCountRows(t, db, "server_metric_minutes"); n != 2 {
+			t.Errorf("minutes=%d, want the server's recent one and the other's old one", n)
+		}
+		if last, err := s.FindLastMetricMinute(context.Background(), other.OrganizationID, other.ID); err != nil || !last.Equal(old) {
+			t.Errorf("other's last=%s, %v; want %s", last, err, old)
+		}
+		if got := mustFindMetrics(t, s, other, old, metricNoon, time.Minute); !reflect.DeepEqual(got, []*deploykit.ServerMetrics{otherMinute}) {
+			t.Errorf("got %d minutes of the other, want its own 1", len(got))
+		}
+
+		mustCreateMetrics(t, s, other)
+		if got := mustFindMetrics(t, s, other, old, metricNoon, time.Hour); len(got) != 1 || got[0].CPU != 0.5 {
+			t.Errorf("got %d hours of the other, want its own 1", len(got))
+		}
+		db.Now = func() time.Time { return old.Add(366 * 24 * time.Hour) }
+		mustCreateMetrics(t, s, server)
+		if n := sqlitetest.MustCountRows(t, db, "server_metric_hours"); n != 2 {
+			t.Errorf("hours=%d, want the server's recent one and the other's old one", n)
+		}
+	})
+
 	t.Run("ErrServerNotFound", func(t *testing.T) {
 		db, s, server := mustMetricServer(t)
 		other, _ := mustOrganizationWithConnection(t, db, "bo@example.com")
