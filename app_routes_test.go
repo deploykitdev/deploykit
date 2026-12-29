@@ -200,6 +200,25 @@ func TestReconciler_Routes(t *testing.T) {
 		}
 	})
 
+	testRoutes(t, "AContainerWithoutADomainWaitsForNoProxy", func(t *testing.T, e *fakeEngine, p *fakeProxy, r *deploykit.Reconciler) {
+		app := newShop()
+		app.Domains[0].Container = "worker"
+		mustApply(t, r, app)
+		mustReach(t, r, app, deploykit.AppRunning)
+		e.refuse("proxy load", &deploykit.AppProblem{Code: deploykit.ProblemRefused})
+		p.restart()
+		time.Sleep(time.Minute)
+		began := time.Now()
+		next := newVersion(app, "shop:2")
+		mustApply(t, r, next)
+		for !e.isUp("web", "shop:2") && time.Since(began) < time.Minute {
+			time.Sleep(time.Second)
+		}
+		if waited := time.Since(began); waited >= r.LeaveTimeout {
+			t.Errorf("replacing web took %s, though nothing leads to it", waited)
+		}
+	})
+
 	testRoutes(t, "ANewDomainIsServedAndAnOldOneGoesOnlyOnceTheDeploymentIsLive", func(t *testing.T, e *fakeEngine, p *fakeProxy, r *deploykit.Reconciler) {
 		app := newStatelessShop()
 		mustApply(t, r, app)
@@ -389,6 +408,15 @@ func TestProxyKeeper_WaitUntilContainerLeft(t *testing.T) {
 		if hasLeft("c1") || !hasLeft("c2") {
 			t.Error("want only c1 in the routes")
 		}
+
+		f.set(func() { f.proxy.Up = false })
+		f.fail("start", context.DeadlineExceeded)
+		time.Sleep(f.keeper.CheckInterval)
+		if hasLeft("c2") {
+			t.Error("left a proxy that may have started with its old routes")
+		}
+		f.fail("start", nil)
+		time.Sleep(f.keeper.CheckInterval)
 
 		loading := make(chan struct{})
 		f.set(func() { f.loading = loading })

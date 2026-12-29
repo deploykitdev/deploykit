@@ -214,14 +214,13 @@ func (k *ProxyKeeper) serve(ctx context.Context, routes []Route) (outdated bool,
 		wanted[r.AppID] = true
 	}
 	if !proxy.Up {
-		k.serves([]Route{})
 		if err := k.leave(ctx, proxy, wanted); err != nil {
 			return proxy.Outdated, err
 		}
+		k.serves(unknownRoutes)
 		if err := k.startOrDelete(ctx); err != nil {
 			return proxy.Outdated, err
 		}
-		k.serves(unknownRoutes)
 		if proxy, err = k.engine.FindProxy(ctx); err != nil {
 			return false, err
 		}
@@ -271,7 +270,10 @@ func (k *ProxyKeeper) findOrCreate(ctx context.Context) (*ProxyContainer, error)
 func (k *ProxyKeeper) startOrDelete(ctx context.Context) error {
 	err := k.engine.StartProxy(ctx)
 	var refused *AppProblem
-	anotherOneMayStart := errors.As(err, &refused) && refused.Code != ProblemPortTaken
+	if errors.As(err, &refused) {
+		k.serves([]Route{})
+	}
+	anotherOneMayStart := refused != nil && refused.Code != ProblemPortTaken
 	if anotherOneMayStart {
 		return errors.Join(err, k.engine.DeleteProxyButItsCertificates(ctx))
 	}

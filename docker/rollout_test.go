@@ -42,17 +42,12 @@ func TestProxy_ADeploymentLosesNoRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	apply := func(app *deploykit.AppSpec) {
-		t.Helper()
-		if err := r.Apply(t.Context(), &deploykit.ServerSpec{Apps: []*deploykit.AppSpec{app}}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	version := func() string {
 		answer, status, err := f.getPath("app.test", "/cgi-bin/version")
 		return strings.TrimSpace(fmt.Sprint(answer, " ", status, " ", err))
 	}
-	apply(app)
+	apply(t, r, app)
+	mustReach(t, r, app, deploykit.AppRunning)
 	waitFor(t, "the first version", func() bool { return version() == "v1 200 <nil>" })
 
 	parked := make(chan string, 1)
@@ -67,7 +62,7 @@ func TestProxy_ADeploymentLosesNoRequest(t *testing.T) {
 	next.DeploymentID = newID[deploykit.Deployment]()
 	next.Containers = append([]deploykit.TemplateContainer(nil), app.Containers...)
 	next.Container("web").Environment = []deploykit.TemplateEnv{{Name: "VERSION", Value: new("v2")}}
-	apply(&next)
+	apply(t, r, &next)
 	waitFor(t, "the second version", func() bool {
 		got := version()
 		if got != "v1 200 <nil>" && got != "v2 200 <nil>" {
@@ -82,7 +77,7 @@ func TestProxy_ADeploymentLosesNoRequest(t *testing.T) {
 
 	stopped := next
 	stopped.Want = deploykit.WantStopped
-	apply(&stopped)
+	apply(t, r, &stopped)
 	waitFor(t, "the end of the app", func() bool { return version() != "v2 200 <nil>" })
 	if _, status, err := f.getPath("app.test", "/"); err != nil || status < 500 {
 		t.Errorf("a stopped app answers %d, err=%v", status, err)

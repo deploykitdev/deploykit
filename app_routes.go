@@ -158,7 +158,13 @@ func (w *appWorker) claimNoContainer(domains ...[]DomainSpec) {
 }
 
 func (w *appWorker) leaveRoutes(ctx context.Context, leaving []*Container) error {
-	if w.r.routes == nil || len(leaving) == 0 {
+	if w.r.routes == nil {
+		return nil
+	}
+	if w.seen != nil {
+		leaving = slices.DeleteFunc(slices.Clone(leaving), func(c *Container) bool { return !w.hasDomain(c) })
+	}
+	if len(leaving) == 0 {
 		return nil
 	}
 	var claims []routeClaim
@@ -178,6 +184,10 @@ func (w *appWorker) leaveRoutes(ctx context.Context, leaving []*Container) error
 		}
 		return ctx.Err()
 	})
+}
+
+func (w *appWorker) hasDomain(c *Container) bool {
+	return slices.ContainsFunc(slices.Concat(w.seen.spec.Domains, w.record.GoodDomains), func(d DomainSpec) bool { return d.Container == c.Name })
 }
 
 func (w *appWorker) hasSuccessor(c *Container, claims []routeClaim) bool {
