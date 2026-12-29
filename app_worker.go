@@ -129,7 +129,7 @@ func (w *appWorker) remove(ctx context.Context, spec *AppSpec) (*AppState, time.
 	if err != nil {
 		return nil, 0, err
 	}
-	w.r.report(&AppState{AppID: spec.AppID, DeploymentID: spec.DeploymentID, Phase: AppRemoving})
+	w.reportRemoving(spec)
 	if err := w.stopAll(ctx, spec, found); err != nil {
 		return nil, 0, err
 	}
@@ -150,6 +150,14 @@ func (w *appWorker) remove(ctx context.Context, spec *AppSpec) (*AppState, time.
 		return nil, 0, err
 	}
 	return &AppState{AppID: spec.AppID, DeploymentID: spec.DeploymentID, Phase: AppRemoved}, w.r.ResyncInterval, nil
+}
+
+func (w *appWorker) reportRemoving(spec *AppSpec) {
+	state := &AppState{AppID: spec.AppID, DeploymentID: spec.DeploymentID, Phase: AppRemoving}
+	if last := w.r.lastReport(spec.AppID); last != nil && last.DeploymentID == spec.DeploymentID && last.Phase == AppRemoving {
+		state.Problem = last.Problem
+	}
+	w.r.report(state)
 }
 
 func (w *appWorker) stop(ctx context.Context, spec *AppSpec) (*AppState, time.Duration, error) {

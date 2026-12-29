@@ -135,6 +135,9 @@ func (r *JobRunner) CancelJob(ctx context.Context, id deploykit.JobID) (*deployk
 		return nil, err
 	}
 	if out, err := exec.CommandContext(ctx, "systemctl", "stop", unit(id)+".service").CombinedOutput(); err != nil {
+		if interrupted := ctx.Err() != nil; !interrupted {
+			err = errors.Join(err, os.Remove(r.path(id, "cancelled")))
+		}
 		return nil, fmt.Errorf("systemctl stop: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return r.status(ctx, id)
