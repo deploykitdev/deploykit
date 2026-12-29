@@ -46,7 +46,9 @@ func newTemplateLogos(t *deploykit.Template) templateLogos {
 func handleCatalogView(logger *slog.Logger, catalog deploykit.CatalogService) http.Handler {
 	type service struct {
 		Name    string                  `json:"name"`
+		About   string                  `json:"about,omitempty"`
 		Kind    deploykit.ContainerKind `json:"kind,omitempty"`
+		Image   string                  `json:"image"`
 		RunOnce bool                    `json:"runOnce,omitempty"`
 	}
 	type template struct {
@@ -76,7 +78,7 @@ func handleCatalogView(logger *slog.Logger, catalog deploykit.CatalogService) ht
 		for i, t := range list.Templates {
 			services := make([]service, len(t.Containers))
 			for j, c := range t.Containers {
-				services[j] = service{Name: c.Name, Kind: c.Kind, RunOnce: c.RunOnce}
+				services[j] = service{Name: c.Name, About: c.About, Kind: c.Kind, Image: c.Image, RunOnce: c.RunOnce}
 			}
 			resp.Templates[i] = template{
 				Slug:              t.Slug,

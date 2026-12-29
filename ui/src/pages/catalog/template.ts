@@ -1,4 +1,5 @@
 import type { ServiceKind, Template, TemplateNeed, TemplateQuestion, TemplateSummary } from "../../api.ts";
+import type { NamedService } from "../../components/NamedServiceMarks.tsx";
 import type { Standing } from "../../components/ServiceMark.tsx";
 import { t } from "../../lang/index.ts";
 
@@ -20,9 +21,21 @@ export function serviceStanding(template: Pick<TemplateSummary, "domains">, serv
   return template.domains?.some((d) => d.service === service.name) ? "public" : "internal";
 }
 
-export function lastingStandings(template: TemplateSummary): Standing[] {
-  const lasting = template.services.filter((s) => !s.runOnce).map((s) => serviceStanding(template, s));
-  return [...lasting, ...(template.needs ?? []).map((): Standing => "database")];
+const standingRoles = {
+  public: () => t("Opens in the browser"),
+  internal: () => t("Internal"),
+  database: () => t("Database"),
+};
+
+export function lastingServices(template: TemplateSummary): NamedService[] {
+  const lasting = template.services
+    .filter((s) => !s.runOnce)
+    .map((s): NamedService => {
+      const standing = serviceStanding(template, s);
+      return { name: s.name, machineNamed: true, standing, role: s.kind ? kindTitle(s.kind) : standingRoles[standing](), about: s.about, image: s.image };
+    });
+  const needed = (template.needs ?? []).map((n): NamedService => ({ name: needTitle(n), machineNamed: false, standing: "database", role: t("Set up by deploykit"), about: n.about }));
+  return [...lasting, ...needed];
 }
 
 export function databaseTitles(template: TemplateSummary): string[] {

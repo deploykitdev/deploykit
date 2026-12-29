@@ -40,7 +40,7 @@ import {
   type ServerRoom,
 } from "./installForm";
 import { Services } from "./parts";
-import { asked, lastingStandings, servicesText } from "./template";
+import { asked, lastingServices, servicesText } from "./template";
 
 const pollMs = 3000;
 
@@ -116,7 +116,7 @@ export function InstallView({ organizationId, role, app, servers, apps = [], rea
             <span className="truncate">{t("Install {name}", { name: app.name })}</span>
           </span>
         }
-        facts={[t("Version {version}", { version: app.version }), servicesText(lastingStandings(app).length)]}
+        facts={[t("Version {version}", { version: app.version }), servicesText(lastingServices(app).length)]}
       />
       <InstallForm
         key={app.slug}

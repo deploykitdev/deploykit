@@ -20,6 +20,7 @@ import { OptionList } from "../components/OptionList";
 import { PickerList, type PickerItem } from "../components/PickerList";
 import { ProblemsStatus } from "../components/ProblemsStatus";
 import { Markdown } from "../components/Markdown";
+import { NamedServiceMarks } from "../components/NamedServiceMarks";
 import { MarkLegend, ServiceMarks } from "../components/ServiceMark";
 import { ShareBar } from "../components/ShareBar";
 import { formatAgo } from "../format";
@@ -440,6 +441,16 @@ export default function PatternsPage() {
         <Specimen name="ServiceMarks and MarkLegend" caption="one 8px mark a service: public first, databases last">
           <ServiceMarks services={["database", "public", "internal", "internal"]} />
           <MarkLegend />
+        </Specimen>
+        <Specimen name="NamedServiceMarks" caption="hover, tap or focus a square for its service">
+          <NamedServiceMarks
+            label="What Immich runs"
+            services={[
+              { name: "immich", machineNamed: true, standing: "public", role: "Opens in the browser", about: "The website, the server your phone uploads to, and the work on each photo and video", image: "ghcr.io/immich-app/immich-server:v4.0.1" },
+              { name: "valkey", machineNamed: true, standing: "internal", role: "Redis", about: "Photos and videos waiting to be processed", image: "valkey/valkey:9.0" },
+              { name: "PostgreSQL 17", machineNamed: false, standing: "database", role: "Set up by deploykit" },
+            ]}
+          />
         </Specimen>
         <Specimen name="AppLogo from a catalog entry" caption="its own image, with another on dark">
           <AppLogo name="Notes" src={noteLogo("#18181b")} srcDark={noteLogo("#fafafa")} />

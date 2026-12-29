@@ -5,12 +5,12 @@ import { PortIcon, SiteIcon, VolumeIcon, type Icon } from "../../components/icon
 import { mono, MonoText } from "../../components/MonoText";
 import { ServiceMark, type Standing } from "../../components/ServiceMark";
 import { t } from "../../lang";
-import { kindTitle, lastingStandings, needTitle, serviceStanding, servicesText } from "./template";
+import { kindTitle, lastingServices, needTitle, serviceStanding, servicesText } from "./template";
 
 export function Services({ app }: { app: Template }) {
   return (
     <Card>
-      <CardHeader title={t("What it runs")}>{servicesText(lastingStandings(app).length)}</CardHeader>
+      <CardHeader title={t("What it runs")}>{servicesText(lastingServices(app).length)}</CardHeader>
       <ul>
         {app.services.map((s) => (
           <ServiceRow key={s.name} app={app} service={s} />

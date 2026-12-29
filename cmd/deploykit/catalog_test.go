@@ -18,7 +18,7 @@ type catalogBody struct {
 type templateBody struct {
 	Slug, Name, Readme, CategoryTitle string
 	LogoURL, LogoDarkURL              string
-	Services                          []struct{ Name string }
+	Services                          []struct{ Name, About, Image string }
 }
 
 func TestCatalog(t *testing.T) {
@@ -36,6 +36,9 @@ func TestCatalog(t *testing.T) {
 	ghost, ok := bySlug["ghost"]
 	if !ok || len(ghost.Services) == 0 || len(list.Categories) == 0 {
 		t.Fatalf("catalog = %+v, want ghost with its services, and categories", list)
+	}
+	if services := bySlug["plausible"].Services; len(services) == 0 || services[0].About == "" || services[0].Image == "" {
+		t.Fatalf("plausible's services = %+v, want what each is and its image", services)
 	}
 
 	t.Run("View", func(t *testing.T) {

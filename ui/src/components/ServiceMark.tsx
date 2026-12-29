@@ -11,15 +11,17 @@ const marks: Record<Standing, string> = {
   database: "border-[1.5px] border-muted",
 };
 
+export const byStanding = <T,>(services: T[], standing: (service: T) => Standing) =>
+  [...services].sort((a, b) => standings.indexOf(standing(a)) - standings.indexOf(standing(b)));
+
 export function ServiceMark({ kind, className }: { kind: Standing; className?: string }) {
   return <span aria-hidden className={cx("size-2 shrink-0 rounded-[2px]", marks[kind], className)} />;
 }
 
 export function ServiceMarks({ services }: { services: Standing[] }) {
-  const ordered = [...services].sort((a, b) => standings.indexOf(a) - standings.indexOf(b));
   return (
     <span aria-hidden className="inline-flex shrink-0 items-center gap-0.5">
-      {ordered.map((kind, i) => (
+      {byStanding(services, (kind) => kind).map((kind, i) => (
         <ServiceMark key={i} kind={kind} />
       ))}
     </span>

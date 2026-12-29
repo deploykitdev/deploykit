@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TemplateSummary } from "../../api.ts";
-import { asked, catalogSearch, databaseTitles, lastingStandings, licenseName, matchesSearch } from "./template.ts";
+import { asked, catalogSearch, databaseTitles, lastingServices, licenseName, matchesSearch } from "./template.ts";
 
 const template: TemplateSummary = {
   slug: "plausible",
@@ -13,18 +13,30 @@ const template: TemplateSummary = {
   logoUrl: "",
   recommendedMemory: 2 * 2 ** 30,
   domains: [{ name: "web", service: "plausible", port: 8000 }],
-  needs: [{ name: "db", engine: "postgres", version: "16" }],
-  services: [{ name: "plausible" }, { name: "events", kind: "clickhouse" }, { name: "cache", kind: "redis" }, { name: "migrate", runOnce: true }],
+  needs: [{ name: "db", engine: "postgres", version: "16", about: "Accounts and goals" }],
+  services: [
+    { name: "plausible", image: "plausible:3.2.2", about: "The dashboard" },
+    { name: "events", kind: "clickhouse", image: "clickhouse:24.12" },
+    { name: "cache", kind: "redis", image: "redis:8" },
+    { name: "queue", image: "plausible:3.2.2" },
+    { name: "migrate", image: "plausible:3.2.2", runOnce: true },
+  ],
 };
 
-test("lastingStandings leaves out services that run once and counts needed databases", () => {
-  assert.deepEqual(lastingStandings(template), ["public", "database", "internal", "database"]);
+test("lastingServices leaves out services that run once and adds needed databases", () => {
+  assert.deepEqual(lastingServices(template), [
+    { name: "plausible", machineNamed: true, standing: "public", role: "Opens in the browser", about: "The dashboard", image: "plausible:3.2.2" },
+    { name: "events", machineNamed: true, standing: "database", role: "ClickHouse", about: undefined, image: "clickhouse:24.12" },
+    { name: "cache", machineNamed: true, standing: "internal", role: "Redis", about: undefined, image: "redis:8" },
+    { name: "queue", machineNamed: true, standing: "internal", role: "Internal", about: undefined, image: "plausible:3.2.2" },
+    { name: "PostgreSQL 16", machineNamed: false, standing: "database", role: "Set up by deploykit", about: "Accounts and goals" },
+  ]);
 });
 
 test("databaseTitles names each database once, needed ones first", () => {
   assert.deepEqual(databaseTitles(template), ["PostgreSQL", "ClickHouse", "Redis"]);
-  assert.deepEqual(databaseTitles({ ...template, needs: [{ name: "db", engine: "postgres", version: "16" }], services: [{ name: "pg", kind: "postgres" }] }), ["PostgreSQL"]);
-  assert.deepEqual(databaseTitles({ ...template, needs: undefined, services: [{ name: "web" }] }), []);
+  assert.deepEqual(databaseTitles({ ...template, needs: [{ name: "db", engine: "postgres", version: "16" }], services: [{ name: "pg", kind: "postgres", image: "postgres:16" }] }), ["PostgreSQL"]);
+  assert.deepEqual(databaseTitles({ ...template, needs: undefined, services: [{ name: "web", image: "web:1" }] }), []);
 });
 
 test("catalogSearch keeps the category and the search together", () => {

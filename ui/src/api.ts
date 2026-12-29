@@ -324,7 +324,7 @@ export type TemplateSummary = {
   recommendedMemory: number;
   domains?: TemplateDomain[];
   needs?: TemplateNeed[];
-  services: Pick<TemplateService, "name" | "kind" | "runOnce">[];
+  services: Pick<TemplateService, "name" | "about" | "kind" | "image" | "runOnce">[];
 };
 
 export type Template = Omit<TemplateSummary, "services"> & {
