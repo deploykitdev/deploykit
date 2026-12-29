@@ -446,8 +446,8 @@ export default function PatternsPage() {
           <NamedServiceMarks
             label="What Immich runs"
             services={[
-              { name: "immich", machineNamed: true, standing: "public", role: "Opens in the browser", about: "The website, the server your phone uploads to, and the work on each photo and video", image: "ghcr.io/immich-app/immich-server:v4.0.1" },
-              { name: "valkey", machineNamed: true, standing: "internal", role: "Redis", about: "Photos and videos waiting to be processed", image: "valkey/valkey:9.0" },
+              { name: "immich", machineNamed: true, standing: "public", role: "Opens in the browser", about: "The website, the server your phone uploads to, and the work on each photo and video", image: "immich-server:v4.0.1" },
+              { name: "valkey", machineNamed: true, standing: "internal", role: "Redis", about: "Photos and videos waiting to be processed", image: "valkey:9.0" },
               { name: "PostgreSQL 17", machineNamed: false, standing: "database", role: "Set up by deploykit" },
             ]}
           />

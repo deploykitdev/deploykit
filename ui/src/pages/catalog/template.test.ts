@@ -15,7 +15,7 @@ const template: TemplateSummary = {
   domains: [{ name: "web", service: "plausible", port: 8000 }],
   needs: [{ name: "db", engine: "postgres", version: "16", about: "Accounts and goals" }],
   services: [
-    { name: "plausible", image: "plausible:3.2.2", about: "The dashboard" },
+    { name: "plausible", image: "ghcr.io/plausible/community-edition:v3.2.2", about: "The dashboard" },
     { name: "events", kind: "clickhouse", image: "clickhouse:24.12" },
     { name: "cache", kind: "redis", image: "redis:8" },
     { name: "queue", image: "plausible:3.2.2" },
@@ -25,7 +25,7 @@ const template: TemplateSummary = {
 
 test("lastingServices leaves out services that run once and adds needed databases", () => {
   assert.deepEqual(lastingServices(template), [
-    { name: "plausible", machineNamed: true, standing: "public", role: "Opens in the browser", about: "The dashboard", image: "plausible:3.2.2" },
+    { name: "plausible", machineNamed: true, standing: "public", role: "Opens in the browser", about: "The dashboard", image: "community-edition:v3.2.2" },
     { name: "events", machineNamed: true, standing: "database", role: "ClickHouse", about: undefined, image: "clickhouse:24.12" },
     { name: "cache", machineNamed: true, standing: "internal", role: "Redis", about: undefined, image: "redis:8" },
     { name: "queue", machineNamed: true, standing: "internal", role: "Internal", about: undefined, image: "plausible:3.2.2" },

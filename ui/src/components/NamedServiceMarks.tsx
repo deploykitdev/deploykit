@@ -91,7 +91,7 @@ function ServiceTip({ service: s }: { service: NamedService }) {
         <p className="pl-4 text-muted">{s.role}</p>
         {s.about && <p className="mt-1 pl-4 text-pretty">{s.about}</p>}
       </div>
-      {s.image && <p className="rounded-b-md border-t border-float-line bg-float-footer py-2 pr-3 pl-7 font-mono break-all text-muted">{s.image}</p>}
+      {s.image && <p className="truncate rounded-b-md border-t border-float-line bg-float-footer py-2 pr-3 pl-7 font-mono text-muted">{s.image}</p>}
     </div>
   );
 }

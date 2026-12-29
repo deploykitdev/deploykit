@@ -27,12 +27,14 @@ const standingRoles = {
   database: () => t("Database"),
 };
 
+const withoutRegistryAndOwner = (image: string) => image.slice(image.lastIndexOf("/") + 1);
+
 export function lastingServices(template: TemplateSummary): NamedService[] {
   const lasting = template.services
     .filter((s) => !s.runOnce)
     .map((s): NamedService => {
       const standing = serviceStanding(template, s);
-      return { name: s.name, machineNamed: true, standing, role: s.kind ? kindTitle(s.kind) : standingRoles[standing](), about: s.about, image: s.image };
+      return { name: s.name, machineNamed: true, standing, role: s.kind ? kindTitle(s.kind) : standingRoles[standing](), about: s.about, image: withoutRegistryAndOwner(s.image) };
     });
   const needed = (template.needs ?? []).map((n): NamedService => ({ name: needTitle(n), machineNamed: false, standing: "database", role: t("Set up by deploykit"), about: n.about }));
   return [...lasting, ...needed];
