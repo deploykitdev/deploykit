@@ -15,12 +15,18 @@ type Route struct {
 	Port        int
 }
 
+func (r Route) LeadsNowhere() bool { return r.ContainerID == "" }
+
 func (r Route) validate() error {
 	switch {
 	case !isHostname(r.Host):
 		return fmt.Errorf("route: %q is no hostname", r.Host)
-	case r.AppID.IsZero() || r.ContainerID == "":
-		return fmt.Errorf("route %s: leads to no container", r.Host)
+	case r.AppID.IsZero():
+		return fmt.Errorf("route %s: belongs to no app", r.Host)
+	case r.LeadsNowhere():
+		if r.Port != 0 {
+			return fmt.Errorf("route %s: a port and no container", r.Host)
+		}
 	case r.Port < 1 || r.Port > maxPort:
 		return fmt.Errorf("route %s: %d is no port", r.Host, r.Port)
 	}

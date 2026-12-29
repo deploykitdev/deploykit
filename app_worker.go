@@ -23,6 +23,9 @@ type appWorker struct {
 	recordUnsaved bool
 	waitingSince  time.Time
 	pullFailedAt  time.Time
+
+	seen    *appView
+	leaving map[string]bool
 }
 
 func (w *appWorker) wakeUp() {
@@ -93,6 +96,7 @@ func (w *appWorker) retire(removed *AppSpec) bool {
 	w.r.mu.Lock()
 	defer w.r.mu.Unlock()
 	delete(w.r.workers, w.id)
+	w.r.routes.forget(w.id)
 	return true
 }
 
@@ -130,19 +134,23 @@ func (w *appWorker) remove(ctx context.Context, spec *AppSpec) (*AppState, time.
 		return nil, 0, err
 	}
 	w.r.report(&AppState{AppID: spec.AppID, DeploymentID: spec.DeploymentID, Phase: AppRemoving})
+	w.claimNoContainer()
 	if err := w.stopAll(ctx, spec, found); err != nil {
 		return nil, 0, err
 	}
 	if err := w.deleteAll(ctx, found); err != nil {
 		return nil, 0, err
 	}
-	if err := w.r.engine.DeleteNetworkAndFiles(ctx, spec.AppID); err != nil {
-		return nil, 0, fmt.Errorf("delete network and files: %w", err)
-	}
 	if spec.DeleteVolumes {
 		if err := w.r.engine.DeleteVolumes(ctx, spec.AppID); err != nil {
 			return nil, 0, fmt.Errorf("delete volumes: %w", err)
 		}
+	}
+	if err := w.leaveNetwork(ctx); err != nil {
+		return nil, 0, err
+	}
+	if err := w.r.engine.DeleteNetworkAndFiles(ctx, spec.AppID); err != nil {
+		return nil, 0, fmt.Errorf("delete network and files: %w", err)
 	}
 	w.record = &AppRecord{}
 	w.clearClocks()
@@ -165,6 +173,7 @@ func (w *appWorker) stop(ctx context.Context, spec *AppSpec) (*AppState, time.Du
 		w.record.Live, w.record.Problem, w.record.Late = DeploymentID{}, nil, nil
 		w.saveRecordNowOrLater()
 	}
+	w.claimNoContainer(spec.Domains, w.record.GoodDomains)
 	if err := w.stopAll(ctx, spec, found); err != nil {
 		return nil, 0, err
 	}
@@ -173,6 +182,7 @@ func (w *appWorker) stop(ctx context.Context, spec *AppSpec) (*AppState, time.Du
 
 func (w *appWorker) keepRunning(ctx context.Context, spec *AppSpec) (*AppState, time.Duration, error) {
 	if err := w.loadRecord(); err != nil {
+		w.claimRoutesWithoutRecord(ctx, spec)
 		return nil, 0, err
 	}
 	v, err := w.look(ctx, spec)
@@ -240,7 +250,9 @@ func (w *appWorker) look(ctx context.Context, spec *AppSpec) (*appView, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newAppView(spec, found, w.record, w.r.MinUptime), nil
+	v := newAppView(spec, found, w.record, w.r.MinUptime)
+	w.claimRoutes(v, w.record)
+	return v, nil
 }
 
 func (w *appWorker) restartClock() {
@@ -316,12 +328,13 @@ func (w *appWorker) stopContainer(ctx context.Context, c *Container) error {
 }
 
 func (w *appWorker) stopAll(ctx context.Context, spec *AppSpec, containers []*Container) error {
+	up := slices.DeleteFunc(slices.Clone(containers), func(c *Container) bool { return !c.Status.Up() })
+	if err := w.leaveRoutes(ctx, up); err != nil {
+		return err
+	}
 	byDepth := map[int][]*Container{}
 	deepest := 0
-	for _, c := range containers {
-		if !c.Status.Up() {
-			continue
-		}
+	for _, c := range up {
 		depth := spec.dependencyDepth(c.Name)
 		byDepth[depth] = append(byDepth[depth], c)
 		deepest = max(deepest, depth)

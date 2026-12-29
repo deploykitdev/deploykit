@@ -725,6 +725,18 @@ func (t *Template) Publish(domains []AppDomain, ports []AppPort, on netip.Addr) 
 	return facts, published
 }
 
+func (t *Template) DomainsThroughProxy(domains []AppDomain) []DomainSpec {
+	var specs []DomainSpec
+	for _, x := range t.Domains {
+		for _, d := range domains {
+			if d.Name == x.Name && d.ThroughProxy() {
+				specs = append(specs, DomainSpec{Host: d.Host, Container: x.Container, Port: x.Port})
+			}
+		}
+	}
+	return specs
+}
+
 func (t *Template) NewValues(facts, answers, keptSecrets map[string]string) (values, secrets map[string]string) {
 	values, secrets = map[string]string{}, map[string]string{}
 	for _, x := range t.Variables {

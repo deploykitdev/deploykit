@@ -433,6 +433,12 @@ func (f *proxyFixture) mustFind() *deploykit.ProxyContainer {
 	return found
 }
 
+func (f *proxyFixture) address() string {
+	return netip.AddrPortFrom(f.host, uint16(f.proxy.HTTPPort)).String()
+}
+
+func dockerSucceeds(args ...string) bool { return exec.Command("docker", args...).Run() == nil }
+
 var oneConnectionPerRequest = &http.Client{Timeout: time.Minute, Transport: &http.Transport{DisableKeepAlives: true}}
 
 func (f *proxyFixture) get(host string) (answer string, status int, err error) {

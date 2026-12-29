@@ -248,6 +248,7 @@ type AppSpec struct {
 	Containers []TemplateContainer `json:"containers,omitempty"`
 	Files      []TemplateFile      `json:"files,omitempty"`
 	Ports      []PortSpec          `json:"ports,omitempty"`
+	Domains    []DomainSpec        `json:"domains,omitempty"`
 }
 
 func (a *AppSpec) UnmarshalJSON(b []byte) error {
@@ -335,7 +336,7 @@ func (a *AppSpec) Validate() error {
 			return fmt.Errorf("app spec: %s: unknown protocol %q", p.Container, p.Protocol)
 		}
 	}
-	return nil
+	return a.validateDomains()
 }
 
 func (a *AppSpec) Container(name string) *TemplateContainer {

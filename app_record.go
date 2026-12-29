@@ -28,6 +28,7 @@ type AppRecord struct {
 
 	Good        map[string]string
 	GoodVolumes []string
+	GoodDomains []DomainSpec
 
 	Begun []string
 	Done  []string
@@ -63,7 +64,7 @@ func (r *AppRecord) stageOf(id DeploymentID) deploymentStage {
 }
 
 func newLiveRecord(spec *AppSpec) *AppRecord {
-	record := &AppRecord{Live: spec.DeploymentID, Good: map[string]string{}}
+	record := &AppRecord{Live: spec.DeploymentID, Good: map[string]string{}, GoodDomains: spec.Domains}
 	for i := range spec.Containers {
 		c := &spec.Containers[i]
 		if c.RunOnce {

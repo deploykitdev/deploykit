@@ -29,6 +29,7 @@ type simServer struct {
 	diskFull      bool
 	faultsAreOver bool
 	record        []byte
+	proxy         simProxy
 	specs         map[deploykit.AppID][]byte
 	changed       func(deploykit.AppID)
 
@@ -55,6 +56,7 @@ func newSimServer(s scenario, program func(*deploykit.TemplateContainer) simProg
 		specs: map[deploykit.AppID][]byte{},
 		made:  map[string]int{}, calls: map[string]int{}, images: map[string]bool{},
 		rules: newSimRules(),
+		proxy: simProxy{leftAt: map[string]time.Time{}},
 	}
 }
 
@@ -297,6 +299,7 @@ func (a *simAgent) StopContainer(ctx context.Context, c *deploykit.Container, ti
 	s.mu.Unlock()
 	return a.call(ctx, "stop "+c.ID, max(timeout, 2*time.Millisecond), func() error {
 		if x := s.findLocked(c.ID); x != nil && x.Status.Up() {
+			s.rules.onStop(s, x)
 			if wanted == deploykit.WantStopped {
 				s.rules.onCutShort(x)
 			}

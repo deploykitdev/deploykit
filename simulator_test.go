@@ -109,6 +109,7 @@ type simulation struct {
 	server     *simServer
 	agent      *simAgent
 	reconciler *deploykit.Reconciler
+	proxy      *deploykit.ProxyKeeper
 	unwatch    context.CancelFunc
 	app        *deploykit.AppSpec
 }
@@ -134,6 +135,12 @@ func simulate(t *testing.T, s scenario) *simServer {
 func (sim *simulation) startAgent(t *testing.T) {
 	sim.agent = &simAgent{server: sim.server}
 	sim.reconciler = deploykit.NewReconciler(sim.agent, sim.agent, sim.agent)
+	sim.proxy = deploykit.NewProxyKeeper(sim.agent)
+	sim.reconciler.Proxy = sim.proxy
+	sim.locked(func(s *simServer) { s.proxy.troubledAt = time.Now() })
+	if err := sim.proxy.Open(); err != nil {
+		t.Fatal(err)
+	}
 	if err := sim.reconciler.Open(); err != nil {
 		t.Fatal(err)
 	}
@@ -162,6 +169,7 @@ func (sim *simulation) reconnect(t *testing.T) {
 func (sim *simulation) stopAgent() {
 	sim.unwatch()
 	sim.reconciler.Close()
+	sim.proxy.Close()
 }
 
 func (sim *simulation) locked(do func(*simServer)) {
@@ -191,13 +199,19 @@ func (sim *simulation) happen(t *testing.T, e simEvent) {
 	switch e.kind {
 	case simDeploy:
 		app := newShop()
+		if sim.server.scenario.stateless {
+			app = withoutUploads(app)
+		}
 		if sim.app != nil {
 			app = newVersion(sim.app, e.arg)
 		}
 		sim.locked(func(s *simServer) { s.rules.names[app.DeploymentID] = e.arg })
 		sim.want(t, app, deploykit.WantRunning)
 	case simStop, simStart:
-		sim.locked(func(s *simServer) { s.rules.onPersonStartsOrStops() })
+		sim.locked(func(s *simServer) {
+			s.proxy.troubledAt = time.Now()
+			s.rules.onPersonStartsOrStops()
+		})
 		sim.want(t, sim.app, map[simEventKind]deploykit.AppWant{simStop: deploykit.WantStopped, simStart: deploykit.WantRunning}[e.kind])
 	case simAgentCrash:
 		sim.crashAgent()
@@ -218,6 +232,7 @@ func (sim *simulation) happen(t *testing.T, e simEvent) {
 		sim.locked(func(s *simServer) {
 			for _, c := range s.upLocked() {
 				if c.Name == e.arg {
+					s.proxy.troubledAt = time.Now()
 					s.haltLocked(c, 137)
 				}
 			}
@@ -240,7 +255,7 @@ func (sim *simulation) reboot(t *testing.T, away time.Duration) {
 	var wereUp []*simContainer
 	sim.locked(func(s *simServer) {
 		wereUp = s.upLocked()
-		s.dockerAway = true
+		s.dockerAway, s.proxy.up = true, false
 		for _, c := range wereUp {
 			s.rules.onCutShort(c)
 			s.haltLocked(c, 137)
@@ -250,6 +265,9 @@ func (sim *simulation) reboot(t *testing.T, away time.Duration) {
 	time.Sleep(away)
 	sim.locked(func(s *simServer) {
 		s.dockerAway = false
+		if s.proxy.exists() {
+			s.proxy.up, s.proxy.started = true, time.Now()
+		}
 		for _, c := range wereUp {
 			if !c.spec.RunOnce {
 				s.startLocked(c)

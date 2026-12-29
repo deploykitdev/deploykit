@@ -101,6 +101,7 @@ func (w *appWorker) rolloutState(v *appView, phase AppPhase, problem *AppProblem
 }
 
 func (w *appWorker) deleteOld(ctx context.Context, v *appView) (*AppState, time.Duration, error) {
+	w.r.report(v.state(AppRunning, nil))
 	if err := w.stopAll(ctx, v.spec, v.notInSpec); err != nil {
 		return nil, 0, err
 	}
@@ -172,10 +173,11 @@ func (w *appWorker) start(ctx context.Context, v *appView, x *TemplateContainer)
 		}
 	}
 	if !v.spec.canOverlap(x) {
-		for _, old := range v.notInSpec {
-			if !v.mustStopBefore(old, x) {
-				continue
-			}
+		inTheWay := slices.DeleteFunc(slices.Clone(v.notInSpec), func(old *Container) bool { return !v.mustStopBefore(old, x) })
+		if err := w.leaveRoutes(ctx, inTheWay); err != nil {
+			return nil, err
+		}
+		for _, old := range inTheWay {
 			if err := w.stopContainer(ctx, old); err != nil {
 				return nil, err
 			}

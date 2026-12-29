@@ -116,6 +116,13 @@ func run(
 		defer engine.Close()
 		apps := deploykit.NewReconciler(engine, linux.NewAppRecordStore(filepath.Join(kept, "records")), linux.NewAppSpecStore(paths.AppSpecs))
 		apps.Logger = logger
+		proxy := deploykit.NewProxyKeeper(docker.NewProxy(engine))
+		proxy.Logger = logger
+		if err := proxy.Open(); err != nil {
+			return err
+		}
+		defer proxy.Close()
+		apps.Proxy = proxy
 		if err := apps.Open(); err != nil {
 			return err
 		}

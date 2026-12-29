@@ -174,7 +174,7 @@ func newDeploymentPlan(template *Template, domains []AppDomain, ports []AppPort,
 	values, secrets := template.NewValues(facts, answers, keptSecrets)
 
 	spec := NewAppSpec(AppID{}, DeploymentID{}, template.Render(values), facts)
-	spec.Ports = published
+	spec.Ports, spec.Domains = published, template.DomainsThroughProxy(domains)
 	return &DeploymentPlan{Template: template, Answers: answers, Secrets: secrets, Needs: needs, Spec: spec}
 }
 

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/deploykitdev/deploykit"
 )
@@ -23,6 +24,10 @@ const (
 	ruleStoppedRunsNothing      simRule = "a stopped app runs nothing"
 	ruleReportMatchesContainers simRule = "the report matches the containers"
 	ruleSettles                 simRule = "the engine settles"
+	ruleLeavesRoutesFirst       simRule = "a container leaves the routes before it is stopped"
+	ruleFinishesRequests        simRule = "a replaced container gets time to finish its requests"
+	ruleRouteLeadsToAnswer      simRule = "a route never leaves the last good version for one that doesn't work"
+	ruleRouteEndsRight          simRule = "the route ends up where it belongs"
 )
 
 type simException string
@@ -34,9 +39,15 @@ const (
 	exceptLateLeftRunning     simException = "a slow version on a volume it took over is left running"
 	exceptFailureNotOnRecord  simException = "a failure that could not be saved is forgotten in a crash"
 	exceptBadLeftWithoutAGood simException = "a bad version with nothing to go back to is left running"
+	exceptProxyCannotConfirm  simException = "a proxy in trouble keeps no container from being stopped"
 )
 
-const looksUntilKnown = 2
+const (
+	looksUntilKnown = 2
+
+	proxyInTroubleFor = 75 * time.Second
+	drainTime         = 10 * time.Second
+)
 
 type brokenRule struct {
 	rule   simRule
@@ -167,6 +178,63 @@ func (r *simRules) onDelete(s *simServer, c *simContainer) {
 	}
 }
 
+func (r *simRules) onStop(s *simServer, c *simContainer) {
+	if c.Name != "web" {
+		return
+	}
+	rule, wrong := ruleLeavesRoutesFirst, s.proxy.up && s.proxy.leadsTo(c.ID)
+	if left, seen := s.proxy.leftAt[c.ID]; !wrong && seen && s.routeAnswersLocked() && time.Since(left) < drainTime {
+		rule, wrong = ruleFinishesRequests, true
+	}
+	switch {
+	case !wrong:
+	case time.Since(s.proxy.troubledAt) < proxyInTroubleFor:
+		r.excepted[exceptProxyCannotConfirm] = true
+	default:
+		r.breaks(s, rule, "%s is stopped", c)
+	}
+}
+
+func (s *simServer) routeAnswersLocked() bool {
+	return slices.ContainsFunc(s.upLocked(), func(c *simContainer) bool { return c.Status == deploykit.ContainerHealthy && s.proxy.leadsTo(c.ID) })
+}
+
+func (r *simRules) onRoute(s *simServer) {
+	hasToStopFirst := !s.scenario.stateless
+	if hasToStopFirst || s.routeAnswersLocked() || r.want != deploykit.WantRunning || time.Since(s.proxy.troubledAt) < proxyInTroubleFor {
+		return
+	}
+	record := saved(s)
+	for _, c := range s.upLocked() {
+		if c.Name == "web" && isGood(record, c) && c.Status == deploykit.ContainerHealthy && time.Since(c.StartedAt) > proxyInTroubleFor {
+			r.breaks(s, ruleRouteLeadsToAnswer, "%s answers, and the route leads to %q", c, s.proxy.routes[0].ContainerID)
+		}
+	}
+}
+
+func (r *simRules) checkRoute(s *simServer) {
+	record := saved(s)
+	const nothing, up, healthy, wentBackTo = 0, 1, 2, 3
+	want, best := "", nothing
+	for _, c := range s.upLocked() {
+		fitness := up
+		switch {
+		case c.Name != "web":
+			continue
+		case record.Problem != nil && isGood(record, c):
+			fitness = wentBackTo
+		case c.Status == deploykit.ContainerHealthy:
+			fitness = healthy
+		}
+		if fitness >= best {
+			want, best = c.ID, fitness
+		}
+	}
+	if !s.proxy.up || len(s.proxy.routes) != 1 || s.proxy.routes[0].Host != shopHost || s.proxy.routes[0].ContainerID != want {
+		r.breaks(s, ruleRouteEndsRight, "up=%t %v, want %q", s.proxy.up, s.proxy.routes, want)
+	}
+}
+
 func (r *simRules) onDeleteVolumes(s *simServer) {
 	r.breaks(s, ruleVolumesKept, "nobody asked")
 }
@@ -194,6 +262,7 @@ func (r *simRules) atEnd(s *simServer, app *deploykit.AppSpec, state *deploykit.
 	if changesInQuietHour > 0 {
 		r.breaks(s, ruleSettles, "%d changes in a quiet hour", changesInQuietHour)
 	}
+	r.checkRoute(s)
 	if app.Want == deploykit.WantStopped {
 		if up := s.upLocked(); len(up) > 0 || state.Phase != deploykit.AppStopped {
 			r.breaks(s, ruleStoppedRunsNothing, "%s, up: %v", state.Phase, up)

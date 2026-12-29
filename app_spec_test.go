@@ -149,7 +149,7 @@ func TestReconciler_SavesSpecs(t *testing.T) {
 			e.recover()
 			time.Sleep(time.Hour)
 			if next.Want == deploykit.WantRemoved {
-				e.mustHaveLogged(t, "delete network", "delete volumes")
+				e.mustHaveLogged(t, "delete volumes", "delete network")
 				return
 			}
 			e.mustRun(t, "db postgres:17", "web shop:1", "worker shop:1")

@@ -256,7 +256,7 @@ func (e *fakeEngine) StartContainer(_ context.Context, c *deploykit.Container) e
 		return err
 	}
 	for _, other := range e.containers {
-		if other != x && other.AppID == x.AppID && other.Name == x.Name && other.Status.Up() && len(x.spec.Mounts) > 0 {
+		if other != x && other.AppID == x.AppID && other.Name == x.Name && other.Status.Up() && len(x.Volumes) > 0 {
 			panic("two containers of " + x.Name + " run on one volume")
 		}
 		if other != x && other.Status.Up() && slices.ContainsFunc(other.Ports, func(p deploykit.PortSpec) bool {
@@ -353,6 +353,46 @@ func (e *fakeEngine) become(name string, status deploykit.ContainerStatus) {
 	changed := e.changed
 	e.mu.Unlock()
 	changed(id)
+}
+
+func (e *fakeEngine) becomeOf(name, image string, status deploykit.ContainerStatus) {
+	e.mu.Lock()
+	var id deploykit.AppID
+	for _, c := range e.containers {
+		if c.Name == name && c.spec.Image == image {
+			c.Status, id = status, c.AppID
+		}
+	}
+	changed := e.changed
+	e.mu.Unlock()
+	changed(id)
+}
+
+func (e *fakeEngine) isUp(name, image string) bool {
+	synctest.Wait()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.ContainsFunc(e.containers, func(c *fakeContainer) bool {
+		return c.Name == name && c.spec.Image == image && c.Status.Up()
+	})
+}
+
+func (e *fakeEngine) breakSpec(id deploykit.AppID) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.specs[id] = []byte("{")
+}
+
+func (e *fakeEngine) breakRecord(id deploykit.AppID) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.records[id] = []byte("{")
+}
+
+func (e *fakeEngine) forgetSpecs() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	clear(e.specs)
 }
 
 func (e *fakeEngine) restartOnce(name string) {

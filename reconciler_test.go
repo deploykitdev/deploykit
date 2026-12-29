@@ -77,11 +77,12 @@ func TestReconciler(t *testing.T) {
 			mustReachPhase(t, r, app.AppID, deploykit.DeploymentID{}, deploykit.AppRemoved)
 			want := []string{
 				"stop db", "stop web", "stop worker",
-				"delete db", "delete migrate", "delete web", "delete worker", "delete network",
+				"delete db", "delete migrate", "delete web", "delete worker",
 			}
 			if deleteVolumes {
 				want = append(want, "delete volumes")
 			}
+			want = append(want, "delete network")
 			e.mustHaveLogged(t, want...)
 		})
 	}
@@ -169,8 +170,9 @@ func runInterruptedAt(t *testing.T, step int, by interruption, versions, want []
 			e.behave("web", "shop:bad1", deploykit.ContainerRestarting)
 			e.behave("web", "shop:bad2", deploykit.ContainerRestarting)
 			e.behave("worker", "shop:badworker", deploykit.ContainerRestarting)
-			r := mustOpenReconciler(t, e)
-			defer func() { r.Close() }()
+			p := &fakeProxy{e: e}
+			r, closeBoth := mustOpenWithProxy(t, e, p)
+			defer func() { closeBoth() }()
 
 			app := newShop()
 			e.goDownAfter(step)
@@ -183,14 +185,15 @@ func runInterruptedAt(t *testing.T, step int, by interruption, versions, want []
 				if e.isDown() {
 					interrupted = true
 					if by != dockerAway {
-						r.Close()
+						closeBoth()
 					}
 					if by == machineReboot {
 						e.stopEverything()
+						p.restart()
 					}
 					e.recover()
 					if by != dockerAway {
-						r = mustOpenReconciler(t, e)
+						r, closeBoth = mustOpenWithProxy(t, e, p)
 					}
 					time.Sleep(20 * time.Minute)
 				}
@@ -202,6 +205,7 @@ func runInterruptedAt(t *testing.T, step int, by interruption, versions, want []
 				return
 			}
 			e.mustRun(t, want...)
+			p.mustLead(t, shopHost, want[1])
 		})
 	})
 	return interrupted
@@ -227,6 +231,8 @@ func mustOpenReconciler(tb testing.TB, e *fakeEngine) *deploykit.Reconciler {
 	}
 	return r
 }
+
+const shopHost = "shop.test"
 
 func newShop() *deploykit.AppSpec {
 	return &deploykit.AppSpec{
@@ -257,7 +263,8 @@ func newShop() *deploykit.AppSpec {
 				HealthCheck: &deploykit.TemplateHealthCheck{Test: []string{"CMD", "true"}},
 			},
 		},
-		Files: []deploykit.TemplateFile{{Path: "files/shop.conf", Content: []byte("open")}},
+		Files:   []deploykit.TemplateFile{{Path: "files/shop.conf", Content: []byte("open")}},
+		Domains: []deploykit.DomainSpec{{Host: shopHost, Container: "web", Port: 3000}},
 	}
 }
 
@@ -326,4 +333,12 @@ func lastState(tb testing.TB, r *deploykit.Reconciler, id deploykit.AppID) *depl
 		return errSeen
 	})
 	return last
+}
+
+func withoutUploads(app *deploykit.AppSpec) *deploykit.AppSpec {
+	next := *app
+	next.Containers = slices.Clone(app.Containers)
+	web := next.Container("web")
+	web.Mounts = slices.DeleteFunc(slices.Clone(web.Mounts), func(m deploykit.TemplateMount) bool { return m.Volume != "" })
+	return &next
 }

@@ -18,6 +18,11 @@ type Reconciler struct {
 	PollInterval   time.Duration
 	ResyncInterval time.Duration
 
+	Proxy         AppProxy
+	LeaveTimeout  time.Duration
+	DrainTime     time.Duration
+	HoldRoutesFor time.Duration
+
 	Logger *slog.Logger
 
 	engine  ContainerEngine
@@ -27,6 +32,7 @@ type Reconciler struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	tasks  sync.WaitGroup
+	routes *routeTable
 
 	applying sync.Mutex
 	mu       sync.Mutex
@@ -50,6 +56,9 @@ func NewReconciler(engine ContainerEngine, records AppRecordStore, specs AppSpec
 		MinUptime:      10 * time.Second,
 		PollInterval:   time.Second,
 		ResyncInterval: time.Minute,
+		LeaveTimeout:   10 * time.Second,
+		DrainTime:      10 * time.Second,
+		HoldRoutesFor:  time.Minute,
 		Logger:         slog.New(slog.DiscardHandler),
 		engine:         engine,
 		records:        records,
@@ -65,6 +74,9 @@ func (r *Reconciler) Open() error {
 		return errors.New("reconciler: already opened")
 	}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
+	if r.Proxy != nil {
+		r.routes = newRouteTable(r.Proxy, r.HoldRoutesFor, r.Logger)
+	}
 	r.tasks.Go(r.watchEngine)
 	r.resumeApps()
 	return nil
@@ -75,6 +87,7 @@ func (r *Reconciler) resumeApps() {
 	if err != nil {
 		r.Logger.Error("saved apps not listed", "err", err)
 	}
+	r.routes.await(ids...)
 	for _, id := range ids {
 		app, err := r.specs.LoadAppSpec(id)
 		if err == nil {
@@ -97,6 +110,7 @@ func (r *Reconciler) Close() error {
 	r.cancel()
 	r.mu.Unlock()
 	r.tasks.Wait()
+	r.routes.close()
 	return nil
 }
 
@@ -132,6 +146,9 @@ func (r *Reconciler) Apply(_ context.Context, spec *ServerSpec) error {
 	}
 	r.applying.Lock()
 	defer r.applying.Unlock()
+	for _, app := range spec.Apps {
+		r.routes.await(app.AppID)
+	}
 	errs := make([]error, len(spec.Apps))
 	for i, app := range spec.Apps {
 		errs[i] = r.saveAndKeep(app)

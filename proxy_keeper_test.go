@@ -188,7 +188,7 @@ func TestProxyKeeper_ApplyRoutes(t *testing.T) {
 		"NoHost":      with(func(r *deploykit.Route) { r.Host = "" }),
 		"HostPattern": with(func(r *deploykit.Route) { r.Host = "*.test" }),
 		"NoApp":       with(func(r *deploykit.Route) { r.AppID = deploykit.AppID{} }),
-		"NoContainer": with(func(r *deploykit.Route) { r.ContainerID = "" }),
+		"PortOfNone":  with(func(r *deploykit.Route) { r.ContainerID = "" }),
 		"NoPort":      with(func(r *deploykit.Route) { r.Port = 0 }),
 		"HighPort":    with(func(r *deploykit.Route) { r.Port = 65536 }),
 		"HostTwice":   {good, proxyRoute("b.test", 2), proxyRoute("a.test", 2)},
@@ -208,6 +208,8 @@ type proxyFixture struct {
 	made    int
 	errs    map[string]error
 	pulling chan struct{}
+	loading chan struct{}
+	joining chan struct{}
 	did     []string
 }
 
@@ -302,6 +304,12 @@ func (f *proxyFixture) DeleteProxyButItsCertificates(context.Context) error {
 
 func (f *proxyFixture) JoinAppNetwork(_ context.Context, id deploykit.AppID) error {
 	f.mu.Lock()
+	joining := f.joining
+	f.mu.Unlock()
+	if joining != nil {
+		<-joining
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.proxy.AppNetworks = append(f.proxy.AppNetworks, id)
 	return f.do("join", id[0])
@@ -315,6 +323,12 @@ func (f *proxyFixture) LeaveAppNetwork(_ context.Context, id deploykit.AppID) er
 }
 
 func (f *proxyFixture) LoadRoutes(_ context.Context, routes []deploykit.Route) error {
+	f.mu.Lock()
+	loading := f.loading
+	f.mu.Unlock()
+	if loading != nil {
+		<-loading
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.do("load", hostsOf(routes))

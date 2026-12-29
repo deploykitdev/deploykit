@@ -12,9 +12,10 @@ import (
 )
 
 type scenario struct {
-	seed   uint64
-	events []simEvent
-	faults map[string]simFault
+	seed      uint64
+	stateless bool
+	events    []simEvent
+	faults    map[string]simFault
 }
 
 type simEvent struct {
@@ -85,6 +86,11 @@ func randomScenario(seed uint64) scenario {
 	for range rnd.IntN(4) {
 		s.faults[randomCall(rnd)] = []simFault{simCallFails, simAnswerLost}[rnd.IntN(2)]
 	}
+	s.stateless = rnd.IntN(2) == 0
+	if rnd.IntN(3) == 0 {
+		call := []string{"create the proxy", "start the proxy", "join the app's network", "load routes", "load routes", "load routes"}[rnd.IntN(6)]
+		s.faults[simCall(call, 1+rnd.IntN(5))] = []simFault{simCallFails, simAnswerLost}[rnd.IntN(2)]
+	}
 	return s
 }
 
@@ -104,7 +110,7 @@ func simCall(action string, nth int) string { return fmt.Sprintf("%s #%d", actio
 
 func (s scenario) String() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "scenario{seed: %d, events: []simEvent{\n", s.seed)
+	fmt.Fprintf(&b, "scenario{seed: %d, stateless: %t, events: []simEvent{\n", s.seed, s.stateless)
 	for _, e := range s.events {
 		fmt.Fprintf(&b, "\t{%d * time.Millisecond, %q, %q, %d * time.Millisecond},\n", e.at.Milliseconds(), e.kind, e.arg, e.last.Milliseconds())
 	}

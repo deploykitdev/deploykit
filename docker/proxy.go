@@ -463,5 +463,8 @@ func newCaddyConfig(routes []deploykit.Route) *caddyConfig {
 // On a network of its own making Docker answers to the first 12 characters of a container's ID. Its full name can be
 // longer than the 63 characters DNS allows a label.
 func dialAddress(r deploykit.Route) string {
+	if r.LeadsNowhere() {
+		return ""
+	}
 	return net.JoinHostPort(r.ContainerID[:min(shortIDLen, len(r.ContainerID))], strconv.Itoa(r.Port))
 }
