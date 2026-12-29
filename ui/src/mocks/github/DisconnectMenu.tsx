@@ -8,7 +8,19 @@ import { useToast } from "../../components/Toast";
 import { usePaths } from "../routes";
 import { gitHubPaths } from "./paths";
 
-export function DisconnectMenu({ account, installed, apps = 0, asking: startsAsking = false }: { account: string; installed: boolean; apps?: number; asking?: boolean }) {
+export function DisconnectMenu({
+  account,
+  installed,
+  apps = 0,
+  inRow = false,
+  asking: startsAsking = false,
+}: {
+  account: string;
+  installed: boolean;
+  apps?: number;
+  inRow?: boolean;
+  asking?: boolean;
+}) {
   const { settings } = usePaths();
   const navigate = useNavigate();
   const toast = useToast();
@@ -16,7 +28,7 @@ export function DisconnectMenu({ account, installed, apps = 0, asking: startsAsk
   return (
     <>
       <Menu>
-        <MenuTrigger render={<IconButton icon={MoreIcon} label={`Actions for ${account}`} variant="secondary" />} />
+        <MenuTrigger render={<IconButton icon={MoreIcon} label={`Actions for ${account}`} {...(inRow ? { size: "sm" } : { variant: "secondary" })} />} />
         <MenuPopup align="end">
           <MenuItem destructive onClick={() => setAsking(true)}>
             Disconnect
