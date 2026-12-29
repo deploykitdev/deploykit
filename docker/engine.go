@@ -337,7 +337,7 @@ func (e *Engine) CreateContainer(ctx context.Context, app *deploykit.AppSpec, na
 		return nil, fmt.Errorf("the app has no container %s", name)
 	}
 	labels := map[string]string{labelApp: app.AppID.String()}
-	if err := e.createNetwork(ctx, app.AppID); err != nil {
+	if err := e.createAppNetwork(ctx, app.AppID); err != nil {
 		return nil, err
 	}
 	for _, m := range c.Mounts {
@@ -396,8 +396,12 @@ func networkName(id deploykit.AppID) string { return id.String() }
 
 func volumeName(id deploykit.AppID, name string) string { return id.String() + "-" + name }
 
-func (e *Engine) createNetwork(ctx context.Context, id deploykit.AppID) error {
-	_, err := e.docker.NetworkInspect(ctx, networkName(id), client.NetworkInspectOptions{})
+func (e *Engine) createAppNetwork(ctx context.Context, id deploykit.AppID) error {
+	return e.createNetwork(ctx, networkName(id), client.NetworkCreateOptions{Labels: map[string]string{labelApp: id.String()}})
+}
+
+func (e *Engine) createNetwork(ctx context.Context, name string, options client.NetworkCreateOptions) error {
+	_, err := e.docker.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
 	if err == nil || !errdefs.IsNotFound(err) {
 		return refusal(err)
 	}
@@ -407,17 +411,17 @@ func (e *Engine) createNetwork(ctx context.Context, id deploykit.AppID) error {
 	if err != nil {
 		return refusal(err)
 	}
-	options := client.NetworkCreateOptions{Driver: "bridge", Labels: map[string]string{labelApp: id.String()}}
+	options.Driver = "bridge"
 	if versions.GreaterThanOrEqualTo(now.APIVersion, picksNetworkOfSizeSince) {
 		small := options
 		small.IPAM = &network.IPAM{Config: []network.IPAMConfig{{Subnet: anyNetworkFor253Containers}}}
-		_, err := e.docker.NetworkCreate(ctx, networkName(id), small)
+		_, err := e.docker.NetworkCreate(ctx, name, small)
 		smallerPoolsOrFull := errdefs.IsInvalidArgument(err)
 		if !smallerPoolsOrFull {
 			return refusal(err)
 		}
 	}
-	_, err = e.docker.NetworkCreate(ctx, networkName(id), options)
+	_, err = e.docker.NetworkCreate(ctx, name, options)
 	return refusal(err)
 }
 
@@ -546,7 +550,7 @@ func (e *Engine) reconnect(ctx context.Context, c *deploykit.Container) error {
 	if _, err := e.inspect(ctx, c.ID); err != nil {
 		return err
 	}
-	if err := e.createNetwork(ctx, c.AppID); err != nil {
+	if err := e.createAppNetwork(ctx, c.AppID); err != nil {
 		return err
 	}
 	name := networkName(c.AppID)

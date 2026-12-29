@@ -62,7 +62,7 @@ func tryLock(path string) (release func(), err error) {
 	return func() { f.Close() }, nil
 }
 
-func holdPort(tb testing.TB) int {
+func HoldPort(tb testing.TB) int {
 	tb.Helper()
 	for _, i := range rand.Perm(testPorts) {
 		address := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(firstTestPort+i))

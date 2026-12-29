@@ -34,6 +34,10 @@ jobs:
         run: |
           go test -c -o wireguard.test ./wireguard
           sudo ./wireguard.test
+      - name: go test -run TestProxy_TellsTheAppWhoAsks ./docker (as root, with a client outside the computer)
+        run: |
+          go test -c -o docker.test ./docker
+          sudo CI=true ./docker.test -test.v -test.run '^TestProxy_TellsTheAppWhoAsks$'
       - name: go test -run TestSimulator (more scenarios than with -race)
         run: go test -run '^TestSimulator$' -scenarios 5000 .
       - name: go test ./ximage (memory test, left out with -race)
