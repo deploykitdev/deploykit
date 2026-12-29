@@ -9,6 +9,7 @@ import { DevBuildBanner } from "./DevBuildBanner";
 import { devicePath } from "./pages/afterLogIn";
 import { LogIn } from "./pages/LogIn";
 import { ActivityIcon, TerminalIcon } from "./components/icons";
+import { gitHubPaths } from "./mocks/github/paths";
 import { mockPages, mockSettings, type MockPage } from "./mocks/paths";
 import { loadWhenIdle, page } from "./page";
 import { accountPath } from "./pages/account/sections";
@@ -85,6 +86,9 @@ const routes: RouteObject[] = [
               { index: true, lazy: page(() => import("./pages/settings/General"), (m) => <m.General />) },
               { path: "members", lazy: page(() => import("./pages/settings/Members"), (m) => <m.Members />) },
               { path: "connections", lazy: page(() => import("./pages/settings/Connections"), (m) => <m.Connections />) },
+              { path: gitHubPaths.hosts, lazy: page(() => import("./mocks"), (m) => <m.MockedGitHosts />) },
+              { path: gitHubPaths.connection, lazy: page(() => import("./mocks"), (m) => <m.MockedGitHubConnection />) },
+              { path: gitHubPaths.connect, lazy: page(() => import("./mocks"), (m) => <m.MockedConnectGitHub />) },
               ...mockSettingsRoutes,
             ],
           },

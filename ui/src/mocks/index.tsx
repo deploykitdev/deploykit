@@ -4,6 +4,10 @@ import { Mocked } from "../components/Mocked";
 import { ShellView } from "../pages/Shell";
 import { NewAppPage } from "./catalog/New";
 import { people } from "./catalog/data";
+import { ConnectGitHubPage } from "./github/Connect";
+import { GitHubConnectionPage } from "./github/Connection";
+import { GitHostsPage } from "./github/GitHosts";
+import { gitHubScreens } from "./github/screens";
 import { AppLarge } from "./manage/AppLarge";
 import { AppStack } from "./manage/AppStack";
 import { AppUpdate } from "./manage/AppUpdate";
@@ -14,6 +18,8 @@ import { Home } from "./team/overview/Home";
 import { largeTeam } from "./team/overview/team";
 import { order as settingsOrder } from "./team/settings/sections";
 import { AccountSettings } from "./account/Account";
+import { useOrganization } from "../pages/organization/OrganizationLayout";
+import { canChangeConnections } from "../pages/organization/roles";
 import { accountOrder, accountPath, type AccountKey } from "../pages/account/sections";
 import { SettingsIndex, SettingsLongPage, SettingsSection, SettingsSectionNav, SettingsSubPage, SettingsTabs } from "./team/settings/variants";
 
@@ -62,6 +68,32 @@ export function MockedSettings({ section }: { section: MockSettings }) {
   );
 }
 
+export function MockedGitHosts() {
+  const { organization } = useOrganization();
+  return (
+    <Mocked>
+      <GitHostsPage admin={canChangeConnections(organization.role)} />
+    </Mocked>
+  );
+}
+
+export function MockedConnectGitHub() {
+  return (
+    <Mocked>
+      <ConnectGitHubPage />
+    </Mocked>
+  );
+}
+
+export function MockedGitHubConnection() {
+  const { organization } = useOrganization();
+  return (
+    <Mocked>
+      <GitHubConnectionPage admin={canChangeConnections(organization.role)} />
+    </Mocked>
+  );
+}
+
 const drawn = (Object.keys(pages) as MockPage[]).filter((name) => !name.endsWith("-not-drawn"));
 
 export function appScreens(): Record<string, { page: ReactNode }> {
@@ -105,6 +137,16 @@ export function appScreens(): Record<string, { page: ReactNode }> {
         page: (
           <ShellView organization={screenOrganization} user={user} current="/settings">
             <Mocked>{page}</Mocked>
+          </ShellView>
+        ),
+      },
+    ]),
+    ...Object.entries(gitHubScreens).map(([name, page]) => [
+      name,
+      {
+        page: (
+          <ShellView organization={screenOrganization} user={user} current="/settings">
+            {page}
           </ShellView>
         ),
       },

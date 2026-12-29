@@ -439,7 +439,7 @@ They use `--float`, the floating border and e2 or e3, so they hold their edge on
 
 Inline in the page for anything that needs a decision; a toast only for news.
 
-- **Alert:** inline, at the top of the region it concerns. A tinted surface with the status colour on the icon and title; the body stays `--fg` so it reads. At most one action, which names where it goes.
+- **Alert:** inline, at the top of the region it concerns. A tinted surface with the status colour on the icon and title; the body stays `--fg` so it reads. At most one action, which names where it goes; below 640 it sits under the text, on its edge.
 - **EmptyState:** an icon tile, a title, one sentence, then the actions. A first-run empty state teaches and offers one primary action, placed after any secondary one. An empty search result offers a way back ("Clear search").
 - **Skeleton:** keeps the layout still while data loads. Show it after 300ms, never for less. Static: no pulse or shimmer.
 - **ConnectionStrip:** when live updates stop, say so where the numbers are, keep the last numbers on screen with their "as of" time, and keep trying. For under a minute, a 36px strip under the card header, 20px sides, a pause icon and text in `--muted`, "Retry now" as a Link; it retries on its own at 1, 2, 5 and 10 seconds, then every 30. After 60 seconds it becomes a warning Alert at the top of the page. The numbers stay visible and stop changing; never blank them or show zeros. It clears itself once a message arrives.

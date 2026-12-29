@@ -33,14 +33,14 @@ export function Alert({
   return (
     <div
       role={status === "error" || status === "warning" ? "alert" : "status"}
-      className={cx("flex items-start gap-3 rounded-lg border px-4 py-3", s.box, className)}
+      className={cx("flex items-start gap-3 rounded-lg border px-4 py-3 max-sm:flex-wrap", s.box, className)}
     >
       <Icon className={cx("mt-0.5 size-4 shrink-0", s.iconClass)} aria-hidden />
       <div className="min-w-0 flex-1 text-ui">
         <p className={cx("font-medium", s.title)}>{title}</p>
         {children && <div className="mt-0.5 text-fg">{children}</div>}
       </div>
-      {action && <div className="flex shrink-0 items-center self-center">{action}</div>}
+      {action && <div className="flex shrink-0 items-center self-center max-sm:w-full max-sm:pl-7">{action}</div>}
     </div>
   );
 }

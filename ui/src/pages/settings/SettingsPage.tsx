@@ -11,10 +11,13 @@ export function SettingsLayout() {
   const { organization } = useOrganization();
   const { pathname } = useLocation();
   const sections = settingsSections();
+  const here = pathname.replace(/\/+$/, "");
+  const paths = settingsOrder.map((key) => settingsPath(organization.id, key));
+  const current = paths.find((path) => path === here) ?? paths.slice(1).find((path) => here.startsWith(`${path}/`)) ?? here;
   return (
     <SectionNavPage
       aria-label={t("Settings")}
-      current={pathname.replace(/\/+$/, "")}
+      current={current}
       sections={settingsOrder.map((key) => ({ label: sections[key].title, to: settingsPath(organization.id, key), icon: sections[key].icon }))}
     >
       <Outlet />

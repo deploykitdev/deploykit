@@ -145,7 +145,7 @@ export function ConnectionsView({
           ) : (
             !admin && (
               <Card>
-                <EmptyState icon={CloudIcon} title={t("No connections yet")}>
+                <EmptyState icon={CloudIcon} title={t("No providers connected yet")}>
                   {t("Owners and admins connect the organization's accounts at providers, so deploykit can create servers in them.")}
                 </EmptyState>
               </Card>
@@ -244,7 +244,7 @@ function ConnectionRow({
 function ProvidersCard({ providers, onConnect }: { providers: Provider[]; onConnect: (provider: Provider) => void }) {
   return (
     <Card>
-      <CardHeader title={t("Add a connection")} />
+      <CardHeader title={t("Connect a provider")} />
       {providers.length > 0 ? (
         <ul>
           {providers.map((p) => {

@@ -32,6 +32,6 @@ export const mockPages = {
 
 export type MockPage = keyof typeof mockPages;
 
-export const mockSettings = ["source", "storage", "notifications"] as const satisfies SettingsKey[];
+export const mockSettings = ["storage", "notifications"] as const satisfies SettingsKey[];
 
 export type MockSettings = (typeof mockSettings)[number];
