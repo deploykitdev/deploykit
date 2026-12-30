@@ -1,11 +1,8 @@
 package main
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"go/types"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -40,8 +37,8 @@ var (
 	mounts = []string{
 		`mux "GET /healthz"`,
 		`mux "/api/"`,
-		`mux "GET " + PublicFilesPath + "/{key...}"`,
-		`mux "GET " + PrivateFilesPath + "/{key...}"`,
+		`mux "GET "+PublicFilesPath+"/{key...}"`,
+		`mux "GET "+PrivateFilesPath+"/{key...}"`,
 		`mux "/storage/"`,
 		`mux "/agent/v1/"`,
 		`mux "/"`,
@@ -87,16 +84,17 @@ func mustRoutes(tb testing.TB) (api, organization []string) {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	fset := token.NewFileSet()
-	understood := map[*ast.SelectorExpr]bool{}
-	read := func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.CallExpr:
-			fn, ok := n.Fun.(*ast.SelectorExpr)
-			if !ok || fn.Sel.Name != "Handle" || len(n.Args) != 2 {
-				return true
-			}
-			mux, pattern := types.ExprString(fn.X), types.ExprString(n.Args[0])
+	registration := regexp.MustCompile(`(\w*)\.Handle(?:Func)?\b(?:\(([^,]+),)?`)
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		source, err := os.ReadFile(name)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		for _, call := range registration.FindAllStringSubmatch(string(source), -1) {
+			mux, pattern := call[1], strings.TrimSpace(call[2])
 			route, _ := strconv.Unquote(pattern)
 			_, path, hasMethod := strings.Cut(route, " ")
 			switch {
@@ -106,25 +104,9 @@ func mustRoutes(tb testing.TB) (api, organization []string) {
 			case mux == "organization" && hasMethod && strings.HasPrefix(path+"/", "/api/organizations/{organization}/"):
 				organization = append(organization, route)
 			default:
-				return true
-			}
-			understood[fn] = true
-		case *ast.SelectorExpr:
-			if (n.Sel.Name == "Handle" || n.Sel.Name == "HandleFunc") && !understood[n] {
-				tb.Errorf("%s: nothing checks who may reach this route: register it on api, or on organization below /api/organizations/{organization}, as Handle(\"METHOD /path\", handler), or name it in mounts", fset.Position(n.Pos()))
+				tb.Errorf("%s: nothing checks who may reach %q: register it on api, or on organization below /api/organizations/{organization}, as Handle(\"METHOD /path\", handler), or name it in mounts", name, call[0])
 			}
 		}
-		return true
-	}
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			tb.Fatal(err)
-		}
-		ast.Inspect(file, read)
 	}
 	if len(api) == 0 || len(organization) == 0 {
 		tb.Fatalf("api=%q organization=%q, want the routes of both", api, organization)

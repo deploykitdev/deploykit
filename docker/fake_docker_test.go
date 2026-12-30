@@ -287,20 +287,21 @@ func TestEngine_FinishesWhatDockerWasAskedFor(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		route  string
+		query  string
 		answer http.HandlerFunc
 		change func(ctx context.Context, engine *fakeDocker) error
 	}{
-		{"Create", "POST /containers/create", answers(http.StatusCreated, container.CreateResponse{ID: "web"}), func(ctx context.Context, engine *fakeDocker) error {
+		{"Create", "POST /containers/create", "name=" + containerName(app.AppID, "web", app.ContainerHash(&app.Containers[0])), answers(http.StatusCreated, container.CreateResponse{ID: "web"}), func(ctx context.Context, engine *fakeDocker) error {
 			_, err := engine.CreateContainer(ctx, app, "web")
 			return err
 		}},
-		{"Start", "POST /containers/web/start", answers(http.StatusNoContent, nil), func(ctx context.Context, engine *fakeDocker) error {
+		{"Start", "POST /containers/web/start", "", answers(http.StatusNoContent, nil), func(ctx context.Context, engine *fakeDocker) error {
 			return engine.StartContainer(ctx, web)
 		}},
-		{"Stop", "POST /containers/web/stop", answers(http.StatusNoContent, nil), func(ctx context.Context, engine *fakeDocker) error {
-			return engine.StopContainer(ctx, web, time.Second)
+		{"StopWithTimeToEnd", "POST /containers/web/stop", "t=30", answers(http.StatusNoContent, nil), func(ctx context.Context, engine *fakeDocker) error {
+			return engine.StopContainer(ctx, web, 30*time.Second)
 		}},
-		{"Delete", "DELETE /containers/web", answers(http.StatusNoContent, nil), func(ctx context.Context, engine *fakeDocker) error {
+		{"DeleteWithAnonymousVolumes", "DELETE /containers/web", "force=1&v=1", answers(http.StatusNoContent, nil), func(ctx context.Context, engine *fakeDocker) error {
 			return engine.DeleteContainer(ctx, web)
 		}},
 	} {
@@ -313,6 +314,9 @@ func TestEngine_FinishesWhatDockerWasAskedFor(t *testing.T) {
 					"GET /networks/{network}":  answers(http.StatusOK, network.Inspect{}),
 					"GET /containers/web/json": answers(http.StatusOK, newContainerOf(app.AppID, "web")),
 					tt.route: func(w http.ResponseWriter, r *http.Request) {
+						if r.URL.RawQuery != tt.query {
+							t.Errorf("query=%q, want %q", r.URL.RawQuery, tt.query)
+						}
 						interrupt()
 						synctest.Wait()
 						tt.answer(w, r)
@@ -421,34 +425,6 @@ func mustJSON(tb testing.TB, v any) string {
 		tb.Fatal(err)
 	}
 	return string(b)
-}
-
-func TestEngine_StopContainer_GivesItTimeToEnd(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		seconds := ""
-		engine := newFakeDocker(t, map[string]http.HandlerFunc{"POST /containers/web/stop": func(w http.ResponseWriter, r *http.Request) {
-			seconds = r.URL.Query().Get("t")
-			w.WriteHeader(http.StatusNoContent)
-		}})
-		if err := engine.StopContainer(t.Context(), &deploykit.Container{ID: "web"}, 30*time.Second); err != nil || seconds != "30" {
-			t.Errorf("err=%v, Docker gives it %q seconds, want 30", err, seconds)
-		}
-	})
-}
-
-func TestEngine_DeleteContainer_DeletesItsAnonymousVolumes(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		volumesToo := ""
-		engine := newFakeDocker(t, map[string]http.HandlerFunc{"DELETE /containers/web": func(w http.ResponseWriter, r *http.Request) {
-			volumesToo = r.URL.Query().Get("v")
-			w.WriteHeader(http.StatusNoContent)
-		}})
-		if err := engine.DeleteContainer(t.Context(), &deploykit.Container{ID: "web"}); err != nil || volumesToo != "1" {
-			t.Errorf("err=%v v=%q, want 1", err, volumesToo)
-		}
-	})
 }
 
 func TestEngine_ReadLogs(t *testing.T) {

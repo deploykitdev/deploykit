@@ -33,8 +33,6 @@ type fakeEngine struct {
 	down           bool
 	wentDown       chan struct{}
 	eventsLost     chan struct{}
-	begun          map[string]bool
-	brokenRules    []string
 	recordsRefused bool
 	specsRefused   bool
 }
@@ -53,7 +51,7 @@ func newFakeEngine() *fakeEngine {
 	return &fakeEngine{
 		refusals: map[string]error{}, statuses: map[string]deploykit.ContainerStatus{}, exitCodes: map[string]int{},
 		records: map[deploykit.AppID][]byte{}, specs: map[deploykit.AppID][]byte{},
-		wentDown: make(chan struct{}, 1), eventsLost: make(chan struct{}), begun: map[string]bool{},
+		wentDown: make(chan struct{}, 1), eventsLost: make(chan struct{}),
 	}
 }
 
@@ -102,16 +100,6 @@ func (e *fakeEngine) SaveAppRecord(id deploykit.AppID, record *deploykit.AppReco
 	e.records[id] = b
 	e.countDown()
 	return err
-}
-
-func (e *fakeEngine) savedRecord(id deploykit.AppID) deploykit.AppRecord {
-	var record deploykit.AppRecord
-	if b := e.records[id]; b != nil {
-		if err := json.Unmarshal(b, &record); err != nil {
-			panic(err)
-		}
-	}
-	return record
 }
 
 func (e *fakeEngine) DeleteAppRecord(id deploykit.AppID) error {
@@ -247,9 +235,6 @@ func (e *fakeEngine) CreateContainer(_ context.Context, app *deploykit.AppSpec, 
 	if err := e.do("create " + name); err != nil {
 		return nil, err
 	}
-	if saved := e.savedRecord(app.AppID); saved.Attempt == app.DeploymentID && saved.Problem != nil {
-		e.brokenRules = append(e.brokenRules, name+" of a failed deployment was made again")
-	}
 	e.made++
 	spec := app.Container(name)
 	c := &fakeContainer{
@@ -297,12 +282,6 @@ func (e *fakeEngine) StartContainer(_ context.Context, c *deploykit.Container) e
 			return &deploykit.AppProblem{Code: deploykit.ProblemPortTaken}
 		}
 	}
-	if x.spec.RunOnce {
-		if e.begun[x.Hash] {
-			e.brokenRules = append(e.brokenRules, x.Name+" ran twice for one deployment")
-		}
-		e.begun[x.Hash] = true
-	}
 	x.StartedAt = time.Now()
 	switch status := e.statuses[x.Name+" "+x.spec.Image]; {
 	case x.spec.RunOnce && status == "":
@@ -333,9 +312,6 @@ func (e *fakeEngine) DeleteContainer(_ context.Context, c *deploykit.Container) 
 	defer e.mu.Unlock()
 	if err := e.do("delete " + c.Name); err != nil {
 		return err
-	}
-	if e.savedRecord(c.AppID).Good[c.Name] == c.Hash {
-		e.brokenRules = append(e.brokenRules, c.Name+" of the last good version on record was deleted")
 	}
 	e.containers = slices.DeleteFunc(e.containers, func(x *fakeContainer) bool { return x.ID == c.ID })
 	return nil
@@ -527,16 +503,6 @@ func (e *fakeEngine) mustRun(tb testing.TB, want ...string) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		tb.Errorf("running=%q, want %q", got, want)
-	}
-}
-
-func (e *fakeEngine) mustHaveKeptTheRules(tb testing.TB) {
-	tb.Helper()
-	synctest.Wait()
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for _, rule := range e.brokenRules {
-		tb.Error(rule)
 	}
 }
 

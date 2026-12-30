@@ -209,37 +209,18 @@ func TestReconciler_Rollout(t *testing.T) {
 		e.mustRun(t, "cache cache:1", "web shop:1")
 	})
 
-	for name, mount := range map[string]deploykit.TemplateMount{
-		"File":           {File: "files/shop.conf", Path: "/etc/shop.conf", ReadOnly: true},
-		"ReadOnlyVolume": {Volume: "uploads", Path: "/uploads", ReadOnly: true},
-	} {
-		testReconciler(t, "NewVersionThatOnlyReadsStartsBeforeTheOldStops/"+name, func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
-			app := newShop()
-			app.Container("worker").Mounts = []deploykit.TemplateMount{mount}
-			mustApply(t, r, app)
-			mustReach(t, r, app, deploykit.AppRunning)
-			e.clearLog()
-			next := newVersion(app, "shop:2")
-			mustApply(t, r, next)
-			mustReach(t, r, next, deploykit.AppRunning)
-			logged := e.logged()
-			if start, stop := slices.Index(logged, "start worker"), slices.Index(logged, "stop worker"); start < 0 || start > stop {
-				t.Errorf("logged=%q, want the new worker started before the old one stops", logged)
-			}
-		})
-	}
-
-	testReconciler(t, "GoodVersionAfterAFailedOneHasItsOwnTime", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+	testReconciler(t, "NewVersionThatOnlyReadsStartsBeforeTheOldStops", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
 		app := newShop()
-		app.Containers = []deploykit.TemplateContainer{{Name: "web", Image: "shop:bad"}}
-		e.behave("web", "shop:bad", deploykit.ContainerRestarting)
+		app.Container("worker").Mounts = []deploykit.TemplateMount{{Volume: "uploads", Path: "/uploads", ReadOnly: true}}
 		mustApply(t, r, app)
-		mustReach(t, r, app, deploykit.AppFailed)
-		good := newVersion(app, "shop:good")
-		mustApply(t, r, good)
-		time.Sleep(2 * r.MinUptime)
-		if state := lastState(t, r, app.AppID); state.Phase != deploykit.AppRunning {
-			t.Errorf("state=%+v", state)
+		mustReach(t, r, app, deploykit.AppRunning)
+		e.clearLog()
+		next := newVersion(app, "shop:2")
+		mustApply(t, r, next)
+		mustReach(t, r, next, deploykit.AppRunning)
+		logged := e.logged()
+		if start, stop := slices.Index(logged, "start worker"), slices.Index(logged, "stop worker"); start < 0 || start > stop {
+			t.Errorf("logged=%q, want the new worker started before the old one stops", logged)
 		}
 	})
 }

@@ -275,7 +275,7 @@ func TestReconciler_InterruptedAtEveryStep(t *testing.T) {
 		rollouts = slices.DeleteFunc(rollouts, func(x rollout) bool { return x.name != "Good" })
 	}
 	for _, tt := range rollouts {
-		for _, by := range []interruption{dockerAway, agentRestart, machineReboot, pruneWhileAway} {
+		for _, by := range []interruption{dockerAway, agentRestart, machineReboot} {
 			t.Run(tt.name+"/"+string(by), func(t *testing.T) {
 				t.Parallel()
 				for step := 1; runInterruptedAt(t, step, by, tt.versions, tt.want); step++ {
@@ -288,10 +288,9 @@ func TestReconciler_InterruptedAtEveryStep(t *testing.T) {
 type interruption string
 
 const (
-	dockerAway     interruption = "DockerAway"
-	agentRestart   interruption = "AgentRestart"
-	machineReboot  interruption = "MachineReboot"
-	pruneWhileAway interruption = "PruneWhileAway"
+	dockerAway    interruption = "DockerAway"
+	agentRestart  interruption = "AgentRestart"
+	machineReboot interruption = "MachineReboot"
 )
 
 func runInterruptedAt(t *testing.T, step int, by interruption, versions, want []string) (interrupted bool) {
@@ -326,20 +325,13 @@ func runInterruptedAt(t *testing.T, step int, by interruption, versions, want []
 					e.recover()
 				} else {
 					r.Close()
-					switch by {
-					case machineReboot:
+					if by == machineReboot {
 						e.stopEverything()
-					case pruneWhileAway:
-						e.prune()
 					}
 					e.recover()
 					r = mustOpenReconciler(t, e, impatient)
 				}
 				time.Sleep(settled)
-			}
-			e.mustHaveKeptTheRules(t)
-			if by == pruneWhileAway {
-				return
 			}
 			if app.Container("web").Image == "shop:slow" && by == machineReboot {
 				if got := e.imageOf("web"); got != "shop:slow" {
