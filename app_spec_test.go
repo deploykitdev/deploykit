@@ -100,10 +100,7 @@ func TestReconciler_SavesSpecs(t *testing.T) {
 			again := *app
 			e := newFakeEngine()
 			store := &overlappingStore{fakeEngine: e, again: &again, saving: make(chan struct{}), removed: make(chan struct{})}
-			r := deploykit.NewReconciler(e, store, store)
-			if err := r.Open(); err != nil {
-				t.Fatal(err)
-			}
+			r := mustOpenReconciler(t, store)
 			defer r.Close()
 			mustApply(t, r, app)
 			mustReach(t, r, app, deploykit.AppRunning)
@@ -220,16 +217,12 @@ func TestReconciler_LogsAnOutageOnce(t *testing.T) {
 		var logged bytes.Buffer
 		e := newFakeEngine()
 		e.goDown()
-		r := deploykit.NewReconciler(e, e, e)
-		r.Logger = slog.New(slog.NewTextHandler(&logged, nil))
-		if err := r.Open(); err != nil {
-			t.Fatal(err)
-		}
+		r := mustOpenReconciler(t, e, func(r *deploykit.Reconciler) { r.Logger = slog.New(slog.NewTextHandler(&logged, nil)) })
 		mustApply(t, r, newShop())
-		time.Sleep(24 * time.Hour)
+		time.Sleep(time.Hour)
 		r.Close()
 		if n := strings.Count(logged.String(), "app not reconciled"); n != 1 {
-			t.Errorf("a day without Docker was logged %d times", n)
+			t.Errorf("an hour without Docker was logged %d times", n)
 		}
 	})
 }

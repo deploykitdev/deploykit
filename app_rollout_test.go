@@ -1,9 +1,12 @@
 package deploykit_test
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/deploykitdev/deploykit"
@@ -187,4 +190,90 @@ func TestReconciler_Rollout(t *testing.T) {
 			t.Errorf("logged=%q, want worker never stopped", logged)
 		}
 	})
+
+	testReconciler(t, "StartedDependencyIsWaitedFor", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+		app := newShop()
+		app.Containers = []deploykit.TemplateContainer{
+			{Name: "web", Image: "shop:1", DependsOn: []deploykit.TemplateDependency{{Container: "cache", Condition: deploykit.DependencyStarted}}},
+			{Name: "cache", Image: "cache:1", HealthCheck: &deploykit.TemplateHealthCheck{Test: []string{"CMD", "true"}}},
+		}
+		e.behave("cache", "cache:1", deploykit.ContainerStarting)
+		e.refuse("start cache", errors.New("connection refused"))
+		mustApply(t, r, app)
+		time.Sleep(time.Minute)
+		if e.runs("web") {
+			t.Error("web started before what it depends on")
+		}
+		e.refuse("start cache", nil)
+		time.Sleep(2 * r.PollInterval)
+		e.mustRun(t, "cache cache:1", "web shop:1")
+	})
+
+	testReconciler(t, "NewVersionThatOnlyReadsStartsBeforeTheOldStops", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+		app := newShop()
+		app.Container("worker").Mounts = []deploykit.TemplateMount{{Volume: "uploads", Path: "/uploads", ReadOnly: true}}
+		mustApply(t, r, app)
+		mustReach(t, r, app, deploykit.AppRunning)
+		e.clearLog()
+		next := newVersion(app, "shop:2")
+		mustApply(t, r, next)
+		mustReach(t, r, next, deploykit.AppRunning)
+		logged := e.logged()
+		if start, stop := slices.Index(logged, "start worker"), slices.Index(logged, "stop worker"); start < 0 || start > stop {
+			t.Errorf("logged=%q, want the new worker started before the old one stops", logged)
+		}
+	})
+}
+
+type slowPullEngine struct {
+	*fakeEngine
+	pulls int
+}
+
+func (e *slowPullEngine) PullImage(ctx context.Context, _ string) error {
+	e.pulls++
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(time.Hour):
+		return nil
+	}
+}
+
+func TestReconciler_SlowPull(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]func(*testing.T, *slowPullEngine, *deploykit.Reconciler, *deploykit.AppSpec){
+		"SameSpecSentAgainInterruptsNothing": func(t *testing.T, e *slowPullEngine, r *deploykit.Reconciler, app *deploykit.AppSpec) {
+			for range 20 {
+				same := *app
+				mustApply(t, r, &same)
+				time.Sleep(5 * time.Minute)
+			}
+			if state := lastState(t, r, app.AppID); e.pulls != 1 || state.Phase != deploykit.AppRunning {
+				t.Errorf("pulls=%d state=%+v, want the first one left to finish", e.pulls, state)
+			}
+		},
+		"StopInterruptsIt": func(t *testing.T, _ *slowPullEngine, r *deploykit.Reconciler, app *deploykit.AppSpec) {
+			stopped := *app
+			stopped.Want = deploykit.WantStopped
+			mustApply(t, r, &stopped)
+			if state := lastState(t, r, app.AppID); state.Phase != deploykit.AppStopped {
+				t.Errorf("phase=%s, want the app stopped without waiting for the pull", state.Phase)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e := &slowPullEngine{fakeEngine: newFakeEngine()}
+				r := mustOpenReconciler(t, e)
+				defer r.Close()
+				app := newShop()
+				app.Containers = []deploykit.TemplateContainer{{Name: "web", Image: "shop:1"}}
+				mustApply(t, r, app)
+				time.Sleep(time.Minute)
+				test(t, e, r, app)
+			})
+		})
+	}
 }

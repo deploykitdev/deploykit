@@ -135,6 +135,9 @@ func (r *JobRunner) CancelJob(ctx context.Context, id deploykit.JobID) (*deployk
 		return nil, err
 	}
 	if out, err := exec.CommandContext(ctx, "systemctl", "stop", unit(id)+".service").CombinedOutput(); err != nil {
+		if interrupted := ctx.Err() != nil; !interrupted {
+			err = errors.Join(err, os.Remove(r.path(id, "cancelled")))
+		}
 		return nil, fmt.Errorf("systemctl stop: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return r.status(ctx, id)
@@ -290,7 +293,7 @@ func RunJob(ctx context.Context, machine deploykit.Machine, dir string) error {
 	if err := json.Unmarshal(b, &argv); err != nil || len(argv) == 0 {
 		return errors.New("job-run: bad argv")
 	}
-	log, err := newCappedLog(dir)
+	log, err := newCappedLog(dir, deploykit.JobOutputHead, deploykit.MaxJobOutput-deploykit.JobOutputHead)
 	if err != nil {
 		return err
 	}
@@ -366,16 +369,16 @@ func copyBuffered(w io.Writer, pipe *os.File) {
 	}
 }
 
-const jobLogTail = deploykit.MaxJobOutput - deploykit.JobOutputHead
-
 type cappedLog struct {
+	head, tail int64
+
 	log  *os.File
 	ring *os.File
 	n    int64
 	err  error
 }
 
-func newCappedLog(dir string) (*cappedLog, error) {
+func newCappedLog(dir string, head, tail int64) (*cappedLog, error) {
 	log, err := os.OpenFile(filepath.Join(dir, "log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, err
@@ -385,7 +388,7 @@ func newCappedLog(dir string) (*cappedLog, error) {
 		log.Close()
 		return nil, err
 	}
-	return &cappedLog{log: log, ring: ring}, nil
+	return &cappedLog{head: head, tail: tail, log: log, ring: ring}, nil
 }
 
 func (l *cappedLog) Close() {
@@ -396,11 +399,11 @@ func (l *cappedLog) Close() {
 func (l *cappedLog) Write(p []byte) (int, error) {
 	for rest := p; len(rest) > 0 && l.err == nil; {
 		var n int
-		if l.n < deploykit.JobOutputHead {
-			n, l.err = l.log.Write(rest[:min(int64(len(rest)), deploykit.JobOutputHead-l.n)])
+		if l.n < l.head {
+			n, l.err = l.log.Write(rest[:min(int64(len(rest)), l.head-l.n)])
 		} else {
-			at := (l.n - deploykit.JobOutputHead) % jobLogTail
-			n, l.err = l.ring.WriteAt(rest[:min(int64(len(rest)), jobLogTail-at)], at)
+			at := (l.n - l.head) % l.tail
+			n, l.err = l.ring.WriteAt(rest[:min(int64(len(rest)), l.tail-at)], at)
 		}
 		l.n += int64(n)
 		rest = rest[n:]
@@ -409,13 +412,13 @@ func (l *cappedLog) Write(p []byte) (int, error) {
 }
 
 func (l *cappedLog) finish() (omitted int64, err error) {
-	past := max(l.n-deploykit.JobOutputHead, 0)
+	past := max(l.n-l.head, 0)
 	oldest := int64(0)
-	if past > jobLogTail {
-		omitted, oldest = past-jobLogTail, past%jobLogTail
+	if past > l.tail {
+		omitted, oldest = past-l.tail, past%l.tail
 	}
 	end := io.MultiReader(
-		io.NewSectionReader(l.ring, oldest, min(past, jobLogTail)-oldest),
+		io.NewSectionReader(l.ring, oldest, min(past, l.tail)-oldest),
 		io.NewSectionReader(l.ring, 0, oldest),
 	)
 	_, err = io.Copy(l.log, end)

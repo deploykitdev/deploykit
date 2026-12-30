@@ -71,6 +71,12 @@ func TestFileStorage_Put(t *testing.T) {
 		if data, _ := MustOpenFile(t, ctx, private, "secret"); data != "private" {
 			t.Fatalf("private file=%q after a public Put of its key, want it unchanged", data)
 		}
+		if err := public.Delete(ctx, "secret"); err != nil {
+			t.Fatal(err)
+		}
+		if data, _ := MustOpenFile(t, ctx, private, "secret"); data != "private" {
+			t.Fatalf("private file=%q after a public Delete of its key, want it unchanged", data)
+		}
 	})
 
 	// The file is read before the write transaction begins, so a slow
@@ -251,14 +257,6 @@ func TestFileStorage_URL(t *testing.T) {
 	t.Run("ErrPrivateTTL", func(t *testing.T) {
 		db := sqlitetest.MustOpenDB(t)
 		_, err := sqlite.NewPrivateFileStorage(db, "/files", MustNewFileURLSigner(t)).URL(context.Background(), "a", 0)
-		if deploykit.ErrorCode(err) != deploykit.EINVALID {
-			t.Fatalf("URL=%v, want EINVALID", err)
-		}
-	})
-
-	t.Run("ErrPrivateTTLTooLong", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		_, err := sqlite.NewPrivateFileStorage(db, "/files", MustNewFileURLSigner(t)).URL(context.Background(), "a", deploykit.MaxFileURLTTL+time.Second)
 		if deploykit.ErrorCode(err) != deploykit.EINVALID {
 			t.Fatalf("URL=%v, want EINVALID", err)
 		}

@@ -86,8 +86,13 @@ func newDeploykitAt(t testing.TB, st *store, keys deploykit.Keyring, addr string
 
 func newDeploykitInMemory(t testing.TB, st *store, keys deploykit.Keyring) *testDeploykit {
 	t.Helper()
+	return serveInMemory(t, newTestService(t, st, keys), st)
+}
+
+func serveInMemory(t testing.TB, s *AgentService, st *store) *testDeploykit {
+	t.Helper()
 	l := &memoryListener{conns: make(chan net.Conn), closed: make(chan struct{})}
-	return serveDeploykit(t, newTestService(t, st, keys), st, l, &http.Client{Transport: &http.Transport{DialContext: l.dial}})
+	return serveDeploykit(t, s, st, l, &http.Client{Transport: &http.Transport{DialContext: l.dial}})
 }
 
 func serveDeploykit(t testing.TB, s *AgentService, st *store, l net.Listener, httpClient *http.Client) *testDeploykit {

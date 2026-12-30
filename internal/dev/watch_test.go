@@ -14,45 +14,46 @@ func TestWatcher_Settled(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	write := func(name, data string) {
-		t.Helper()
-		path := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		write := func(name, data string) {
+			t.Helper()
+			path := filepath.Join(dir, name)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
-			t.Fatal(err)
+		write("a.go", "package a")
+		write("skip/b.go", "package b")
+		w := newWatcher(dir, func(path string, isDir bool) bool {
+			return filepath.Base(path) != "skip"
+		})
+
+		if got, _ := w.settled(t.Context()); got != nil {
+			t.Fatalf("no change: got %v", got)
 		}
-	}
-	write("a.go", "package a")
-	write("skip/b.go", "package b")
-	w := newWatcher(dir, func(path string, isDir bool) bool {
-		return filepath.Base(path) != "skip"
+		write("a.go", "package a // changed")
+		write("c.go", "package c")
+		write("skip/b.go", "package b // changed")
+		if got, _ := w.settled(t.Context()); !slices.Equal(got, []string{filepath.Join(dir, "a.go"), filepath.Join(dir, "c.go")}) {
+			t.Fatalf("changed=%v, want a.go and c.go", got)
+		}
+		if got, _ := w.settled(t.Context()); got != nil {
+			t.Fatalf("after reporting: got %v", got)
+		}
+		os.Remove(filepath.Join(dir, "c.go"))
+		if got, _ := w.settled(t.Context()); !slices.Equal(got, []string{filepath.Join(dir, "c.go")}) {
+			t.Fatalf("removed=%v, want c.go", got)
+		}
+
+		anotherTime := time.Now().Add(time.Hour)
+		os.Chtimes(filepath.Join(dir, "a.go"), anotherTime, anotherTime)
+		if got, _ := w.settled(t.Context()); got != nil {
+			t.Fatalf("touch: got %v", got)
+		}
 	})
-	ctx := context.Background()
-
-	if got, _ := w.settled(ctx); got != nil {
-		t.Fatalf("no change: got %v", got)
-	}
-	write("a.go", "package a // changed")
-	write("c.go", "package c")
-	write("skip/b.go", "package b // changed")
-	if got, _ := w.settled(ctx); !slices.Equal(got, []string{filepath.Join(dir, "a.go"), filepath.Join(dir, "c.go")}) {
-		t.Fatalf("changed=%v, want a.go and c.go", got)
-	}
-	if got, _ := w.settled(ctx); got != nil {
-		t.Fatalf("after reporting: got %v", got)
-	}
-	os.Remove(filepath.Join(dir, "c.go"))
-	if got, _ := w.settled(ctx); !slices.Equal(got, []string{filepath.Join(dir, "c.go")}) {
-		t.Fatalf("removed=%v, want c.go", got)
-	}
-
-	future := time.Now().Add(time.Hour)
-	os.Chtimes(filepath.Join(dir, "a.go"), future, future)
-	if got, _ := w.settled(ctx); got != nil {
-		t.Fatalf("touch: got %v", got)
-	}
 }
 
 func TestWatcher_NewlyTrackedFileIsNoChange(t *testing.T) {

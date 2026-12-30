@@ -40,14 +40,19 @@ func TestReconciler(t *testing.T) {
 		}
 	})
 
-	testReconciler(t, "RepairsMissingContainer", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
-		app := newShop()
-		mustApply(t, r, app)
-		mustReach(t, r, app, deploykit.AppRunning)
-		e.lose("web")
-		time.Sleep(2 * r.ResyncInterval)
-		e.mustRun(t, "db postgres:17", "web shop:1", "worker shop:1")
-	})
+	for name, byHand := range map[string]func(*fakeEngine){
+		"Stopped": func(e *fakeEngine) { e.become("web", deploykit.ContainerExited) },
+		"Deleted": func(e *fakeEngine) { e.lose("web") },
+	} {
+		testReconciler(t, "UndoesWhatWasDoneToAContainerByHand/"+name, func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+			app := newShop()
+			mustApply(t, r, app)
+			mustReach(t, r, app, deploykit.AppRunning)
+			byHand(e)
+			time.Sleep(2 * r.ResyncInterval)
+			e.mustRun(t, "db postgres:17", "web shop:1", "worker shop:1")
+		})
+	}
 
 	testReconciler(t, "StopEndsTheDatabaseLastAndKeepsContainers", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
 		app := newShop()
@@ -86,11 +91,64 @@ func TestReconciler(t *testing.T) {
 		})
 	}
 
+	for _, refused := range []string{"stop db", "delete web", "delete network", "delete volumes"} {
+		testReconciler(t, "RefusedRemovalIsTriedAgain/"+refused, func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+			app := newShop()
+			mustApply(t, r, app)
+			mustReach(t, r, app, deploykit.AppRunning)
+			e.refuse(refused, &deploykit.AppProblem{Code: deploykit.ProblemRefused})
+			mustApply(t, r, &deploykit.AppSpec{AppID: app.AppID, Want: deploykit.WantRemoved, DeleteVolumes: true})
+			time.Sleep(time.Minute)
+			if state := lastState(t, r, app.AppID); state.Phase != deploykit.AppRemoving || state.Problem == nil || state.Problem.Code != deploykit.ProblemRefused {
+				t.Errorf("state=%+v", state)
+			}
+			if ids, _ := e.FindSavedApps(); len(ids) != 1 {
+				t.Errorf("saved=%v, a restart would forget the removal", ids)
+			}
+			e.refuse(refused, nil)
+			mustReachPhase(t, r, app.AppID, deploykit.DeploymentID{}, deploykit.AppRemoved)
+			e.mustRun(t)
+		})
+	}
+
+	testReconciler(t, "RefusedRemovalIsReportedOnce", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+		app := newShop()
+		mustApply(t, r, app)
+		mustReach(t, r, app, deploykit.AppRunning)
+		e.refuse("stop db", &deploykit.AppProblem{Code: deploykit.ProblemRefused})
+		mustApply(t, r, &deploykit.AppSpec{AppID: app.AppID, Want: deploykit.WantRemoved})
+		time.Sleep(time.Minute)
+		synctest.Wait()
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		var reported []*deploykit.AppState
+		r.WatchApps(ctx, func(states []*deploykit.AppState) error {
+			reported = append(reported, states...)
+			return nil
+		})
+		if len(reported) != 1 {
+			t.Errorf("%d reports in an hour of the same refusal, want 1", len(reported))
+		}
+	})
+
+	testReconciler(t, "LostEventsAreWatchedAgain", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+		app := newShop()
+		mustApply(t, r, app)
+		mustReach(t, r, app, deploykit.AppRunning)
+		e.eventsLost <- struct{}{}
+		time.Sleep(2 * r.PollInterval)
+		e.become("web", deploykit.ContainerUnhealthy)
+		if state := lastState(t, r, app.AppID); state.Phase != deploykit.AppDegraded {
+			t.Errorf("phase=%s, want web's change noticed before the next resync", state.Phase)
+		}
+	})
+
 	testReconciler(t, "EngineAwayIsNoFailure", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
 		e.refuse("create db", errors.New("connection refused"))
 		app := newShop()
 		mustApply(t, r, app)
-		time.Sleep(time.Hour)
+		time.Sleep(2 * r.StartTimeout)
 		if state := lastState(t, r, app.AppID); state.Phase != deploykit.AppStarting || state.Problem.Code != deploykit.ProblemNoEngine {
 			t.Errorf("state=%+v", state)
 		}
@@ -119,6 +177,76 @@ func TestReconciler(t *testing.T) {
 			t.Error("an app that wants nothing was accepted")
 		}
 	})
+
+	testReconciler(t, "ReadLogsOfOnlyTheChosenService", func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+		app := newShop()
+		for _, name := range []string{"web", "worker"} {
+			e.mustStart(t, app, name)
+			e.say(name, "hello")
+		}
+		var said []string
+		err := r.ReadLogs(t.Context(), app.AppID, deploykit.LogFilter{Container: "worker"}, func(line *deploykit.LogLine) error {
+			said = append(said, line.Container+" "+line.Text)
+			return nil
+		})
+		if want := []string{"worker hello"}; err != nil || !slices.Equal(said, want) {
+			t.Errorf("said=%q err=%v, want %q", said, err, want)
+		}
+	})
+}
+
+func TestReconciler_FollowLogs(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name   string
+		filter deploykit.LogFilter
+		happen func(t *testing.T, e *fakeEngine, app *deploykit.AppSpec)
+		want   []string
+	}{
+		{"OnlyTheChosenService", deploykit.LogFilter{Container: "web"}, func(_ *testing.T, e *fakeEngine, _ *deploykit.AppSpec) {
+			e.say("worker", "job done")
+			e.say("web", "request")
+		}, []string{"web began", "web ready", "web request"}},
+		{"GoesOnAfterARestartWithoutRepeating", deploykit.LogFilter{}, func(_ *testing.T, e *fakeEngine, _ *deploykit.AppSpec) {
+			e.say("web", "crash")
+			time.Sleep(time.Second)
+			e.become("web", deploykit.ContainerExited)
+			time.Sleep(time.Minute)
+			e.startByHand("web", "shop:1")
+			e.say("web", "back")
+		}, []string{"web began", "web ready", "web crash", "web back"}},
+		{"AReplacementFromItsFirstLine", deploykit.LogFilter{Tail: 1}, func(t *testing.T, e *fakeEngine, app *deploykit.AppSpec) {
+			e.lose("web")
+			e.mustStart(t, newVersion(app, "shop:2"), "web")
+			e.say("web", "one", "two")
+		}, []string{"web ready", "web one", "web two"}},
+	} {
+		testReconciler(t, tt.name, func(t *testing.T, e *fakeEngine, r *deploykit.Reconciler) {
+			app := newShop()
+			e.mustStart(t, app, "web")
+			e.mustStart(t, app, "worker")
+			e.say("web", "began", "ready")
+			var said []string
+			followed := make(chan error, 1)
+			go func() {
+				followed <- r.FollowLogs(t.Context(), app.AppID, tt.filter, func(line *deploykit.LogLine) error {
+					said = append(said, line.Container+" "+line.Text)
+					return nil
+				})
+			}()
+			time.Sleep(time.Minute)
+			tt.happen(t, e, app)
+			time.Sleep(time.Minute)
+			e.lose("web")
+			e.lose("worker")
+			if err := <-followed; err != nil {
+				t.Errorf("err=%v, want nil once the app has no containers", err)
+			}
+			if !slices.Equal(said, tt.want) {
+				t.Errorf("said=%q, want %q", said, tt.want)
+			}
+		})
+	}
 }
 
 func TestReconciler_InterruptedAtEveryStep(t *testing.T) {
@@ -126,11 +254,12 @@ func TestReconciler_InterruptedAtEveryStep(t *testing.T) {
 
 	const good, bad, slow = "shop:good", "shop:bad", "shop:slow"
 	live := func(image string) []string { return []string{"db postgres:17", "web " + image, "worker " + image} }
-	for _, tt := range []struct {
+	type rollout struct {
 		name     string
 		versions []string
 		want     []string
-	}{
+	}
+	rollouts := []rollout{
 		{"FirstDeployment", nil, live("shop:1")},
 		{"Good", []string{good}, live(good)},
 		{"Bad", []string{bad}, live("shop:1")},
@@ -141,7 +270,11 @@ func TestReconciler_InterruptedAtEveryStep(t *testing.T) {
 		{"SlowThenGood", []string{slow, good}, live(good)},
 		{"SlowThenBad", []string{slow, bad}, live("shop:1")},
 		{"SameBadTwice", []string{"shop:badworker", "shop:badworker"}, live("shop:1")},
-	} {
+	}
+	if raceEnabled {
+		rollouts = slices.DeleteFunc(rollouts, func(x rollout) bool { return x.name != "Good" })
+	}
+	for _, tt := range rollouts {
 		for _, by := range []interruption{dockerAway, agentRestart, machineReboot} {
 			t.Run(tt.name+"/"+string(by), func(t *testing.T) {
 				t.Parallel()
@@ -169,8 +302,10 @@ func runInterruptedAt(t *testing.T, step int, by interruption, versions, want []
 			e.behave("web", "shop:bad1", deploykit.ContainerRestarting)
 			e.behave("web", "shop:bad2", deploykit.ContainerRestarting)
 			e.behave("worker", "shop:badworker", deploykit.ContainerRestarting)
-			r := mustOpenReconciler(t, e)
+			impatient := func(r *deploykit.Reconciler) { r.StartTimeout = time.Minute }
+			r := mustOpenReconciler(t, e, impatient)
 			defer func() { r.Close() }()
+			settled := 4 * r.StartTimeout
 
 			app := newShop()
 			e.goDownAfter(step)
@@ -179,21 +314,24 @@ func runInterruptedAt(t *testing.T, step int, by interruption, versions, want []
 					app = newVersion(app, version)
 				}
 				mustApply(t, r, app)
-				time.Sleep(20 * time.Minute)
-				if e.isDown() {
-					interrupted = true
-					if by != dockerAway {
-						r.Close()
-					}
+				select {
+				case <-e.wentDown:
+				case <-time.After(settled):
+					continue
+				}
+				interrupted = true
+				if by == dockerAway {
+					time.Sleep(2 * r.StartTimeout)
+					e.recover()
+				} else {
+					r.Close()
 					if by == machineReboot {
 						e.stopEverything()
 					}
 					e.recover()
-					if by != dockerAway {
-						r = mustOpenReconciler(t, e)
-					}
-					time.Sleep(20 * time.Minute)
+					r = mustOpenReconciler(t, e, impatient)
 				}
+				time.Sleep(settled)
 			}
 			if app.Container("web").Image == "shop:slow" && by == machineReboot {
 				if got := e.imageOf("web"); got != "shop:slow" {
@@ -219,9 +357,18 @@ func testReconciler(t *testing.T, name string, test func(t *testing.T, e *fakeEn
 	})
 }
 
-func mustOpenReconciler(tb testing.TB, e *fakeEngine) *deploykit.Reconciler {
+type engineAndStores interface {
+	deploykit.ContainerEngine
+	deploykit.AppRecordStore
+	deploykit.AppSpecStore
+}
+
+func mustOpenReconciler(tb testing.TB, e engineAndStores, configure ...func(*deploykit.Reconciler)) *deploykit.Reconciler {
 	tb.Helper()
 	r := deploykit.NewReconciler(e, e, e)
+	for _, set := range configure {
+		set(r)
+	}
 	if err := r.Open(); err != nil {
 		tb.Fatal(err)
 	}
@@ -259,6 +406,15 @@ func newShop() *deploykit.AppSpec {
 		},
 		Files: []deploykit.TemplateFile{{Path: "files/shop.conf", Content: []byte("open")}},
 	}
+}
+
+func newShopWithoutMigration() *deploykit.AppSpec {
+	app := newShop()
+	app.Containers = slices.DeleteFunc(app.Containers, func(c deploykit.TemplateContainer) bool { return c.RunOnce })
+	for i := range app.Containers {
+		app.Containers[i].DependsOn = nil
+	}
+	return app
 }
 
 func newVersion(app *deploykit.AppSpec, image string) *deploykit.AppSpec {
@@ -315,6 +471,7 @@ func mustReachPhase(tb testing.TB, r *deploykit.Reconciler, id deploykit.AppID, 
 
 func lastState(tb testing.TB, r *deploykit.Reconciler, id deploykit.AppID) *deploykit.AppState {
 	tb.Helper()
+	synctest.Wait()
 	var last *deploykit.AppState
 	errSeen := errors.New("seen")
 	r.WatchApps(tb.Context(), func(states []*deploykit.AppState) error {

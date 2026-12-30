@@ -36,14 +36,6 @@ test("says the request failed when the refusal can't be read", () => {
   }
 });
 
-test("keeps the two-argument constructor", () => {
-  const err = new ApiError(0, "Something went wrong.");
-  assert.equal(err.status, 0);
-  assert.equal(err.code, "");
-  assert.deepEqual(err.params, {});
-  assert.deepEqual(err.fields, {});
-});
-
 const keys = ["name", "email", "password"] as const;
 
 test("formErrors puts each field's first message under it", () => {
@@ -132,6 +124,37 @@ test("an unconfirmed refusal stands when the user doesn't confirm", async () => 
   } finally {
     unset();
   }
+});
+
+test("still unconfirmed after confirming is refused, and the resent request keeps its body", async () => {
+  const bodies: unknown[] = [];
+  globalThis.fetch = (async (_: string | URL | Request, init?: RequestInit) => {
+    bodies.push(init?.body);
+    if (bodies.length === 5) return new Response(null, { status: 204 });
+    return Response.json({ error: { code: "unconfirmed", message: "Confirm it's you to continue." } }, { status: 403 });
+  }) as typeof fetch;
+  const unset = setConfirmer(async () => true);
+  try {
+    await assert.rejects(api.changeEmail("jo@example.com"), (err: unknown) => err instanceof ApiError && err.code === "unconfirmed");
+    assert.deepEqual(bodies, ['{"email":"jo@example.com"}', '{"email":"jo@example.com"}']);
+  } finally {
+    unset();
+  }
+});
+
+test("a request sends its body as JSON, a picture as its bytes, and gives back the answer", async () => {
+  const user = { id: "usr_01mabt5jfdech9m6nvhttyyg1b", name: "Jo" };
+  const sent: { method?: string; url: string; headers?: HeadersInit; body?: BodyInit | null }[] = [];
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    sent.push({ method: init?.method, url: String(input), headers: init?.headers, body: init?.body });
+    return Response.json(user);
+  }) as typeof fetch;
+  const picture = new Blob(["pixels"], { type: "image/png" });
+  assert.deepEqual(await api.updateUser("Jo"), user);
+  await api.setAvatar(picture);
+  assert.deepEqual(sent[0], { method: "PATCH", url: "/api/user", headers: { "Content-Type": "application/json" }, body: '{"name":"Jo"}' });
+  assert.equal(sent[1].body, picture);
+  assert.equal(sent[1].headers, undefined);
 });
 
 test("an accepted request may have no body", async () => {

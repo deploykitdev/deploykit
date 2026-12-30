@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/netip"
 	"os"
@@ -187,6 +188,50 @@ func TestConnectionCreate_ErrInvalid(t *testing.T) {
 	mustFieldErrors(t, e, map[string][]string{"provider": {deploykit.FieldInvalid}})
 }
 
+func TestConnectionUpdate(t *testing.T) {
+	t.Parallel()
+
+	o := startOrganizationWith(t, multipassEnv(mustFakeMultipass(t)))
+	admin := mustLogIn(t, o.url, "ana@example.com", password)
+	connections := o.url + "/api/organizations/" + o.org.ID.String() + "/connections/"
+	laptop, hetzner := &deploykit.Connection{Provider: "multipass", Name: "Laptop"}, &deploykit.Connection{Provider: "hetzner", Name: "Hetzner"}
+	stored := o.connectionsUnder(t, mustReadKeyFile(t, filepath.Join(o.dataDir, "key")))
+	for _, conn := range []*deploykit.Connection{laptop, hetzner} {
+		if err := stored.CreateConnection(t.Context(), o.org.ID, conn, deploykit.Credentials{"token": "hunter2"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustView := func(resp *http.Response, id deploykit.ConnectionID, provider, name string) {
+		t.Helper()
+		mustStatus(t, resp, http.StatusOK)
+		body := mustBody(t, resp)
+		var got deploykit.Connection
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.ID != id || got.Provider != provider || got.Name != name {
+			t.Fatalf("connection=%+v, want %s named %s", got, provider, name)
+		}
+		if strings.Contains(body, "credentials") || strings.Contains(body, "hunter2") {
+			t.Fatalf("the answer holds credentials: %s", body)
+		}
+	}
+
+	mustView(mustDo(t, admin, http.MethodPatch, connections+laptop.ID.String(), `{"name":" Desktop "}`), laptop.ID, "multipass", "Desktop")
+	mustView(mustDo(t, admin, http.MethodGet, connections+laptop.ID.String(), ""), laptop.ID, "multipass", "Desktop")
+	mustView(mustDo(t, admin, http.MethodGet, connections+hetzner.ID.String(), ""), hetzner.ID, "hetzner", "Hetzner")
+
+	e := mustError(t, mustDo(t, admin, http.MethodPatch, connections+laptop.ID.String(), `{"name":""}`), http.StatusBadRequest, "Check the fields below.")
+	mustFieldErrors(t, e, map[string][]string{"name": {deploykit.FieldRequired}})
+
+	eve := mustLogIn(t, o.url, "eve@example.com", password)
+	evesURL := o.url + "/api/organizations/" + o.outsider.OrganizationID.String() + "/connections/" + laptop.ID.String()
+	for method, body := range map[string]string{http.MethodGet: "", http.MethodPatch: `{"name":"Mine"}`, http.MethodDelete: ""} {
+		mustError(t, mustDo(t, eve, method, evesURL, body), http.StatusNotFound, "Connection not found.")
+	}
+	mustView(mustDo(t, admin, http.MethodGet, connections+laptop.ID.String(), ""), laptop.ID, "multipass", "Desktop")
+}
+
 type serverBody struct {
 	deploykit.Server
 	Connected bool                    `json:"connected"`
@@ -229,6 +274,15 @@ func mustConnection(tb testing.TB, o *organization, name string) *deploykit.Conn
 	}
 	tb.Fatalf("no connection named %q in %v", name, list)
 	return nil
+}
+
+func (o *organization) connectionsUnder(tb testing.TB, key deploykit.Key) *sqlite.ConnectionService {
+	tb.Helper()
+	sealer, err := deploykit.NewSealer(deploykit.Keyring{Current: key}, "connection credentials")
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return sqlite.NewConnectionService(o.db, sealer)
 }
 
 func multipassEnv(path string) func(string) string {
@@ -392,40 +446,6 @@ func TestServerBring(t *testing.T) {
 		mustEventually(t, "the server to be gone", func() bool {
 			return mustDo(t, admin, http.MethodGet, serverURL, "").StatusCode == http.StatusNotFound
 		})
-	})
-}
-
-func TestServer_BeforeAgents(t *testing.T) {
-	t.Parallel()
-
-	o := startOrganizationWith(t, multipassEnv(mustFakeMultipass(t)))
-	admin := mustLogIn(t, o.url, "ana@example.com", password)
-	base := o.url + "/api/organizations/" + o.org.ID.String()
-	mustDo(t, admin, http.MethodPost, base+"/connections", `{"provider":"multipass","name":"Laptop"}`)
-	conn := mustConnection(t, o, "Laptop")
-
-	old := &deploykit.Server{ConnectionID: conn.ID, Name: "old-1", Region: "local", Size: "small", Status: deploykit.ServerRunning, CloudID: "srv-old", IPv4: netip.MustParseAddr("192.168.64.9")}
-	if err := sqlite.NewServerService(o.db).CreateServer(context.Background(), o.org.ID, old); err != nil {
-		t.Fatal(err)
-	}
-	agentServers, err := sqlite.NewServerAgentService(o.db).FindAgentServers(context.Background(), time.Now())
-	if err != nil || len(agentServers) != 0 {
-		t.Fatalf("agent servers=%v, %v; want none to dial", agentServers, err)
-	}
-
-	serverURL := base + "/servers/" + old.ID.String()
-	var got serverBody
-	mustDecode(t, mustDo(t, admin, http.MethodGet, serverURL, ""), &got)
-	if got.Status != deploykit.ServerRunning || got.Connected || len(got.Carriers) != 0 || got.SSHPort != 0 || !got.JoinExpiresAt.IsZero() {
-		t.Fatalf("server=%+v", got)
-	}
-	mustError(t, mustDo(t, admin, http.MethodGet, serverURL+"/agent", ""), http.StatusConflict, "The server's agent isn't connected.")
-
-	if resp := mustDo(t, admin, http.MethodDelete, serverURL, ""); resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("status=%d: %s", resp.StatusCode, mustBody(t, resp))
-	}
-	mustEventually(t, "the server to be gone", func() bool {
-		return mustDo(t, admin, http.MethodGet, serverURL, "").StatusCode == http.StatusNotFound
 	})
 }
 

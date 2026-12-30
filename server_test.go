@@ -36,6 +36,7 @@ func TestServer_Validate(t *testing.T) {
 		{"UpperCase", func(s *deploykit.Server) { s.Name = "Web-1" }, "name"},
 		{"LeadingHyphen", func(s *deploykit.Server) { s.Name = "-web" }, "name"},
 		{"TrailingHyphen", func(s *deploykit.Server) { s.Name = "web-" }, "name"},
+		{"Underscore", func(s *deploykit.Server) { s.Name = "web_1" }, "name"},
 		{"Dot", func(s *deploykit.Server) { s.Name = "web.1" }, "name"},
 		{"TooLong", func(s *deploykit.Server) { s.Name = strings.Repeat("a", deploykit.MaxServerNameLen+1) }, "name"},
 		{"NoRegion", func(s *deploykit.Server) { s.Region = "" }, "region"},

@@ -39,25 +39,6 @@ func TestAgentService_Apps_Apply_Baseline(t *testing.T) {
 	}
 }
 
-func TestAgentService_Apps_Apply_AppsReachAnAgentFromBeforeBaselines(t *testing.T) {
-	t.Parallel()
-	d, srv, a := connectedApps(t)
-	a.baseline.set(func() {
-		a.baseline.err = &opError{Code: codeSpecNotUnderstood, Message: `json: unknown field "baseline"`}
-	})
-	spec := specOf()
-	spec.Baseline = dockerOn
-	if err := d.Apps(org, srv.ID).Apply(t.Context(), spec); err != nil {
-		t.Fatal(err)
-	}
-	if last := a.apps.applied[len(a.apps.applied)-1]; last.Baseline != nil || !reflect.DeepEqual(last.Apps, spec.Apps) {
-		t.Errorf("applied %+v, want the apps without the baseline", last)
-	}
-	if spec.Baseline == nil {
-		t.Error("the caller's spec was changed")
-	}
-}
-
 func TestAgentService_WatchBaseline(t *testing.T) {
 	t.Parallel()
 	d, srv, a := connectedApps(t)

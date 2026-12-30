@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -30,6 +31,8 @@ type fakeEngine struct {
 	specs          map[deploykit.AppID][]byte
 	downIn         int
 	down           bool
+	wentDown       chan struct{}
+	eventsLost     chan struct{}
 	recordsRefused bool
 	specsRefused   bool
 }
@@ -39,12 +42,17 @@ var errDown = errors.New("connection refused")
 type fakeContainer struct {
 	deploykit.Container
 	spec deploykit.TemplateContainer
+	said []*deploykit.LogLine
 }
 
 var _ deploykit.ContainerEngine = (*fakeEngine)(nil)
 
 func newFakeEngine() *fakeEngine {
-	return &fakeEngine{refusals: map[string]error{}, statuses: map[string]deploykit.ContainerStatus{}, exitCodes: map[string]int{}, records: map[deploykit.AppID][]byte{}, specs: map[deploykit.AppID][]byte{}}
+	return &fakeEngine{
+		refusals: map[string]error{}, statuses: map[string]deploykit.ContainerStatus{}, exitCodes: map[string]int{},
+		records: map[deploykit.AppID][]byte{}, specs: map[deploykit.AppID][]byte{},
+		wentDown: make(chan struct{}, 1), eventsLost: make(chan struct{}),
+	}
 }
 
 func (e *fakeEngine) do(action string) error {
@@ -55,11 +63,18 @@ func (e *fakeEngine) do(action string) error {
 		return err
 	}
 	e.log = append(e.log, action)
-	if e.downIn > 0 {
-		e.downIn--
-		e.down = e.downIn == 0
-	}
+	e.countDown()
 	return nil
+}
+
+func (e *fakeEngine) countDown() {
+	if e.downIn == 0 {
+		return
+	}
+	if e.downIn--; e.downIn == 0 {
+		e.down = true
+		e.wentDown <- struct{}{}
+	}
 }
 
 func (e *fakeEngine) LoadAppRecord(id deploykit.AppID) (*deploykit.AppRecord, error) {
@@ -83,6 +98,7 @@ func (e *fakeEngine) SaveAppRecord(id deploykit.AppID, record *deploykit.AppReco
 	}
 	b, err := json.Marshal(record)
 	e.records[id] = b
+	e.countDown()
 	return err
 }
 
@@ -151,12 +167,6 @@ func (e *fakeEngine) refuseSpecs(refused bool) {
 	e.specsRefused = refused
 }
 
-func (e *fakeEngine) isDown() bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.down
-}
-
 func (e *fakeEngine) prune() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -199,8 +209,15 @@ func (e *fakeEngine) WatchContainers(ctx context.Context, changed func(deploykit
 	e.mu.Lock()
 	e.changed = changed
 	e.mu.Unlock()
-	<-ctx.Done()
-	return ctx.Err()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-e.eventsLost:
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.changed = func(deploykit.AppID) {}
+	return io.ErrUnexpectedEOF
 }
 
 func (e *fakeEngine) PullImage(_ context.Context, image string) error {
@@ -256,7 +273,7 @@ func (e *fakeEngine) StartContainer(_ context.Context, c *deploykit.Container) e
 		return err
 	}
 	for _, other := range e.containers {
-		if other != x && other.AppID == x.AppID && other.Name == x.Name && other.Status.Up() && len(x.spec.Mounts) > 0 {
+		if other != x && other.AppID == x.AppID && other.Name == x.Name && other.Status.Up() && slices.ContainsFunc(x.Volumes, func(v string) bool { return slices.Contains(other.Volumes, v) }) {
 			panic("two containers of " + x.Name + " run on one volume")
 		}
 		if other != x && other.Status.Up() && slices.ContainsFunc(other.Ports, func(p deploykit.PortSpec) bool {
@@ -312,8 +329,63 @@ func (e *fakeEngine) DeleteVolumes(context.Context, deploykit.AppID) error {
 	return e.do("delete volumes")
 }
 
-func (e *fakeEngine) ReadLogs(context.Context, *deploykit.Container, deploykit.LogFilter, func(*deploykit.LogLine) error) error {
-	panic("not called")
+func (e *fakeEngine) ReadLogs(ctx context.Context, c *deploykit.Container, filter deploykit.LogFilter, each func(*deploykit.LogLine) error) error {
+	for tail := filter.Tail; ; tail = 0 {
+		lines, up := e.linesAfter(c, filter.After)
+		if tail > 0 {
+			lines = lines[max(0, len(lines)-tail):]
+		}
+		for _, line := range lines {
+			if err := each(line); err != nil {
+				return err
+			}
+			filter.After = line.Time
+		}
+		if !filter.Follow || !up {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func (e *fakeEngine) linesAfter(c *deploykit.Container, after time.Time) (lines []*deploykit.LogLine, up bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, x := range e.containers {
+		if x.ID == c.ID {
+			isOld := func(line *deploykit.LogLine) bool { return !line.Time.After(after) }
+			return slices.DeleteFunc(slices.Clone(x.said), isOld), x.Status.Up()
+		}
+	}
+	return nil, false
+}
+
+func (e *fakeEngine) mustStart(tb testing.TB, app *deploykit.AppSpec, name string) {
+	tb.Helper()
+	c, err := e.CreateContainer(tb.Context(), app, name)
+	if err == nil {
+		err = e.StartContainer(tb.Context(), c)
+	}
+	if err != nil {
+		tb.Fatal(err)
+	}
+}
+
+func (e *fakeEngine) say(name string, texts ...string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, c := range e.containers {
+		if c.Name != name || !c.Status.Up() {
+			continue
+		}
+		for i, text := range texts {
+			c.said = append(c.said, &deploykit.LogLine{Time: time.Now().Add(time.Duration(i)), Container: name, Text: text})
+		}
+	}
 }
 
 func (e *fakeEngine) find(c *deploykit.Container) *fakeContainer {

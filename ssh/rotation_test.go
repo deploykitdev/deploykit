@@ -115,38 +115,7 @@ func rogueExec(t *testing.T, sc *ssh.ServerConn, a *testAgent) bool {
 	return a.machine.execCount() > before
 }
 
-func TestAgentService_DroppedKeyIsRevokedOnTheAgent(t *testing.T) {
-	t.Parallel()
-	st := newStore()
-	k1, k2 := deploykit.NewKey(), deploykit.NewKey()
-	d1 := newDeploykit(t, st, deploykit.Keyring{Current: k1})
-	addr := d1.addr()
-	srv, join := d1.newServer(t, nil)
-	port := freePort(t)
-	a := newAgent(t, join, func(c *config) { c.Listen = "127.0.0.1:" + strconv.Itoa(port) })
-	a.run(t)
-	waitFor(t, "a session under k1", func() bool { return d1.status(org, srv.ID).Connected })
-	waitFor(t, "the listen port", func() bool { return dialable(port) })
-	d1.stop()
-
-	d2 := newDeploykitAt(t, st, deploykit.Keyring{Current: k2, Previous: []deploykit.Key{k1}}, addr)
-	waitFor(t, "the agent to take k2", func() bool { return firstPin(st.server(srv.ID)) == k2.ID() })
-	d2.stop()
-	d3 := newDeploykitAt(t, st, deploykit.Keyring{Current: k2}, addr)
-	waitFor(t, "a session under k2 alone", func() bool { return d3.status(org, srv.ID).Connected })
-	waitFor(t, "k1 to be dropped", func() bool { return slices.Equal(a.pins(t), []string{k2.ID()}) })
-
-	ak, _ := os.ReadFile(a.paths.AuthorizedKeys)
-	if strings.Contains(string(ak), authorizedKey(newKeyPair(k1).tunnel.PublicKey())) {
-		t.Errorf("authorized_keys still lets k1's tunnel key log in to sshd as deploykit")
-	}
-	sc, err := rogueListenSession(t, port, srv.ID, newKeyPair(k1).session)
-	if err == nil && rogueExec(t, sc, a) {
-		t.Errorf("a deploykit holding only the dropped key k1 ran a command on the agent")
-	}
-}
-
-func TestAgentService_RevokedKeyLosesItsLiveSession(t *testing.T) {
+func TestAgentService_RevokedKeyOpensNothingAnyMore(t *testing.T) {
 	t.Parallel()
 	st := newStore()
 	k1, k2 := deploykit.NewKey(), deploykit.NewKey()
@@ -182,6 +151,16 @@ func TestAgentService_RevokedKeyLosesItsLiveSession(t *testing.T) {
 	await(t, "the session opened under k1 to end once k1 is revoked", revoked)
 	if rogueExec(t, rogue, a) {
 		t.Errorf("after k1 was revoked, a session opened under k1 still ran a command")
+	}
+	waitFor(t, "sshd to let k2's tunnel key in and k1's no more", func() bool {
+		ak, _ := os.ReadFile(a.paths.AuthorizedKeys)
+		lets := func(k deploykit.Key) bool {
+			return strings.Contains(string(ak), authorizedKey(newKeyPair(k).tunnel.PublicKey()))
+		}
+		return lets(k2) && !lets(k1)
+	})
+	if _, err := rogueListenSession(t, port, srv.ID, newKeyPair(k1).session); err == nil {
+		t.Error("after k1 was revoked, the agent began a new session under k1")
 	}
 }
 

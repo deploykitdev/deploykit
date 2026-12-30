@@ -80,6 +80,22 @@ func TestAgentUpgrader(t *testing.T) {
 		})
 	})
 
+	t.Run("AgentThatNeverAnswersHoldsUpTheRestOnlyForAWhile", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := &fleet{hangs: true}
+			org := newOrgID()
+			a, b := f.add(org, "1.0.0"), f.add(org, "1.0.0")
+			f.open(t)
+
+			time.Sleep(4 * time.Minute)
+			f.mustUpgraded(t, a)
+			time.Sleep(2 * time.Minute)
+			f.mustUpgraded(t, a, b)
+			f.mustFailed(t, a, "")
+			f.mustFailed(t, b, "")
+		})
+	})
+
 	t.Run("RefusedBuildStopsItsOrganization", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			f := &fleet{}
@@ -324,6 +340,7 @@ type fleet struct {
 	err      error
 	drops    bool
 	lingers  bool
+	hangs    bool
 	upload   time.Duration
 }
 
@@ -362,10 +379,16 @@ func (f *fleet) FindRunningJobs(context.Context) ([]*deploykit.Job, error) {
 }
 
 func (f *fleet) upgrade(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ServerID) error {
+	f.mu.Lock()
+	f.upgraded = append(f.upgraded, id)
+	f.mu.Unlock()
+	if f.hangs {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	time.Sleep(f.upload)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.upgraded = append(f.upgraded, id)
 	if f.drops || f.err == nil && !f.lingers {
 		f.find(orgID, id).ConnectedAt = time.Time{}
 	}

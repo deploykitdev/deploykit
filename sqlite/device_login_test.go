@@ -114,6 +114,32 @@ func TestDeviceLoginService(t *testing.T) {
 		}
 	})
 
+	t.Run("LeavesOtherLoginsAlone", func(t *testing.T) {
+		d := mustOpenDeviceLogins(t)
+		otherSecret, otherCode := d.mustStart(t)
+		other, err := d.FindPendingDeviceLogin(ctx, otherCode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secret, code := d.mustStart(t)
+
+		unknown := deploykit.NewDeviceCode()
+		_, err = d.FindPendingDeviceLogin(ctx, unknown)
+		mustCode(t, err, deploykit.ENOTFOUND)
+		mustCode(t, d.ApproveDeviceLogin(ctx, d.jo.ID, unknown), deploykit.ENOTFOUND)
+		_, err = d.CollectDeviceLogin(ctx, deploykit.NewDeviceLoginSecret())
+		mustCode(t, err, deploykit.ENOTFOUND)
+
+		d.mustApprove(t, code)
+		if result, err := d.CollectDeviceLogin(ctx, otherSecret); err != nil || !result.Pending() {
+			t.Fatalf("other: result=%+v err=%v, want still pending", result, err)
+		}
+		if result, err := d.CollectDeviceLogin(ctx, secret); err != nil || result.Pending() {
+			t.Fatalf("result=%+v err=%v, want a token", result, err)
+		}
+		mustStored(t, other)(d.FindPendingDeviceLogin(ctx, otherCode))
+	})
+
 	t.Run("ErrApprovedCodeIsSpent", func(t *testing.T) {
 		d := mustOpenDeviceLogins(t)
 		eve := MustCreateUser(t, ctx, d.db, &deploykit.User{Name: "Eve", Email: "eve@example.com"})
@@ -169,9 +195,12 @@ func TestDeviceLoginService(t *testing.T) {
 
 	t.Run("ErrTooManyPending", func(t *testing.T) {
 		d := mustOpenDeviceLogins(t)
-		for range deploykit.MaxPendingDeviceLogins {
-			d.mustStart(t)
-		}
+		mustExec(t, d.db, `
+			WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+			INSERT INTO device_logins (id, secret_hash, code_hash, name, client, created_at, expires_at)
+			SELECT 'devlogin_' || printf('%026d', i), 's' || i, 'c' || i, 'laptop', '', ?2, ?3 FROM n
+		`, deploykit.MaxPendingDeviceLogins-1, (*sqlite.NullTime)(&d.now), (*sqlite.NullTime)(ptr(d.now.Add(deploykit.DeviceLoginLifetime))))
+		d.mustStart(t)
 		_, _, err := d.CreateDeviceLogin(ctx, &deploykit.DeviceLogin{Name: "laptop"})
 		mustCode(t, err, deploykit.ETOOMANYREQUESTS)
 

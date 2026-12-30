@@ -3,12 +3,14 @@ package ssh
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -116,26 +118,32 @@ func TestAgentService_StartJob_OutputSurvivesAFailedWrite(t *testing.T) {
 	}
 }
 
-func TestAgentService_StartJob_StoresEachByteOnce(t *testing.T) {
+func TestAgentService_StartJob_LongOutputIsStoredAsItComesAndWhole(t *testing.T) {
 	t.Parallel()
-	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
-	d.JobOutputInterval = 5 * time.Millisecond
-	srv, join := d.newServer(t, nil)
-	a := newAgent(t, join, nil)
-	a.run(t)
-	job := startJob(t, d, a, srv)
-	const lines = 40
-	for range lines {
-		a.jobs.write(job.ID, strings.Repeat("x", 32<<10))
-		time.Sleep(5 * time.Millisecond)
-	}
-	a.jobs.finish(job.ID, 0)
-	got := waitJob(t, d.st, job.ID, deploykit.JobSucceeded)
-	d.st.mu.Lock()
-	defer d.st.mu.Unlock()
-	if want := int64(lines * 32 << 10); got.OutputLen != want || d.st.appended != want {
-		t.Errorf("%d bytes of output took %d bytes of writes, want %d of each", got.OutputLen, d.st.appended, want)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		d := newDeploykitInMemory(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+		d.JobOutputInterval = time.Hour
+		srv, join := d.newServer(t, nil)
+		a := newAgent(t, join, nil)
+		a.HTTPClient = d.httpClient
+		a.run(t)
+		job := startJob(t, d, a, srv)
+
+		var printed strings.Builder
+		for i := 0; printed.Len() < 3*jobOutputChunk; i++ {
+			fmt.Fprintf(&printed, "line %d\n", i)
+		}
+		a.jobs.write(job.ID, printed.String())
+		synctest.Wait()
+		if got := d.st.job(job.ID); got.OutputLen < 2*jobOutputChunk || got.State != deploykit.JobRunning {
+			t.Errorf("%d bytes are stored while the job is %s, want at least %d while it runs", got.OutputLen, got.State, 2*jobOutputChunk)
+		}
+		a.jobs.finish(job.ID, 0)
+		got := waitJob(t, d.st, job.ID, deploykit.JobSucceeded)
+		if out := d.st.output(job.ID); out != printed.String() || got.OutputLen != int64(printed.Len()) {
+			t.Errorf("%d bytes are stored, recorded as %d, that aren't the %d printed", len(out), got.OutputLen, printed.Len())
+		}
+	})
 }
 
 func TestAgentService_EndedJobsLeaveTheServer(t *testing.T) {
@@ -407,7 +415,6 @@ func TestAgent_UpgradeIsConfirmedOnlyOnceDeploykitAccepts(t *testing.T) {
 	b := agentOn(t, a.paths, &fakeMachine{}, newFakeJobs(), &fakeUpdater{})
 	stop := b.run(t)
 	waitFor(t, "a session with the silent deploykit", b.live)
-	time.Sleep(300 * time.Millisecond)
 	stop()
 	if n := b.updater.confirmations(); n != 0 {
 		t.Fatalf("an upgrade was confirmed by a session deploykit never accepted")
@@ -420,21 +427,4 @@ func TestAgent_UpgradeIsConfirmedOnlyOnceDeploykitAccepts(t *testing.T) {
 	c := agentOn(t, a.paths, &fakeMachine{}, newFakeJobs(), &fakeUpdater{})
 	c.run(t)
 	waitFor(t, "the upgrade to be confirmed", func() bool { return c.updater.confirmations() == 1 })
-}
-
-func TestAgentService_StartJob_LeavesTheCallersJobAlone(t *testing.T) {
-	t.Parallel()
-	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
-	srv, join := d.newServer(t, nil)
-	a := newAgent(t, join, nil)
-	a.run(t)
-	waitFor(t, "a session", func() bool { return d.status(org, srv.ID).Connected })
-	job := &deploykit.Job{ServerID: srv.ID, Argv: []string{"deploy"}}
-	if err := d.StartJob(context.Background(), org, job); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the job started", func() bool {
-		got, err := d.jobs.FindJobByID(context.Background(), org, job.ID)
-		return err == nil && got.Started && !job.Started
-	})
 }

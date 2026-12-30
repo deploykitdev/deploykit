@@ -7,12 +7,12 @@ import (
 	"io"
 	nethttp "net/http"
 	"net/http/httptest"
-	"net/http/httputil"
 	"net/netip"
-	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/deploykitdev/deploykit"
@@ -431,7 +431,7 @@ func TestServerShow_Baseline(t *testing.T) {
 			if err := d.baselines.RecordBaseline(t.Context(), org.ID, s.ID, tt.reports); err != nil {
 				t.Fatal(err)
 			}
-			out, err := c.run(t, "server", "show", "nas")
+			out, err := c.showServer(t.Context(), context.WithCancel, "nas")
 			if err != nil || !strings.HasPrefix(out, tt.status+"\n") || !strings.Contains(out, tt.want) || strings.Contains(out, tt.not) {
 				t.Errorf("err=%v\n%s", err, out)
 			}
@@ -465,7 +465,7 @@ func TestServerShow_Network(t *testing.T) {
 			if _, err := d.baselines.RecordNetwork(t.Context(), org.ID, s.ID, tt.report); err != nil {
 				t.Fatal(err)
 			}
-			out, err := c.run(t, "server", "show", "nas")
+			out, err := c.showServer(t.Context(), context.WithCancel, "nas")
 			if err != nil || !strings.HasPrefix(out, "✓ nas  Ready\n") || !strings.Contains(out, tt.want) || strings.Contains(out, tt.not) {
 				t.Errorf("err=%v\n%s", err, out)
 			}
@@ -533,25 +533,24 @@ func TestServerShow(t *testing.T) {
 	}
 }
 
-func TestServerShow_NetworkOfADisconnectedServerIsFromBefore(t *testing.T) {
+func TestServerShow_DisconnectedShowsItsNetworkFromBefore(t *testing.T) {
 	t.Parallel()
 	d, org, c := startWithServers(t)
 	s := d.mustServer(t, org, &deploykit.Server{Name: "nas", Status: deploykit.ServerReady})
 	if _, err := d.baselines.RecordNetwork(t.Context(), org.ID, s.ID, &deploykit.NetworkReport{Peers: []deploykit.PeerReport{{ServerID: deploykit.ServerID{1}, State: deploykit.PeerConnected}}}); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := c.run(t, "server", "show", "nas"); err != nil || !strings.Contains(out, "Network  10.93.0.1, last connected to 1 of 1 other server\n") {
+	out, err := c.run(t, "server", "show", "nas")
+	if err != nil || !strings.HasSuffix(out, "\n  Run  deployctl server agent install nas\n") {
 		t.Errorf("err=%v\n%s", err, out)
 	}
-}
-
-func TestServerShow_Disconnected(t *testing.T) {
-	t.Parallel()
-	d, org, c := startWithServers(t)
-	d.mustServer(t, org, &deploykit.Server{Name: "nas", Status: deploykit.ServerReady})
-	out, err := c.run(t, "server", "show", "nas")
-	if err != nil || !strings.Contains(out, "\n! Its agent isn't connected, and deploykit keeps trying to reach it.") || !strings.HasSuffix(out, "\n  Run  deployctl server agent install nas\n") {
-		t.Fatalf("err=%v\n%s", err, out)
+	for _, want := range []string{
+		"Network  10.93.0.1, last connected to 1 of 1 other server\n",
+		"\n! Its agent isn't connected, and deploykit keeps trying to reach it.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
 	}
 }
 
@@ -653,21 +652,118 @@ func TestServerAgentInstall_ErrNotWaitingForAnAgent(t *testing.T) {
 func TestInstallCommand_BehindAProxyThatHidesTheAddress(t *testing.T) {
 	t.Parallel()
 	d, _, _ := startWithServers(t)
-	hidden, err := url.Parse(d.url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	proxy := httptest.NewServer(&httputil.ReverseProxy{Transport: &nethttp.Transport{}, Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(hidden) }})
-	t.Cleanup(proxy.Close)
+	proxyURL := d.mustProxy(t, func(*nethttp.Request) {})
 	d.agents.InstallFn = func(_ *deploykit.Server, fallbackURL string) (*deploykit.AgentInstall, error) {
 		return &deploykit.AgentInstall{Join: "dkj_1", OneLiner: "from " + fallbackURL}, nil
 	}
-	ci := (&computer{}).with("DEPLOYCTL_URL", proxy.URL).with("DEPLOYCTL_TOKEN", d.mustToken(t))
+	ci := (&computer{}).with("DEPLOYCTL_URL", proxyURL).with("DEPLOYCTL_TOKEN", d.mustToken(t))
 	for _, args := range [][]string{{"server", "add", "nas"}, {"server", "agent", "install", "nas"}} {
-		if out, err := ci.run(t, append(args, "--no-wait")...); err != nil || !strings.HasSuffix(out, "\nfrom "+proxy.URL+"\n") {
+		if out, err := ci.run(t, append(args, "--no-wait")...); err != nil || !strings.HasSuffix(out, "\nfrom "+proxyURL+"\n") {
 			t.Errorf("deployctl %s: err=%v\n%s", strings.Join(args, " "), err, out)
 		}
 	}
+}
+
+func TestCtrlC_LeavesAChangeItsAnswer(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		command string
+		out     string
+		stillOn string
+	}{
+		{"server create web-2 --region fsn1 --size cx23 --yes", "", "Deploykit is still setting up web-2"},
+		{"server add pi", oneLiner, "The command above still works"},
+		{"server agent install nas", oneLiner, "The command above still works"},
+		{"server delete nas --yes", "", "Deploykit is still deleting nas"},
+		{"server delete web-1 --forget --yes", "✓ Removed web-1 from deploykit\n", ""},
+		{"logout", "✓ Logged out of ", ""},
+	} {
+		t.Run(tt.command, func(t *testing.T) {
+			t.Parallel()
+			d, c := startDeploykit(t, "jo@example.com"), newComputer(t)
+			org := d.mustOrganization(t, "Jo")
+			conn := d.mustConnect(t, org, "Hetzner")
+			d.mustServer(t, org, &deploykit.Server{Name: "nas", Status: deploykit.ServerRunning})
+			d.mustServer(t, org, &deploykit.Server{Name: "web-1", ConnectionID: conn.ID, Region: "fsn1", Size: "cx23", Status: deploykit.ServerFailed, Problem: deploykit.Errorf(deploykit.EFORBIDDEN, "Hetzner refused this token.")})
+			ctx, ctrlC := context.WithCancel(t.Context())
+			defer ctrlC()
+			proxyURL := d.mustProxy(t, func(r *nethttp.Request) {
+				if r.Method != nethttp.MethodGet {
+					ctrlC()
+				}
+			})
+			if err := saveLogin(c.getenv, defaultContext, login{URL: proxyURL, Token: d.mustToken(t), OwnsToken: true}); err != nil {
+				t.Fatal(err)
+			}
+
+			var out bytes.Buffer
+			err := c.runWith(ctx, "", &out, strings.Fields(tt.command)...)
+			if ctx.Err() == nil {
+				t.Fatalf("it changed nothing: err=%v", err)
+			}
+			if !strings.Contains(out.String(), tt.out) {
+				t.Errorf("output lacks %q:\n%s", tt.out, out.String())
+			}
+			if tt.stillOn == "" && err != nil || tt.stillOn != "" && (err == nil || shown(err) != "Stopped waiting. "+tt.stillOn+"\n") {
+				t.Errorf("err=%v, want %q", err, tt.stillOn)
+			}
+		})
+	}
+}
+
+func TestWatchServer_AMinuteWithoutAnAnswer(t *testing.T) {
+	t.Parallel()
+	watch := func(t *testing.T, find func(look int64) *deploykit.Server) (took time.Duration, err error) {
+		t.Helper()
+		var looks atomic.Int64
+		srv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+			// testing/synctest: a goroutine reading an idle connection isn't durably blocked, so time would stop.
+			w.Header().Set("Connection", "close")
+			s := find(looks.Add(1))
+			if s == nil {
+				w.WriteHeader(nethttp.StatusBadGateway)
+				return
+			}
+			json.NewEncoder(w).Encode(http.ServerResponse{Server: s})
+		}))
+		t.Cleanup(srv.Close)
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(http.WithClientTimeout(t.Context(), hung), time.Hour)
+			defer cancel()
+			o := &organization{Organization: &deploykit.Organization{ID: deploykit.OrganizationID{1}}, client: http.NewClient(srv.URL, "dkp_1")}
+			started := time.Now()
+			_, err = o.watchServer(ctx, newTerminal(io.Discard, func(string) string { return "" }), &http.ServerResponse{Server: &deploykit.Server{ID: deploykit.ServerID{1}}}, "", func(s *http.ServerResponse) (string, bool, error) {
+				return "", s.Status == deploykit.ServerReady, nil
+			})
+			took = time.Since(started)
+		})
+		return took, err
+	}
+
+	t.Run("RiddenOutEachTime", func(t *testing.T) {
+		t.Parallel()
+		const silence = 30
+		took, err := watch(t, func(look int64) *deploykit.Server {
+			switch look {
+			case silence:
+				return &deploykit.Server{Status: deploykit.ServerRunning}
+			case 2 * silence:
+				return &deploykit.Server{Status: deploykit.ServerReady}
+			}
+			return nil
+		})
+		if err != nil || took <= longestSilence {
+			t.Errorf("err=%v after %s", err, took)
+		}
+	})
+
+	t.Run("ErrLonger", func(t *testing.T) {
+		t.Parallel()
+		took, err := watch(t, func(int64) *deploykit.Server { return nil })
+		if err == nil || !strings.HasSuffix(err.Error(), "answered 502 Bad Gateway") || took <= longestSilence || took > longestSilence+slowestLookDelay {
+			t.Errorf("err=%v after %s", err, took)
+		}
+	})
 }
 
 func TestServerAgentUpgrade(t *testing.T) {

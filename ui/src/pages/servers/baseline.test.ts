@@ -26,6 +26,19 @@ test("the rows keep one order, and what the server hasn't got to yet waits", () 
   assert.deepEqual(rows([]), []);
 });
 
+test("a row is settled once there is nothing left to do", () => {
+  const settled = (state: BaselineReport["state"], want: BaselineReport["want"] = "on", connected = true) => baselineRows(kept([report("security_updates", { state, want })], { connected }), now)[1].settled;
+  for (const state of ["ok", "not_needed", "unsupported"] as const) assert.equal(settled(state), true, state);
+  for (const state of ["fixing", "waiting", "failed"] as const) assert.equal(settled(state), false, state);
+  assert.equal(settled("ok", "off"), false, "the setting changed since");
+  assert.equal(settled("ok", "off", false), false, "the setting changed while the server was away");
+});
+
+test("a server is being set up while any item is being fixed", () => {
+  assert.equal(isSettingUp(kept([report("docker", { state: "fixing" }), report("time_sync")])), true);
+  assert.equal(isSettingUp(kept([report("docker"), report("time_sync", { state: "failed" })])), false);
+});
+
 test("a server that can't do something has no setting for it", () => {
   const supported = baselineRows(kept([report("docker"), report("security_updates", { state: "unsupported" })]), now).map((r) => r.supported);
   assert.deepEqual(supported, [true, false, true]);

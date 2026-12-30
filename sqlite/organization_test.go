@@ -174,15 +174,6 @@ func TestOrganizationService_FindOrganizations(t *testing.T) {
 			t.Fatalf("orgs=%+v n=%d err=%v, want none", orgs, n, err)
 		}
 	})
-
-	t.Run("ErrNotFound", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		id := deploykit.NewID[deploykit.Organization](&deploykit.IDGenerator{}, time.Now())
-		_, err := sqlite.NewOrganizationService(db).FindOrganizationByID(context.Background(), id)
-		if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
-			t.Fatalf("code=%q, want %q", code, deploykit.ENOTFOUND)
-		}
-	})
 }
 
 func TestOrganizationService_UpdateOrganization(t *testing.T) {
@@ -191,7 +182,9 @@ func TestOrganizationService_UpdateOrganization(t *testing.T) {
 	t.Run("OK", func(t *testing.T) {
 		db := sqlitetest.MustOpenDB(t)
 		ctx := context.Background()
-		org := MustCreateOrganization(t, ctx, db, "Jo", mustUser(t, db, "jo@example.com").ID)
+		jo := mustUser(t, db, "jo@example.com")
+		org := MustCreateOrganization(t, ctx, db, "Jo", jo.ID)
+		other := MustCreateOrganization(t, ctx, db, "Other", jo.ID)
 		later := org.CreatedAt.Add(time.Hour)
 		db.Now = func() time.Time { return later }
 		s := sqlite.NewOrganizationService(db)
@@ -207,6 +200,7 @@ func TestOrganizationService_UpdateOrganization(t *testing.T) {
 		if found, err := s.FindOrganizationByID(ctx, org.ID); err != nil || found.Name != "Northwind" {
 			t.Fatalf("found %+v, %v; want the new name stored", found, err)
 		}
+		mustStored(t, other)(s.FindOrganizationByID(ctx, other.ID))
 	})
 
 	// The rejected state comes back, for the form to show.
@@ -231,7 +225,11 @@ func TestOrganizationService_DeleteOrganization(t *testing.T) {
 	t.Run("OK", func(t *testing.T) {
 		db := sqlitetest.MustOpenDB(t)
 		ctx := context.Background()
-		org := MustCreateOrganization(t, ctx, db, "Jo", mustUser(t, db, "jo@example.com").ID)
+		jo := mustUser(t, db, "jo@example.com")
+		org := MustCreateOrganization(t, ctx, db, "Jo", jo.ID)
+		empty := MustCreateOrganization(t, ctx, db, "Empty", jo.ID)
+		withServer, conn := mustOrganizationWithConnection(t, db, "bo@example.com")
+		mustServer(t, db, withServer.ID, conn.ID, "web-1")
 		s := sqlite.NewOrganizationService(db)
 
 		if err := s.DeleteOrganization(ctx, org.ID); err != nil {
@@ -246,6 +244,8 @@ func TestOrganizationService_DeleteOrganization(t *testing.T) {
 		if err := s.DeleteOrganization(ctx, org.ID); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
 			t.Fatalf("second delete: %v, want ENOTFOUND", err)
 		}
+		mustStored(t, empty)(s.FindOrganizationByID(ctx, empty.ID))
+		mustStored(t, withServer)(s.FindOrganizationByID(ctx, withServer.ID))
 	})
 
 	t.Run("UserDeleted", func(t *testing.T) {

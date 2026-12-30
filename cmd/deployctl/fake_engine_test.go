@@ -13,6 +13,7 @@ type fakeEngine struct {
 	mu         sync.Mutex
 	containers []*deploykit.Container
 	changed    func(deploykit.AppID)
+	started    func(*deploykit.Container)
 	logs       []*deploykit.LogLine
 }
 
@@ -56,6 +57,9 @@ func (e *fakeEngine) CreateContainer(_ context.Context, app *deploykit.AppSpec, 
 func (e *fakeEngine) StartContainer(_ context.Context, c *deploykit.Container) error {
 	return e.change(c, func(started *deploykit.Container) {
 		started.Status, started.StartedAt = deploykit.ContainerStarting, time.Now()
+		if e.started != nil {
+			e.started(started)
+		}
 	})
 }
 

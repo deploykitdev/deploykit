@@ -253,6 +253,8 @@ func TestAccessTokenService_TouchAccessToken(t *testing.T) {
 		ctx := context.Background()
 		user := MustCreateUser(t, ctx, db, &deploykit.User{Name: "Jo", Email: "jo@example.com"})
 		_, secret := mustCreateAccessToken(t, db, user.ID, time.Time{})
+		other, otherSecret := mustCreateAccessToken(t, db, user.ID, time.Time{})
+		other.User = user
 
 		now = start.Add(time.Hour)
 		token, err := s.FindAccessTokenBySecret(ctx, secret)
@@ -275,6 +277,7 @@ func TestAccessTokenService_TouchAccessToken(t *testing.T) {
 		if !got.UsedAt.Equal(now) {
 			t.Fatalf("stored UsedAt=%v, want %v", got.UsedAt, now)
 		}
+		mustStored(t, other)(s.FindAccessTokenBySecret(ctx, otherSecret))
 	})
 
 	t.Run("ErrExpired", func(t *testing.T) {
@@ -307,6 +310,8 @@ func TestAccessTokenService_DeleteAccessToken(t *testing.T) {
 		ctx := context.Background()
 		user := MustCreateUser(t, ctx, db, &deploykit.User{Name: "Jo", Email: "jo@example.com"})
 		token, secret := mustCreateAccessToken(t, db, user.ID, time.Time{})
+		other, otherSecret := mustCreateAccessToken(t, db, user.ID, time.Time{})
+		other.User = user
 
 		if err := s.DeleteAccessToken(ctx, user.ID, token.ID); err != nil {
 			t.Fatal(err)
@@ -315,6 +320,7 @@ func TestAccessTokenService_DeleteAccessToken(t *testing.T) {
 		if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
 			t.Fatalf("code=%q, want %q", code, deploykit.ENOTFOUND)
 		}
+		mustStored(t, other)(s.FindAccessTokenBySecret(ctx, otherSecret))
 	})
 
 	t.Run("ErrOtherUsers", func(t *testing.T) {

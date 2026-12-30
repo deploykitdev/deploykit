@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Server } from "../../api.ts";
-import { awaitingAgent, serverNote, serverStatus } from "./status.ts";
+import { awaitingAgent, inProgress, serverNote, serverStatus } from "./status.ts";
 
 const created = "2026-12-21T12:00:00.000Z";
 const at = (minutes: number) => new Date(Date.parse(created) + minutes * 60_000);
@@ -21,7 +21,7 @@ const server: Server = {
   updatedAt: created,
 };
 
-test("serverNote", () => {
+test("a server's note says what is wrong, or nothing", () => {
   const now = at(1);
   assert.equal(serverNote(server, now), undefined);
   assert.equal(serverNote({ ...server, attempts: 1 }, now), "1 attempt failed. Trying again.");
@@ -31,6 +31,8 @@ test("serverNote", () => {
   assert.equal(serverNote({ ...server, status: "ready" }, now), "deploykit keeps trying to reach its agent.");
   assert.equal(serverNote({ ...server, status: "ready", connected: true }, now), undefined);
   assert.equal(serverNote({ ...server, status: "ready", connected: true, agentVersion: "1.3.2", failedAgentVersion: "1.4.0" }, now), "Its agent couldn't be upgraded to 1.4.0.");
+  const noDocker = { item: "docker" as const, want: "on" as const, state: "failed" as const, since: created };
+  assert.equal(serverNote({ ...server, status: "ready", connected: true, baseline: [noDocker] }, now), "Couldn't keep Docker running");
 });
 
 test("only a ready server with its agent connected is healthy", () => {
@@ -52,4 +54,8 @@ test("awaitingAgent", () => {
   assert.equal(awaitingAgent({ status: "ready", connected: false }), true);
   assert.equal(awaitingAgent({ status: "ready", connected: true }), false);
   assert.equal(awaitingAgent({ status: "creating", connected: false }), false);
+});
+
+test("creating, starting and deleting are still in progress", () => {
+  assert.deepEqual((["creating", "starting", "running", "ready", "failed", "deleting"] as const).filter(inProgress), ["creating", "starting", "deleting"]);
 });

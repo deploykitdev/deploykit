@@ -225,6 +225,35 @@ func TestClouds_UpdateConnection(t *testing.T) {
 		})
 	}
 
+	t.Run("ErrServerUnsure", func(t *testing.T) {
+		conn := newTestConnection()
+		server := newTestServer(conn, deploykit.ServerRunning)
+		server.CloudID = "42"
+		outage := errors.New("connection reset by peer")
+		cloud := &mock.ServerCloud{
+			VerifyFn: func(ctx context.Context) error { return nil },
+			FindServerFn: func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
+				return nil, outage
+			},
+		}
+		connections := findingConnection(conn)
+		connections.UpdateConnectionFn = func(ctx context.Context, orgID deploykit.OrganizationID, id deploykit.ConnectionID, upd deploykit.ConnectionUpdate) (*deploykit.Connection, error) {
+			t.Error("stored credentials nobody saw reach the server")
+			return conn, nil
+		}
+		servers := &mock.ServerService{
+			FindServersFn: func(ctx context.Context, orgID deploykit.OrganizationID, filter deploykit.ServerFilter) ([]*deploykit.Server, int, error) {
+				return []*deploykit.Server{server}, 1, nil
+			},
+		}
+		c := deploykit.NewClouds(deploykit.NewProviders(testProvider(cloud)), connections, servers, nil, nil)
+
+		_, err := c.UpdateConnection(context.Background(), conn.OrganizationID, conn.ID, deploykit.ConnectionUpdate{Credentials: testCreds()})
+		if !errors.Is(err, outage) {
+			t.Fatalf("err=%v, want %v", err, outage)
+		}
+	})
+
 	t.Run("ErrProviderGone", func(t *testing.T) {
 		conn := newTestConnection()
 		conn.Provider = "gone"
@@ -424,23 +453,6 @@ func TestClouds_CreateServer(t *testing.T) {
 			fieldWant{Field: "region", Code: deploykit.FieldRequired, Message: "Choose a region."},
 			fieldWant{Field: "size", Code: deploykit.FieldRequired, Message: "Choose a size."},
 		)
-	})
-
-	t.Run("ErrName", func(t *testing.T) {
-		for _, name := range []string{"Web-1", "web_1", "-web", "web-", strings.Repeat("a", 64)} {
-			t.Run(name, func(t *testing.T) {
-				conn := newTestConnection()
-				c := deploykit.NewClouds(deploykit.NewProviders(&mock.Provider{InfoFn: testInfo}), &mock.ConnectionService{}, &mock.ServerService{}, nil, nil)
-				err := c.CreateServer(context.Background(), conn.OrganizationID, &deploykit.Server{ConnectionID: conn.ID, Name: name, Region: "fsn1", Size: "cx22"})
-				if code := deploykit.ErrorCode(err); code != deploykit.EINVALID {
-					t.Fatalf("code=%q, want %q", code, deploykit.EINVALID)
-				}
-				fields := deploykit.ErrorFields(err)
-				if len(fields) == 0 || fields[0].Field != "name" {
-					t.Fatalf("fields=%+v, want an error on name", fields)
-				}
-			})
-		}
 	})
 
 	t.Run("ErrRegion", func(t *testing.T) {
@@ -764,26 +776,6 @@ func TestClouds_Worker(t *testing.T) {
 		})
 	})
 
-	t.Run("FailsConflict", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			w := newWorker(t)
-			s := w.add(deploykit.ServerCreating)
-			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-				return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
-			}
-			w.cloud.CreateServerFn = func(ctx context.Context, r deploykit.ServerRequest) (*deploykit.CloudServer, error) {
-				return nil, deploykit.Errorf(deploykit.ECONFLICT, "The Hetzner project already has a server with this name.")
-			}
-			w.open(t)
-
-			got := w.servers.waitFor(t, s.ID, "failed", hasStatus(deploykit.ServerFailed))
-			if got.Problem == nil || got.Problem.Code != deploykit.ECONFLICT {
-				t.Fatalf("Problem=%v, want the provider's conflict", got.Problem)
-			}
-			w.close()
-		})
-	})
-
 	t.Run("ResumesCreated", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			w := newWorker(t)
@@ -856,7 +848,7 @@ func TestClouds_Worker(t *testing.T) {
 	})
 
 	t.Run("FailsRefused", func(t *testing.T) {
-		for _, code := range []string{deploykit.EINVALID, deploykit.EFORBIDDEN} {
+		for _, code := range []string{deploykit.EINVALID, deploykit.EFORBIDDEN, deploykit.ECONFLICT} {
 			t.Run(code, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					w := newWorker(t)
@@ -946,32 +938,6 @@ func TestClouds_Worker(t *testing.T) {
 				})
 			})
 		}
-	})
-
-	t.Run("DeletesAtOnceWhileWaiting", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			w := newWorker(t)
-			s := w.add(deploykit.ServerCreating)
-			w.cloud.FindServerFn = func(ctx context.Context, id deploykit.ServerID) (*deploykit.CloudServer, error) {
-				return nil, errors.New("connection reset by peer")
-			}
-			var deleted atomic.Bool
-			w.cloud.DeleteServerFn = func(ctx context.Context, id deploykit.ServerID) error {
-				deleted.Store(true)
-				return nil
-			}
-			w.open(t)
-			w.servers.waitFor(t, s.ID, "retried", hasAttempts(1))
-
-			if _, err := w.clouds.DeleteServer(context.Background(), s.OrganizationID, s.ID); err != nil {
-				t.Fatal(err)
-			}
-			w.servers.waitFor(t, s.ID, "forgotten", forgotten)
-			if !deleted.Load() {
-				t.Fatal("not deleted at the provider")
-			}
-			w.close()
-		})
 	})
 
 	t.Run("MaxSteps", func(t *testing.T) {
@@ -1093,9 +1059,7 @@ func TestClouds_Worker(t *testing.T) {
 		})
 	})
 
-	// Deleting has no deadline: giving up would leave a server billing at
-	// the provider with no record of it.
-	t.Run("RetriesDeletePastStartTimeout", func(t *testing.T) {
+	t.Run("RetriesDeletePastStartTimeoutNeverWaitingLongerThanMaxRetryDelay", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			w := newWorker(t)
 			s := w.add(deploykit.ServerDeleting)
@@ -1107,7 +1071,8 @@ func TestClouds_Worker(t *testing.T) {
 			}
 			w.open(t)
 
-			for n := range int64(3) {
+			const attemptsPastTheCap = 8
+			for n := range int64(attemptsPastTheCap) {
 				mustWait(t, "another attempt", func() bool { return deletes.Load() > n })
 				w.servers.waitFor(t, s.ID, "retried", hasAttempts(int(n)+1))
 				w.clock.add(w.clouds.MaxRetryDelay)
@@ -1167,6 +1132,37 @@ func TestClouds_Worker(t *testing.T) {
 			w.mustLogNothing(t)
 		})
 	})
+
+	for name, answer := range map[string]error{
+		"Refused": deploykit.Errorf(deploykit.EINVALID, "The provider has no more of this size."),
+		"Lost":    errors.New("connection reset by peer"),
+	} {
+		t.Run("DeletedWhileCreatingIs"+name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorker(t)
+				s := w.add(deploykit.ServerCreating)
+				entered, proceed := make(chan struct{}, 1), make(chan struct{})
+				w.cloud.FindServerFn = func(context.Context, deploykit.ServerID) (*deploykit.CloudServer, error) {
+					return nil, deploykit.Errorf(deploykit.ENOTFOUND, "Server not found.")
+				}
+				w.cloud.CreateServerFn = func(context.Context, deploykit.ServerRequest) (*deploykit.CloudServer, error) {
+					signal(entered)
+					<-proceed
+					return nil, answer
+				}
+				w.cloud.DeleteServerFn = func(context.Context, deploykit.ServerID) error { return nil }
+				w.open(t)
+
+				mustReceive(t, entered, "CreateServer")
+				if _, err := w.clouds.DeleteServer(context.Background(), s.OrganizationID, s.ID); err != nil {
+					t.Fatal(err)
+				}
+				close(proceed)
+				w.servers.waitFor(t, s.ID, "forgotten", forgotten)
+				w.close()
+			})
+		})
+	}
 
 	t.Run("OneStepPerServer", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {

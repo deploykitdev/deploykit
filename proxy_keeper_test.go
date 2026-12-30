@@ -48,6 +48,20 @@ func TestProxyKeeper_LeavesTheProxyAloneUntilItIsToldTheRoutes(t *testing.T) {
 	})
 }
 
+func TestProxyKeeper_DeletesTheProxyWhenToldAfterARestartThatThereAreNoRoutes(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newProxyFixture(t)
+		f.apply(proxyRoute("a.test", 1))
+		f.keeper.Close()
+		f.did = nil
+		f.open()
+		f.apply()
+		f.mustHaveDone("delete")
+		f.mustServe("")
+	})
+}
+
 func TestProxyKeeper_WaitsForCaddyToListen(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

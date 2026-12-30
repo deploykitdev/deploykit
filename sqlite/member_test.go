@@ -5,7 +5,6 @@ import (
 	"slices"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/internal/sqlitetest"
@@ -43,17 +42,6 @@ func TestMemberService_FindMembers(t *testing.T) {
 		role := deploykit.RoleAdmin
 		if _, n, err := sqlite.NewMemberService(db).FindMembers(ctx, org.ID, deploykit.MemberFilter{Role: &role}); err != nil || n != 1 {
 			t.Fatalf("admins=%d err=%v, want 1", n, err)
-		}
-	})
-
-	t.Run("ErrNotFound", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		ctx := context.Background()
-		org := MustCreateOrganization(t, ctx, db, "Jo", mustUser(t, db, "jo@example.com").ID)
-		id := deploykit.NewID[deploykit.Member](&deploykit.IDGenerator{}, time.Now())
-		_, err := sqlite.NewMemberService(db).FindMemberByID(ctx, org.ID, id)
-		if code := deploykit.ErrorCode(err); code != deploykit.ENOTFOUND {
-			t.Fatalf("code=%q, want %q", code, deploykit.ENOTFOUND)
 		}
 	})
 
@@ -202,12 +190,13 @@ func TestMemberService_UpdateMember(t *testing.T) {
 		ctx := context.Background()
 		jo := mustUser(t, db, "jo@example.com")
 		org := MustCreateOrganization(t, ctx, db, "Jo", jo.ID)
+		MustCreateOrganization(t, ctx, db, "Other", mustUser(t, db, "bo@example.com").ID)
 		owner := sqlitetest.MustOwner(t, db, org.ID)
 
 		role := deploykit.RoleAdmin
 		got, err := sqlite.NewMemberService(db).UpdateMember(ctx, org.ID, jo.ID, owner.ID, deploykit.MemberUpdate{Role: &role})
-		if code := deploykit.ErrorCode(err); code != deploykit.ECONFLICT {
-			t.Fatalf("code=%q, want %q", code, deploykit.ECONFLICT)
+		if want := "An organization needs an owner. Make another member an owner first."; deploykit.ErrorCode(err) != deploykit.ECONFLICT || deploykit.ErrorMessage(err) != want {
+			t.Fatalf("err=%v, want ECONFLICT, %s", err, want)
 		}
 		if got == nil || got.Role != deploykit.RoleAdmin {
 			t.Fatalf("got %+v, want the rejected state", got)
@@ -421,12 +410,13 @@ func TestMemberService_DeleteMember(t *testing.T) {
 		ctx := context.Background()
 		jo := mustUser(t, db, "jo@example.com")
 		org := MustCreateOrganization(t, ctx, db, "Jo", jo.ID)
+		MustCreateOrganization(t, ctx, db, "Other", mustUser(t, db, "bo@example.com").ID)
 		mustAddMember(t, db, org.ID, "ana@example.com", deploykit.RoleAdmin)
 		owner := sqlitetest.MustOwner(t, db, org.ID)
 
 		err := sqlite.NewMemberService(db).DeleteMember(ctx, org.ID, jo.ID, owner.ID)
-		if code := deploykit.ErrorCode(err); code != deploykit.ECONFLICT {
-			t.Fatalf("code=%q, want %q", code, deploykit.ECONFLICT)
+		if want := "An organization needs an owner. Make another member an owner first."; deploykit.ErrorCode(err) != deploykit.ECONFLICT || deploykit.ErrorMessage(err) != want {
+			t.Fatalf("err=%v, want ECONFLICT, %s", err, want)
 		}
 		if found := sqlitetest.MustOwner(t, db, org.ID); found.ID != owner.ID {
 			t.Fatal("owner changed")

@@ -50,9 +50,13 @@ func TestNetworkKeeper_TriesEachEndpointUntilOneAnswers(t *testing.T) {
 		time.Sleep(f.keeper.TryEndpointFor + f.keeper.ConnectInterval)
 		f.mustHaveTried(privateB)
 		f.mustBe("2 connected at " + privateB)
+		joined := f.latest().Peers[0].Since
 		time.Sleep(time.Hour)
 		f.mustHaveTried()
 		f.mustBe("2 connected at " + privateB)
+		if since := f.latest().Peers[0].Since; !since.Equal(joined) {
+			t.Errorf("since=%s after an idle hour, want %s", since, joined)
+		}
 	})
 }
 
@@ -112,23 +116,6 @@ func TestNetworkKeeper_SaysWhenAPeerIsGoneAndBack(t *testing.T) {
 		f.answer(publicB)
 		time.Sleep(2 * f.keeper.CheckInterval)
 		f.mustBe("2 connected at " + publicB)
-	})
-}
-
-func TestNetworkKeeper_AnIdleTunnelStaysConnected(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newNetworkFixture(t)
-		f.answer(publicB)
-		f.apply(f.peer(2, publicB, privateB))
-		time.Sleep(f.keeper.ConnectInterval)
-		joined := f.latest().Peers[0].Since
-		time.Sleep(time.Hour)
-		f.mustBe("2 connected at " + publicB)
-		if since := f.latest().Peers[0].Since; !since.Equal(joined) {
-			t.Errorf("since=%s, want %s", since, joined)
-		}
-		f.mustHaveTried(publicB)
 	})
 }
 
@@ -305,9 +292,10 @@ func TestNetworkKeeper_TwoServersThatOnlyLetAnswersInMeet(t *testing.T) {
 				a.apply()
 				b.apply()
 				openedAt := map[*networkFixture]time.Time{}
-				send := func(from, to *networkFixture) {
+				aKey, bKey := a.key(), b.key()
+				send := func(from, to *networkFixture, toKey deploykit.NetworkKey) {
 					var sent bool
-					from.set(func() { sent = from.endpoints[to.key()] == netip.MustParseAddrPort(publicB) })
+					from.set(func() { sent = from.endpoints[toKey] == netip.MustParseAddrPort(publicB) })
 					if !sent {
 						return
 					}
@@ -321,15 +309,19 @@ func TestNetworkKeeper_TwoServersThatOnlyLetAnswersInMeet(t *testing.T) {
 					for range d / kernelTriesEvery {
 						time.Sleep(kernelTriesEvery)
 						synctest.Wait()
-						send(a, b)
-						send(b, a)
+						send(a, b, bKey)
+						send(b, a, aKey)
 					}
 				}
 				endpoints := endpointsAt(append([]string{publicB}, wrong...)...)
-				a.apply(deploykit.NetworkPeer{ServerID: deploykit.ServerID{2}, Address: serverAddress(2), Key: b.key(), Endpoints: endpoints})
+				a.apply(deploykit.NetworkPeer{ServerID: deploykit.ServerID{2}, Address: serverAddress(2), Key: bKey, Endpoints: endpoints})
 				pass(2*time.Minute + apart)
-				b.apply(deploykit.NetworkPeer{ServerID: deploykit.ServerID{1}, Address: serverAddress(2), Key: a.key(), Endpoints: endpoints})
-				pass(10 * time.Minute)
+				b.apply(deploykit.NetworkPeer{ServerID: deploykit.ServerID{1}, Address: serverAddress(2), Key: aKey, Endpoints: endpoints})
+				connected := func(f *networkFixture) bool { return f.latest().Peers[0].State == deploykit.PeerConnected }
+				for waited := time.Duration(0); waited < 10*time.Minute && !(connected(a) && connected(b)); waited += 15 * time.Second {
+					pass(15 * time.Second)
+				}
+				pass(3 * a.keeper.SilentAfter)
 				a.mustBe("2 connected at " + publicB)
 				b.mustBe("1 connected at " + publicB)
 			})
@@ -405,6 +397,33 @@ func TestNetworkKeeper_GoesOnFromWhatItSaved(t *testing.T) {
 		time.Sleep(f.keeper.ConnectInterval)
 		f.mustBe("2 connected at " + publicB)
 		if got := f.latest().Key; got != key {
+			t.Errorf("key=%s after a reboot, want %s", got, key)
+		}
+	})
+}
+
+func TestNetworkKeeper_MakesAKeyOfItsOwnAndKeepsIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		newServer := func() *networkFixture {
+			f := newNetworkFixture(t)
+			f.keeper.Close()
+			f.saved = nil
+			f.open()
+			f.apply()
+			return f
+		}
+		a, b := newServer(), newServer()
+		key := a.latest().Key
+		if other := b.latest().Key; !key.Valid() || !other.Valid() || key == other {
+			t.Fatalf("keys %q and %q, want one each", key, other)
+		}
+		a.apply(a.peer(2, publicB))
+		if got := a.latest().Key; got != key {
+			t.Errorf("key=%s once it has a peer, want %s", got, key)
+		}
+		a.reboot()
+		if got := a.latest().Key; got != key {
 			t.Errorf("key=%s after a reboot, want %s", got, key)
 		}
 	})

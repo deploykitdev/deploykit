@@ -16,26 +16,34 @@ import (
 
 func TestNextServerAddress(t *testing.T) {
 	t.Parallel()
-	var taken []netip.Addr
-	for {
+	next := func(taken []netip.Addr) netip.Addr {
+		t.Helper()
 		a, err := deploykit.NextServerAddress(taken)
-		if deploykit.ErrorCode(err) == deploykit.ECONFLICT {
-			break
-		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !deploykit.PrivateRange.Contains(a) || slices.Contains(taken, a) {
-			t.Fatalf("got %s after %d addresses", a, len(taken))
-		}
+		return a
+	}
+	first, last := serverAddress(1), netip.MustParseAddr("10.93.15.254")
+	var taken []netip.Addr
+	for a := first; a.Compare(last) <= 0; a = a.Next() {
 		taken = append(taken, a)
 	}
-	if len(taken) != 4094 || taken[0] != serverAddress(1) {
-		t.Errorf("%d addresses from %s", len(taken), taken[0])
+	if got := next(nil); got != first {
+		t.Errorf("first=%s, want %s", got, first)
+	}
+	if got := next(taken[:300]); got != taken[300] {
+		t.Errorf("got %s after 300 addresses, want %s", got, taken[300])
+	}
+	if got := next(taken[:len(taken)-1]); got != last {
+		t.Errorf("last=%s, want %s", got, last)
+	}
+	if a, err := deploykit.NextServerAddress(taken); deploykit.ErrorCode(err) != deploykit.ECONFLICT {
+		t.Errorf("got %s, %v when all are taken, want %s", a, err, deploykit.ECONFLICT)
 	}
 	freed := taken[7]
-	if a, err := deploykit.NextServerAddress(slices.Delete(taken, 7, 8)); err != nil || a != freed {
-		t.Errorf("got %s, %v, want %s used again", a, err, freed)
+	if got := next(slices.Delete(taken, 7, 8)); got != freed {
+		t.Errorf("got %s, want %s used again", got, freed)
 	}
 }
 

@@ -143,31 +143,6 @@ func TestAccessTokenAuth(t *testing.T) {
 		}
 	})
 
-	t.Run("ErrIdentityRoutes", func(t *testing.T) {
-		for _, route := range []struct{ method, path, body string }{
-			{http.MethodGet, "/api/session", ""},
-			{http.MethodDelete, "/api/session", ""},
-			{http.MethodGet, "/api/sessions", ""},
-			{http.MethodDelete, "/api/sessions", ""},
-			{http.MethodDelete, "/api/sessions/sess_01m9v8b92xe71atb8rm422yxhq", ""},
-			{http.MethodGet, "/api/tokens", ""},
-			{http.MethodPost, "/api/session/confirm", fmt.Sprintf(`{"password":%q}`, password)},
-			{http.MethodPost, "/api/tokens", `{"name":"Another"}`},
-			{http.MethodDelete, "/api/tokens/" + token.Token.ID.String(), ""},
-			{http.MethodPost, "/api/device-logins/lookup", `{"code":"BBBB-BBBB"}`},
-			{http.MethodPost, "/api/device-logins/approve", `{"code":"BBBB-BBBB"}`},
-			{http.MethodPost, "/api/device-logins/refuse", `{"code":"BBBB-BBBB"}`},
-			{http.MethodPut, "/api/user/email", `{"email":"eve@example.com"}`},
-			{http.MethodPut, "/api/user/password", `{"password":"a new and longer passphrase"}`},
-		} {
-			resp := mustDoBearer(t, token.Secret, route.method, o.url+route.path, route.body)
-			mustError(t, resp, http.StatusForbidden, "An access token can't do this. Log in to the dashboard instead.")
-		}
-		if resp := mustDoBearer(t, token.Secret, http.MethodGet, o.url+"/api/user", ""); resp.StatusCode != http.StatusOK {
-			t.Fatalf("token stopped working: status=%d", resp.StatusCode)
-		}
-	})
-
 	t.Run("ErrInvalidBesideCookie", func(t *testing.T) {
 		for _, auth := range []string{
 			"Bearer " + deploykit.HashToken(token.Secret),

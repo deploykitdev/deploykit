@@ -83,6 +83,10 @@ func TestAppLifecycle(t *testing.T) {
 	}
 
 	first := app.DeploymentID
+	a.mustRecord(t, &deploykit.AppState{AppID: app.ID, DeploymentID: first, Phase: deploykit.AppPulling})
+	if body := mustBody(t, mustDo(t, member, http.MethodGet, url, "")); !strings.Contains(body, `"containers":[]`) {
+		t.Errorf("body=%s, want an empty list before there is any container", body)
+	}
 	a.mustRecord(t, &deploykit.AppState{AppID: app.ID, DeploymentID: first, Phase: deploykit.AppRunning})
 
 	deployments := url + "/deployments"
@@ -163,17 +167,6 @@ func TestAppDelete_KeepsDataUnlessAsked(t *testing.T) {
 	mustDecode(t, mustDo(t, admin, http.MethodDelete, url, ""), &app)
 	if app.Want != deploykit.WantRemoved || app.DeleteVolumes {
 		t.Fatalf("app=%+v, want it being removed and its data kept", app)
-	}
-}
-
-func TestAppView_BeforeAnyContainer(t *testing.T) {
-	t.Parallel()
-	a := startApps(t)
-	member := mustLogIn(t, a.url, "cy@example.com", password)
-	app := a.mustInstall(t, member, "Wiki", 3000)
-	a.mustRecord(t, &deploykit.AppState{AppID: app.ID, DeploymentID: app.DeploymentID, Phase: deploykit.AppPulling})
-	if body := mustBody(t, mustDo(t, member, http.MethodGet, a.apps+"/"+app.ID.String(), "")); !strings.Contains(body, `"containers":[]`) {
-		t.Fatalf("body=%s, want an empty list of containers", body)
 	}
 }
 

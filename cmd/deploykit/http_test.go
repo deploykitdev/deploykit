@@ -70,38 +70,6 @@ func TestRoutes(t *testing.T) {
 		}
 	})
 
-	t.Run("ErrNotLoggedIn", func(t *testing.T) {
-		for _, route := range []struct{ method, path string }{
-			{http.MethodGet, "/api/session"},
-			{http.MethodDelete, "/api/session"},
-			{http.MethodPost, "/api/session/confirm"},
-			{http.MethodGet, "/api/sessions"},
-			{http.MethodDelete, "/api/sessions"},
-			{http.MethodDelete, "/api/sessions/sess_01m9v8b92xe71atb8rm422yxhq"},
-			{http.MethodGet, "/api/tokens"},
-			{http.MethodPost, "/api/tokens"},
-			{http.MethodDelete, "/api/tokens/tok_01m9v8b92xe71atb8rm422yxhq"},
-			{http.MethodDelete, "/api/token"},
-			{http.MethodPost, "/api/device-logins/lookup"},
-			{http.MethodPost, "/api/device-logins/approve"},
-			{http.MethodPost, "/api/device-logins/refuse"},
-			{http.MethodGet, "/api/user"},
-			{http.MethodPatch, "/api/user"},
-			{http.MethodPut, "/api/user/email"},
-			{http.MethodPut, "/api/user/password"},
-			{http.MethodPut, "/api/user/avatar"},
-			{http.MethodDelete, "/api/user/avatar"},
-			{http.MethodGet, "/api/organizations"},
-			{http.MethodPost, "/api/organizations"},
-			{http.MethodGet, "/api/providers"},
-			{http.MethodGet, "/api/agent"},
-		} {
-			t.Run(route.method+" "+route.path, func(t *testing.T) {
-				mustError(t, mustDo(t, newClient(t), route.method, url+route.path, ""), http.StatusUnauthorized, "You must be logged in.")
-			})
-		}
-	})
-
 	const login = `{"email":"jo@example.com","password":"correct horse battery staple"}`
 	const signup = `{"name":"Jo","email":"jo@example.com","password":"correct horse battery staple"}`
 

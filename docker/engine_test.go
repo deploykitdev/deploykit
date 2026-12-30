@@ -159,19 +159,6 @@ func TestEngine(t *testing.T) {
 		}
 	})
 
-	t.Run("CancelledCreateIsFound", func(t *testing.T) {
-		t.Parallel()
-		app := newApp(t, engine, "exec sleep 600")
-		app.Containers[0].Mounts = []deploykit.TemplateMount{{Volume: "data", Path: "/data"}}
-		ctx, cancel := context.WithCancel(t.Context())
-		time.AfterFunc(2*time.Millisecond, cancel)
-		_, created := engine.CreateContainer(ctx, app, "web")
-		found, err := engine.FindContainers(t.Context(), app.AppID)
-		if err != nil || (created == nil) != (len(found) == 1) {
-			t.Errorf("created err=%v, found=%d err=%v", created, len(found), err)
-		}
-	})
-
 	t.Run("ErrRefusedCreateLeavesNoFiles", func(t *testing.T) {
 		t.Parallel()
 		app := newApp(t, engine, "exec sleep 600")
@@ -230,7 +217,7 @@ func TestEngine_KeepsPromises(t *testing.T) {
 	}
 }
 
-func TestEngine_RoomForMoreAppsThanDockerGives(t *testing.T) {
+func TestEngine_AnAppsNetworkIsSmall(t *testing.T) {
 	t.Parallel()
 	engine, _ := mustOpenEngine(t)
 	version, err := engine.Version(t.Context())
@@ -241,11 +228,12 @@ func TestEngine_RoomForMoreAppsThanDockerGives(t *testing.T) {
 	if n, err := strconv.Atoi(major); err != nil || n < 29 {
 		t.Skipf("Docker %s gives every network one of its 31 ranges", version)
 	}
-	enginetest.HoldNetworkSlot(t)
-	for range 40 {
-		if _, err := engine.CreateContainer(t.Context(), newAppInHeldSlot(t, engine, "exec sleep 600"), "web"); err != nil {
-			t.Fatal(err)
-		}
+	app := newApp(t, engine, "exec sleep 600")
+	if _, err := engine.CreateContainer(t.Context(), app, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if subnet := mustDocker(t, "network", "inspect", "-f", "{{(index .IPAM.Config 0).Subnet}}", app.AppID.String()); !strings.HasSuffix(subnet, "/24") {
+		t.Errorf("subnet=%s, want a /24", subnet)
 	}
 }
 
@@ -346,9 +334,7 @@ func mustOpenEngine(tb testing.TB) (*docker.Engine, string) {
 	if err := engine.Open(); err != nil {
 		tb.Fatal(err)
 	}
-	if err := engine.Ping(tb.Context()); err != nil {
-		tb.Skip("Docker isn't running")
-	}
+	enginetest.SkipWithoutDocker(tb, engine.Ping(tb.Context()))
 	tb.Cleanup(func() { engine.Close() })
 	if err := engine.PullImage(tb.Context(), busybox); err != nil {
 		tb.Fatal(err)

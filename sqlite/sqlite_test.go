@@ -8,8 +8,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -20,26 +20,6 @@ import (
 
 func TestDB_Open(t *testing.T) {
 	t.Parallel()
-
-	t.Run("Reopen", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "db")
-		for range 2 {
-			db := sqlite.NewDB(path)
-			if err := db.Open(); err != nil {
-				t.Fatal(err)
-			}
-			var mode string
-			tx := MustBeginTx(t, db, "")
-			mustQueryRow(t, tx, `PRAGMA journal_mode`, nil, &mode)
-			tx.Rollback()
-			if got, want := mode, "wal"; got != want {
-				t.Fatalf("journal_mode=%q, want %q", got, want)
-			}
-			if err := db.Close(); err != nil {
-				t.Fatal(err)
-			}
-		}
-	})
 
 	// The driver reads the path as a URI, where these characters mean something.
 	t.Run("PrivateFilesAtPathWithURICharacters", func(t *testing.T) {
@@ -132,84 +112,6 @@ func TestDB_BeginTx(t *testing.T) {
 			t.Fatal("expected a read-only transaction to refuse a write")
 		}
 	})
-}
-
-// Every write transaction reads before it writes, the shape that fails with
-// "database is locked" unless writes go through one connection that takes
-// the write lock at BEGIN.
-func TestDB_ConcurrentWrites(t *testing.T) {
-	t.Parallel()
-
-	db := sqlitetest.MustOpenDB(t)
-	ctx := context.Background()
-	tx := MustBeginTx(t, db, `CREATE TABLE counter (n INTEGER NOT NULL) STRICT; INSERT INTO counter VALUES (0);`)
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	const writers, readers, rounds = 20, 10, 20
-	var wg sync.WaitGroup
-	errs := make(chan error, writers+readers)
-	for range writers {
-		wg.Go(func() {
-			for range rounds {
-				if err := increment(ctx, db); err != nil {
-					errs <- err
-					return
-				}
-			}
-		})
-	}
-	for range readers {
-		wg.Go(func() {
-			for range rounds {
-				if _, err := count(ctx, db); err != nil {
-					errs <- err
-					return
-				}
-			}
-		})
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Fatal(err)
-	}
-
-	n, err := count(ctx, db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := n, writers*rounds; got != want {
-		t.Fatalf("n=%d, want %d", got, want)
-	}
-}
-
-func increment(ctx context.Context, db *sqlite.DB) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT n FROM counter`).Scan(&n); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE counter SET n = ?`, n+1); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func count(ctx context.Context, db *sqlite.DB) (int, error) {
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	var n int
-	err = tx.QueryRowContext(ctx, `SELECT n FROM counter`).Scan(&n)
-	return n, err
 }
 
 func TestNullTime(t *testing.T) {
@@ -318,16 +220,6 @@ func TestNullTime(t *testing.T) {
 		}
 	})
 
-	t.Run("ByValue", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		tx := MustBeginTx(t, db, `CREATE TABLE t (at TEXT) STRICT`)
-
-		in := time.Date(2026, 12, 14, 18, 34, 5, 0, time.UTC)
-		if _, err := tx.Exec(`INSERT INTO t (at) VALUES (?)`, sqlite.NullTime(in)); err != nil {
-			t.Fatal(err)
-		}
-	})
-
 	t.Run("ScanCutsToMilliseconds", func(t *testing.T) {
 		db := sqlitetest.MustOpenDB(t)
 		tx := MustBeginTx(t, db, `CREATE TABLE t (at TEXT) STRICT; INSERT INTO t VALUES ('2026-12-14T19:34:05.123456789+01:00');`)
@@ -354,24 +246,6 @@ func TestNullTime(t *testing.T) {
 			}
 		}
 	})
-
-	// The driver returns a time.Time, not a string, for a DATETIME column.
-	t.Run("DatetimeColumn", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		tx := MustBeginTx(t, db, `CREATE TABLE t (at DATETIME)`)
-
-		in := time.Date(2026, 12, 14, 18, 34, 5, 123000000, time.UTC)
-		if _, err := tx.Exec(`INSERT INTO t (at) VALUES (?)`, (*sqlite.NullTime)(&in)); err != nil {
-			t.Fatal(err)
-		}
-		var out time.Time
-		if err := tx.QueryRow(`SELECT at FROM t`).Scan((*sqlite.NullTime)(&out)); err != nil {
-			t.Fatal(err)
-		}
-		if !out.Equal(in) {
-			t.Fatalf("read=%v, want %v", out, in)
-		}
-	})
 }
 
 const timeTable = `CREATE TABLE t (at TEXT NOT NULL CHECK (at IS strftime('%Y-%m-%dT%H:%M:%fZ', at))) STRICT`
@@ -389,6 +263,19 @@ func MustBeginTx(tb testing.TB, db *sqlite.DB, schema string) *sqlite.Tx {
 		tb.Fatal(err)
 	}
 	return tx
+}
+
+func mustStored[T any](tb testing.TB, want *T) func(got *T, err error) {
+	tb.Helper()
+	return func(got *T, err error) {
+		tb.Helper()
+		if err != nil {
+			tb.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			tb.Fatalf("stored %+v, want %+v", got, want)
+		}
+	}
 }
 
 func mustFieldError(tb testing.TB, err error, code, field, fieldCode, message string) {

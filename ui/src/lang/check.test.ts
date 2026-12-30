@@ -55,6 +55,19 @@ test("reports a t() call whose message isn't a literal", () => {
   ]);
 });
 
+test("reports t under another name, where its messages can't be found", () => {
+  const lang = `import { t } from "./lang";`;
+  const { problems } = extractMessages([
+    { path: "src/a.ts", text: `import { t as tr } from "./lang";\ntr("Lost.");` },
+    { path: "src/b.ts", text: `${lang}\nconst say = t;\nsay("Lost.");\nt("Found.");` },
+    { path: "src/c.ts", text: `${lang}\nlabels.map(t);\nexport const x = { t, u: t };` },
+    { path: "src/named.ts", text: `${lang}\nexport const x = { t: 1 };\nx.t;` },
+    { path: "src/other.ts", text: `ticks.map((t) => t * 2);` },
+  ]);
+  const problem = `t is only ever called, by that name, so its messages can be found`;
+  assert.deepEqual(problems, [`src/a.ts:1: ${problem}`, `src/b.ts:2: ${problem}`, `src/c.ts:2: ${problem}`, `src/c.ts:3: ${problem}`, `src/c.ts:3: ${problem}`]);
+});
+
 test("reports a message that doesn't parse", () => {
   const problems = checkMessages([
     { text: "Fine {name}.", at: "src/a.ts:1" },

@@ -395,15 +395,10 @@ const timeFormat = "2006-01-02T15:04:05.000Z"
 // storing the zero time as NULL.
 type NullTime time.Time
 
-// Scan reads a time from a TEXT column, or NULL as the zero time, in UTC
-// and cut to milliseconds like Value. It also accepts a time.Time, which
-// the driver returns for a column declared DATETIME or TIMESTAMP.
 func (n *NullTime) Scan(value any) error {
 	switch v := value.(type) {
 	case nil:
 		*n = NullTime{}
-	case time.Time:
-		*n = NullTime(storedTime(v))
 	case string:
 		return n.parse(v)
 	case []byte:

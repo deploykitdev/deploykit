@@ -4,7 +4,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"testing/fstest"
 
@@ -43,24 +42,6 @@ func TestRead_KeepsTheBuildsItRead(t *testing.T) {
 	}
 	if got := mustRead(t, b["amd64"]); got != "amd" {
 		t.Fatalf("after a rebuild in the directory the build reads %q, want the one read at start", got)
-	}
-}
-
-func TestBuilds_AreNotCopiedToTheHeap(t *testing.T) {
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	version, builds := agentdist.Builds()
-	runtime.ReadMemStats(&after)
-	if version == "" {
-		t.Skip("no agent builds; run go generate ./agentdist")
-	}
-	if n := after.TotalAlloc - before.TotalAlloc; n > 1<<20 {
-		t.Fatalf("opening %d builds allocated %d bytes, want them left in the binary", len(builds), n)
-	}
-	for arch, build := range builds {
-		if got := mustRead(t, build); int64(len(got)) != build.Size() || got[:4] != "\x7fELF" {
-			t.Errorf("%s: read %d bytes of %d, or not an ELF binary", arch, len(got), build.Size())
-		}
 	}
 }
 

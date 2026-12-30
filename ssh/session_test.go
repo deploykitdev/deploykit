@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -323,30 +324,55 @@ func TestAgent_HandshakeTimeout(t *testing.T) {
 	})
 }
 
+func dialListeningInMemory(a *testAgent) net.Conn {
+	ours, theirs := bufferedPipe()
+	go func() {
+		if a.listenHello(theirs) {
+			a.establish(theirs, deploykit.CarrierListen)
+		}
+	}()
+	return ours
+}
+
 func TestAgentService_NewestSessionWins(t *testing.T) {
 	t.Parallel()
-	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
-	port := freePort(t)
-	srv, join := d.newServer(t, nil)
-	a := newAgent(t, join, func(c *config) { c.Listen = "127.0.0.1:" + strconv.Itoa(port) })
-	a.run(t)
-	waitFor(t, "a direct session", func() bool { return d.status(org, srv.ID).Via == deploykit.CarrierDirect })
-	direct := d.current(srv.ID)
-	waitFor(t, "the listen port", func() bool { return dialable(port) })
-	srv = d.st.server(srv.ID)
-	srv.IPv4, srv.ListenPort = loopback, port
-	go d.dial(srv, deploykit.CarrierListen)
-	waitFor(t, "the listen session", func() bool { return d.status(org, srv.ID).Via == deploykit.CarrierListen })
-	await(t, "the direct session to end", direct.ctx.Done())
-	waitFor(t, "the listen session to be recorded", func() bool { return d.st.server(srv.ID).Via == deploykit.CarrierListen })
-	const longerThanTheAgentsFirstBackoff = time.Second
-	time.Sleep(longerThanTheAgentsFirstBackoff)
-	if st := d.status(org, srv.ID); st.Via != deploykit.CarrierListen {
-		t.Fatalf("after %s the session is %+v, want it still on listen", longerThanTheAgentsFirstBackoff, st)
-	}
-	if via := d.st.server(srv.ID).Via; via != deploykit.CarrierListen {
-		t.Errorf("the server records its session via %q", via)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		d := newDeploykitInMemory(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+		srv, join := d.newServer(t, nil)
+		a := newAgent(t, join, nil)
+		a.HTTPClient = d.httpClient
+		d.dialTCP = func(context.Context, netip.AddrPort) (net.Conn, error) {
+			return dialListeningInMemory(a), nil
+		}
+		a.run(t)
+		synctest.Wait()
+		direct := d.current(srv.ID)
+		if direct == nil || direct.via != deploykit.CarrierDirect {
+			t.Fatalf("session %+v, want a direct one", d.status(org, srv.ID))
+		}
+
+		srv = d.st.server(srv.ID)
+		srv.IPv4, srv.ListenPort = loopback, 1
+		go d.dial(srv, deploykit.CarrierListen)
+		synctest.Wait()
+		listen := d.current(srv.ID)
+		if listen == nil || listen.via != deploykit.CarrierListen {
+			t.Fatalf("session %+v, want the listen one", d.status(org, srv.ID))
+		}
+		if direct.ctx.Err() == nil {
+			t.Error("the direct session goes on beside the listen one")
+		}
+
+		const longerThanTheAgentsBackoff = time.Minute
+		time.Sleep(longerThanTheAgentsBackoff)
+		synctest.Wait()
+		if d.current(srv.ID) != listen {
+			t.Errorf("after %s the session is %+v, want the same one still", longerThanTheAgentsBackoff, d.status(org, srv.ID))
+		}
+		if via := d.st.server(srv.ID).Via; via != deploykit.CarrierListen {
+			t.Errorf("the server records its session via %q", via)
+		}
+	})
 }
 
 func TestAgentService_ErrMajor(t *testing.T) {
@@ -379,36 +405,6 @@ func TestAgentService_StatusAndDisconnectAreScopedToTheOrganization(t *testing.T
 	d.Disconnect(deploykit.OrganizationID{}, srv.ID)
 	if err := sess.call(context.Background(), opInfo, nil, nil, nil, nil, nil); err != nil {
 		t.Errorf("another organization's Disconnect closed the session: %v", err)
-	}
-}
-
-func strangerStreams(t *testing.T, d *testDeploykit, client string, n int) {
-	t.Helper()
-	ctx := context.Background()
-	wsURL := "ws" + strings.TrimPrefix(d.url, "http") + connectPath
-	opts := &websocket.DialOptions{HTTPHeader: http.Header{testClientHeader: {client}}}
-	for range n {
-		ws, _, err := websocket.Dial(ctx, wsURL, opts)
-		if err != nil {
-			continue
-		}
-		t.Cleanup(func() { ws.CloseNow() })
-	}
-}
-
-func TestAgentService_IdleStreamsDontStarveHandshakes(t *testing.T) {
-	t.Parallel()
-	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
-	_, join := d.newServer(t, nil)
-	strangerStreams(t, d, "198.51.100.7", maxClientHandshakes+8)
-	d.mu.Lock()
-	held := d.handshaking["198.51.100.7"]
-	d.mu.Unlock()
-	if held != maxClientHandshakes {
-		t.Errorf("one client holds %d handshake slots, want %d", held, maxClientHandshakes)
-	}
-	if err := newAgent(t, join, nil).check(context.Background(), d.url); err != nil {
-		t.Errorf("a stranger's idle streams keep a real agent out: %v", err)
 	}
 }
 
@@ -487,29 +483,6 @@ func (c *hookedConn) Read(b []byte) (int, error) {
 	return c.Conn.Read(b)
 }
 
-func TestAgentService_IdleStreamsForManyServersDontStarveOthers(t *testing.T) {
-	t.Parallel()
-	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
-	ctx := context.Background()
-	wsURL := "ws" + strings.TrimPrefix(d.url, "http") + connectPath
-	for range 32 {
-		own, _ := d.newServer(t, nil)
-		pre := preamble{Major: major, ServerID: own.ID.String(), KeyID: "x"}.String()
-		for range 2 {
-			ws, _, err := websocket.Dial(ctx, wsURL, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer ws.CloseNow()
-			io.WriteString(websocket.NetConn(ctx, ws, websocket.MessageBinary), pre)
-		}
-	}
-	_, join := d.newServer(t, nil)
-	if err := newAgent(t, join, nil).check(ctx, d.url); err != nil {
-		t.Errorf("idle streams naming 32 other servers keep a real agent out: %v", err)
-	}
-}
-
 // blockingSigner holds the agent's signature until gate closes, as an
 // attacker's client may: x/crypto's server checks the key on the
 // unsigned query and caches the answer for the signed request.
@@ -528,41 +501,40 @@ func (s *blockingSigner) Sign(r io.Reader, data []byte) (*ssh.Signature, error) 
 
 func TestAgentService_ReissueRevokesAHandshakeInFlight(t *testing.T) {
 	t.Parallel()
-	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
-	srv, join := d.newServer(t, nil)
-	ctx := context.Background()
-	a := newAgent(t, join, nil)
-	d.enroll(t, srv, a)
-	signer := &blockingSigner{Signer: a.signer, queried: make(chan struct{}), gate: make(chan struct{})}
-	a.signer = signer
-	conn, err := a.dialDirect(ctx, d.url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	handshake := make(chan struct{})
-	go func() {
-		defer close(handshake)
-		a.establish(conn, deploykit.CarrierDirect)
-	}()
+	synctest.Test(t, func(t *testing.T) {
+		d := newDeploykitInMemory(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+		srv, join := d.newServer(t, nil)
+		ctx := context.Background()
+		a := newAgent(t, join, nil)
+		a.HTTPClient = d.httpClient
+		d.enroll(t, srv, a)
+		signer := &blockingSigner{Signer: a.signer, queried: make(chan struct{}), gate: make(chan struct{})}
+		a.signer = signer
+		conn, err := a.dialDirect(ctx, d.url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go a.establish(conn, deploykit.CarrierDirect)
+		defer a.endSessions()
 
-	<-signer.queried
-	if _, err := d.ReissueJoin(ctx, org, srv.ID); err != nil {
-		t.Fatal(err)
-	}
-	close(signer.gate)
-	<-handshake
-	waitFor(t, "the forgotten agent's session to end", func() bool { return !a.live() })
-	if d.status(org, srv.ID).Connected {
-		t.Errorf("after ReissueJoin returned, the agent it forgot holds the server's session")
-	}
-	job := &deploykit.Job{ServerID: srv.ID, Argv: []string{"deploy", "--secret=s3cr3t"}}
-	if err := d.StartJob(ctx, org, job); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(100 * time.Millisecond)
-	if a.jobs.has(job.ID) {
-		t.Errorf("the forgotten agent received a new job")
-	}
+		<-signer.queried
+		if _, err := d.ReissueJoin(ctx, org, srv.ID); err != nil {
+			t.Fatal(err)
+		}
+		close(signer.gate)
+		synctest.Wait()
+		if a.live() || d.status(org, srv.ID).Connected {
+			t.Errorf("after ReissueJoin returned, the agent it forgot holds the server's session")
+		}
+		job := &deploykit.Job{ServerID: srv.ID, Argv: []string{"deploy", "--secret=s3cr3t"}}
+		if err := d.StartJob(ctx, org, job); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if a.jobs.has(job.ID) {
+			t.Errorf("the forgotten agent received a new job")
+		}
+	})
 }
 
 type gatedConn struct {
@@ -780,7 +752,7 @@ func TestAgentService_ServerStaysReadyWhenItsSessionEnds(t *testing.T) {
 	}
 }
 
-func TestAgentService_ClientPastItsLimitIsRefusedBeforeTheUpgrade(t *testing.T) {
+func TestAgentService_ClientPastItsLimitIsRefusedAndKeepsNobodyElseOut(t *testing.T) {
 	t.Parallel()
 	d := newDeploykit(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
 	const stranger = "198.51.100.9"
@@ -800,6 +772,51 @@ func TestAgentService_ClientPastItsLimitIsRefusedBeforeTheUpgrade(t *testing.T) 
 	if resp == nil || resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("a client past its limit got %v, %v; want 429", resp, err)
 	}
+
+	_, join := d.newServer(t, nil)
+	if err := newAgent(t, join, nil).check(context.Background(), d.url); err != nil {
+		t.Errorf("another client's streams keep a real agent out: %v", err)
+	}
+}
+
+func TestAgentService_AllClientsTogetherAreLimited(t *testing.T) {
+	t.Parallel()
+	s := newTestService(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+	for i := range maxHandshakes {
+		if _, err := s.clientSlot("client " + strconv.Itoa(i/maxClientHandshakes)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.clientSlot("one more"); err == nil {
+		t.Errorf("%d streams are in a handshake at once, want at most %d", maxHandshakes+1, maxHandshakes)
+	}
+}
+
+func TestAgentService_SilentStreamGivesItsSlotBack(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := newDeploykitInMemory(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+		d.HandshakeTimeout = 10 * time.Second
+		held := func() int {
+			synctest.Wait()
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			return d.inbound
+		}
+		wsURL := "ws" + strings.TrimPrefix(d.url, "http") + connectPath
+		ws, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{HTTPClient: d.httpClient})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ws.CloseNow()
+		if n := held(); n != 1 {
+			t.Fatalf("a stream holds %d handshake slots, want 1", n)
+		}
+		time.Sleep(d.HandshakeTimeout)
+		if n := held(); n != 0 {
+			t.Errorf("a stream that says nothing still holds %d handshake slots after %s", n, d.HandshakeTimeout)
+		}
+	})
 }
 
 func TestAgentService_SSHSessionOverAHostKeyTheAgentDoesntReportIsClosed(t *testing.T) {

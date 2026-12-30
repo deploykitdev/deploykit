@@ -56,9 +56,11 @@ func TestAgentService_Apps_Apply_OlderAgentsGetWhatTheyKnow(t *testing.T) {
 	for _, tt := range []struct {
 		name          string
 		knowsBaseline bool
+		network       *deploykit.NetworkSpec
 	}{
-		{"FromBeforeNetworks", true},
-		{"FromBeforeBaselines", false},
+		{"FromBeforeNetworks", true, newNetwork()},
+		{"FromBeforeBaselines", false, newNetwork()},
+		{"FromBeforeBaselinesWithoutANetworkToJoin", false, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -69,7 +71,7 @@ func TestAgentService_Apps_Apply_OlderAgentsGetWhatTheyKnow(t *testing.T) {
 				a.baseline.set(func() { a.baseline.err = notUnderstood })
 			}
 			spec := specOf()
-			spec.Baseline, spec.Network = dockerOn, newNetwork()
+			spec.Baseline, spec.Network = dockerOn, tt.network
 			if err := d.Apps(org, srv.ID).Apply(t.Context(), spec); err != nil {
 				t.Fatal(err)
 			}
@@ -77,7 +79,7 @@ func TestAgentService_Apps_Apply_OlderAgentsGetWhatTheyKnow(t *testing.T) {
 			if last.Network != nil || (last.Baseline != nil) != tt.knowsBaseline || !reflect.DeepEqual(last.Apps, spec.Apps) {
 				t.Errorf("applied %+v", last)
 			}
-			if spec.Network == nil || spec.Baseline == nil {
+			if spec.Network != tt.network || spec.Baseline == nil {
 				t.Error("the caller's spec was changed")
 			}
 		})

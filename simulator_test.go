@@ -18,9 +18,16 @@ import (
 )
 
 var (
-	scenarios     = flag.Int("scenarios", 300, "how many random scenarios TestSimulator runs")
+	scenarios     = flag.Int("scenarios", defaultScenarios(), "how many random scenarios TestSimulator runs")
 	firstScenario = flag.Uint64("first-scenario", 0, "the seed of the first scenario TestSimulator runs")
 )
+
+func defaultScenarios() int {
+	if raceEnabled {
+		return 10
+	}
+	return 300
+}
 
 const (
 	replayOneIn       = 10

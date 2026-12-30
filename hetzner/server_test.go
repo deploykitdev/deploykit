@@ -65,7 +65,6 @@ func TestCloud_CreateServer(t *testing.T) {
 	t.Run("OK", func(t *testing.T) {
 		t.Parallel()
 		mux := http.NewServeMux()
-		handleFind(t, mux, noServersJSON)
 		mux.HandleFunc("POST /v1/servers", func(w http.ResponseWriter, r *http.Request) {
 			if got, want := r.Header.Get("Content-Type"), "application/json"; got != want {
 				t.Errorf("Content-Type=%q, want %q", got, want)
@@ -111,7 +110,6 @@ func TestCloud_CreateServer(t *testing.T) {
 	t.Run("UserData", func(t *testing.T) {
 		t.Parallel()
 		mux := http.NewServeMux()
-		handleFind(t, mux, noServersJSON)
 		mux.HandleFunc("POST /v1/servers", func(w http.ResponseWriter, r *http.Request) {
 			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -132,7 +130,6 @@ func TestCloud_CreateServer(t *testing.T) {
 	t.Run("NoAddresses", func(t *testing.T) {
 		t.Parallel()
 		mux := http.NewServeMux()
-		handleFind(t, mux, noServersJSON)
 		mux.HandleFunc("POST /v1/servers", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusCreated, `{"server": {"id": 42, "status": "initializing", "public_net": {"ipv4": null, "ipv6": null}}, "root_password": null}`)
 		})
@@ -189,7 +186,6 @@ func TestCloud_CreateServer_Refused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			mux := http.NewServeMux()
-			handleFind(t, mux, noServersJSON)
 			mux.HandleFunc("POST /v1/servers", func(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, tt.status, tt.body)
 			})
@@ -223,7 +219,6 @@ func TestCloud_CreateServer_Refused(t *testing.T) {
 				t.Parallel()
 				synctest.Test(t, func(t *testing.T) {
 					mux := http.NewServeMux()
-					handleFind(t, mux, noServersJSON)
 					mux.HandleFunc("POST /v1/servers", func(w http.ResponseWriter, r *http.Request) {
 						if tt.limit != "" {
 							w.Header().Set("RateLimit-Limit", tt.limit)

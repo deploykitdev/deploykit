@@ -21,7 +21,6 @@ type store struct {
 	minutes map[deploykit.ServerID][]*deploykit.ServerMetrics
 
 	failAppends int
-	appended    int64
 
 	carrierWrites int
 	agentReads    map[deploykit.ServerID]int
@@ -284,7 +283,6 @@ func (st *store) AppendJobOutput(_ context.Context, orgID deploykit.Organization
 		return errors.New("disk full")
 	}
 	st.outputs[id] = append(st.outputs[id], output...)
-	st.appended += int64(len(output))
 	j.OutputLen += int64(len(output))
 	return nil
 }

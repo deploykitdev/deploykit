@@ -70,6 +70,21 @@ func startDeploykit(tb testing.TB, email string) *fakeDeploykit {
 	return d
 }
 
+func (d *fakeDeploykit) mustProxy(tb testing.TB, before func(*nethttp.Request)) (address string) {
+	tb.Helper()
+	target, err := url.Parse(d.url)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	proxy := &httputil.ReverseProxy{Transport: &nethttp.Transport{}, Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }}
+	srv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		before(r)
+		proxy.ServeHTTP(w, r)
+	}))
+	tb.Cleanup(srv.Close)
+	return srv.URL
+}
+
 func (d *fakeDeploykit) mustToken(tb testing.TB) string {
 	tb.Helper()
 	secret, err := d.tokens.CreateAccessToken(tb.Context(), &deploykit.AccessToken{UserID: d.user.ID, Name: "Made by hand"})
@@ -232,26 +247,18 @@ func TestLogin_Refused(t *testing.T) {
 func TestLogin_ErrTokenLeftBehind(t *testing.T) {
 	t.Parallel()
 	d, c := startDeploykit(t, "jo@example.com"), newComputer(t)
-	target, err := url.Parse(d.url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.Transport = &nethttp.Transport{}
-	srv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+	proxyURL := d.mustProxy(t, func(r *nethttp.Request) {
 		if r.Header.Get("Authorization") != "" {
 			panic(nethttp.ErrAbortHandler)
 		}
-		proxy.ServeHTTP(w, r)
-	}))
-	t.Cleanup(srv.Close)
+	})
 
-	_, err = c.mustLogInByApproval(t, &fakeDeploykit{url: srv.URL}, d.approve(t))
+	_, err := c.mustLogInByApproval(t, &fakeDeploykit{url: proxyURL}, d.approve(t))
 	if err == nil {
 		t.Fatal("logged in without a user")
 	}
 	d.mustTokenCount(t, 1)
-	for _, want := range []string{"✗ Can't reach " + srv.URL, "delete it in the dashboard, under API tokens", "Check the address"} {
+	for _, want := range []string{"✗ Can't reach " + proxyURL, "delete it in the dashboard, under API tokens", "Check the address"} {
 		if got := shown(err); strings.Count(got, want) != 1 {
 			t.Errorf("%q isn't there once:\n%s", want, got)
 		}

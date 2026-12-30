@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -91,6 +95,24 @@ func TestCatalogRun(t *testing.T) {
 		}
 	})
 
+	t.Run("ErrAlreadyRunning", func(t *testing.T) {
+		t.Parallel()
+		getenv := newComputer(t).with("DOCKER_HOST", "unix:///nonexistent.sock").getenv
+		file, err := runningFile(getenv, "notes")
+		if err != nil {
+			t.Fatal(err)
+		}
+		release, err := holdRun(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		_, err = runCommandIn(t, getenv, "catalog", "run", "--dir", testCatalog, "notes", "--set", "TITLE=Mine")
+		if err == nil || !strings.Contains(shown(err), "Notes is already running, or was left behind") {
+			t.Errorf("err=%v", err)
+		}
+	})
+
 	t.Run("ErrAnswers", func(t *testing.T) {
 		t.Parallel()
 		_, err := runCommand(t, "catalog", "run", "--dir", testCatalog, "notes", "--set", "COLOR=pink")
@@ -140,7 +162,7 @@ func TestCatalogRun(t *testing.T) {
 	})
 }
 
-func TestCatalogLogs_NoFollow(t *testing.T) {
+func TestCatalogLogsAndStop_AfterACrash(t *testing.T) {
 	t.Parallel()
 	engine := mustOpenEngine(t)
 	enginetest.HoldNetworkSlot(t)
@@ -150,12 +172,15 @@ func TestCatalogLogs_NoFollow(t *testing.T) {
 	migrate, web := &notes.Containers[0], &notes.Containers[1]
 	migrate.Command = []string{"echo", "migrated"}
 	migrate.Environment = nil
-	web.Command = []string{"sh", "-c", fmt.Sprintf("seq %d; cp /etc/notes/index.html /tmp/ && exec httpd -f -p 8080 -h /tmp", webLines)}
+	web.Command = []string{"sh", "-c", fmt.Sprintf("seq %d; cp /etc/notes/index.html /tmp/ && "+serveUntilStopped, webLines)}
 	app, logs := mustTrial(t, engine, notes)
 	if err := app.Open(t.Context()); err != nil {
 		t.Fatalf("%v\n%s", err, logs)
 	}
 	mustLog(t, engine, app, webLines+1)
+	if err := app.runner.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	var fromWeb strings.Builder
 	for i := range webLines {
@@ -176,6 +201,69 @@ func TestCatalogLogs_NoFollow(t *testing.T) {
 	if _, err := runCommandIn(t, withOwnCache(t), "catalog", "logs", notes.Slug, "--no-follow", "--service", "nope"); err == nil || !strings.Contains(shown(err), "has no service nope") {
 		t.Errorf("unknown service: err=%v", err)
 	}
+
+	if out, err := runCommandIn(t, withOwnCache(t), "catalog", "stop", notes.Slug); err != nil || out != "✓ Deleted "+notes.Slug+" and its data\n" {
+		t.Errorf("stop: err=%v, output:\n%s", err, out)
+	}
+	mustLeaveNothing(t, engine, app)
+}
+
+func TestCatalogStop_EndsTheRunInAnotherProcess(t *testing.T) {
+	t.Parallel()
+	mustOpenEngine(t)
+	getenv, slug := withOwnCache(t), newSlug()
+	file, err := runningFile(getenv, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := exec.Command(os.Args[0], "-test.run=^TestHelperHoldRun$")
+	other.Env = append(os.Environ(), "DEPLOYCTL_TEST_HOLD_RUN="+file)
+	stdin, err := other.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	stdout, err := other.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("read %q, %v; want ready", line, err)
+	}
+	if out, err := runCommandIn(t, getenv, "catalog", "stop", slug); err != nil || out != "✓ Deleted "+slug+" and its data\n" {
+		t.Fatalf("err=%v, output:\n%s", err, out)
+	}
+	if pid, err := findRun(file); pid != 0 || err != nil {
+		t.Errorf("deleted while the run in process %d was still deleting it, err=%v", pid, err)
+	}
+	if err := other.Wait(); err != nil {
+		t.Errorf("the other run didn't end as with Ctrl-C: %v", err)
+	}
+}
+
+func TestHelperHoldRun(t *testing.T) {
+	file := os.Getenv("DEPLOYCTL_TEST_HOLD_RUN")
+	if file == "" {
+		t.Skip("run by TestCatalogStop_EndsTheRunInAnotherProcess")
+	}
+	interrupted, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	release, err := holdRun(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	go func() {
+		io.Copy(io.Discard, os.Stdin)
+		os.Exit(1)
+	}()
+	os.Stdout.WriteString("ready\n")
+	<-interrupted.Done()
+	const deletingTakes = time.Second
+	time.Sleep(deletingTakes)
 }
 
 func mustLog(tb testing.TB, engine trialEngine, app *trial, lines int) {

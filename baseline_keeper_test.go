@@ -121,6 +121,26 @@ func TestBaselineKeeper_RetriesLessAndLessOften(t *testing.T) {
 	})
 }
 
+func TestBaselineKeeper_ForgetsItsFailuresOnceItIsRight(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newBaselineFixture(t)
+		f.set(func() { f.exitCode = 10 })
+		f.apply(deploykit.Baseline{deploykit.BaselineDocker: deploykit.BaselineOn})
+		time.Sleep(fixTime)
+		f.mustBe("docker failed install_failed")
+		f.find(deploykit.BaselineDocker, deploykit.BaselineOK)
+		time.Sleep(f.keeper.RetryDelay)
+		f.mustBe("docker ok")
+		f.find(deploykit.BaselineDocker, deploykit.BaselineWrong)
+		time.Sleep(f.keeper.CheckInterval + fixTime)
+		f.mustBe("docker failed install_failed")
+		if wait := time.Until(f.reports()[0].NextAttemptAt); wait != f.keeper.RetryDelay {
+			t.Errorf("tries again in %s, want %s", wait, f.keeper.RetryDelay)
+		}
+	})
+}
+
 func TestBaselineKeeper_TriesAgainAfterTheClockWasSetBack(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -217,6 +237,68 @@ func TestBaselineKeeper_AFixThatChangedNothingHasFailed(t *testing.T) {
 		f.apply(deploykit.Baseline{deploykit.BaselineDocker: deploykit.BaselineOn})
 		time.Sleep(fixTime)
 		f.mustBe("docker failed config_failed")
+	})
+}
+
+func TestBaselineKeeper_AFixThatCannotStartIsNotUnderWay(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newBaselineFixture(t)
+		f.set(func() { f.startErr = errors.New("systemd-run: refused") })
+		f.apply(deploykit.Baseline{deploykit.BaselineDocker: deploykit.BaselineOn})
+		f.mustBe("docker failed install_failed")
+		if got, want := f.reports()[0].Output, "systemd-run: refused"; got != want {
+			t.Errorf("output=%q, want %q", got, want)
+		}
+		if f.keeper.IsFixing() {
+			t.Error("still fixing")
+		}
+	})
+}
+
+func TestBaselineKeeper_AFixThatARebootEndedIsNotUnderWay(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newBaselineFixture(t)
+		f.set(func() { f.rebooted = true })
+		f.apply(deploykit.Baseline{deploykit.BaselineDocker: deploykit.BaselineOn})
+		time.Sleep(fixTime)
+		f.mustBe("docker failed interrupted")
+		if f.keeper.IsFixing() {
+			t.Error("still fixing")
+		}
+	})
+}
+
+func TestBaselineKeeper_FollowsTheSameFixAfterLosingSightOfIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newBaselineFixture(t)
+		f.set(func() { f.attachErr = errors.New("systemctl: timed out") })
+		f.apply(deploykit.Baseline{deploykit.BaselineDocker: deploykit.BaselineOn})
+		f.mustBe("docker fixing")
+		f.set(func() { f.attachErr = nil })
+		time.Sleep(f.keeper.AttachDelay + fixTime)
+		f.mustBe("docker ok")
+		if n := f.fixes.started()[deploykit.BaselineDocker]; n != 1 {
+			t.Errorf("started %d fixes, want 1", n)
+		}
+	})
+}
+
+func TestBaselineKeeper_KeepsTheEndOfALongOutput(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newBaselineFixture(t)
+		f.set(func() {
+			f.exitCode, f.output = 10, strings.Repeat("unpacking docker\n", 1000)+"no installation candidate\n"
+		})
+		f.apply(deploykit.Baseline{deploykit.BaselineDocker: deploykit.BaselineOn})
+		time.Sleep(fixTime)
+		got := f.reports()[0].Output
+		if len(got) > deploykit.MaxBaselineOutput || !strings.HasPrefix(got, "unpacking docker\n") || !strings.HasSuffix(got, "\nno installation candidate") {
+			t.Errorf("output of %d bytes=%q, want whole lines up to the last in at most %d", len(got), got, deploykit.MaxBaselineOutput)
+		}
 	})
 }
 
@@ -324,6 +406,9 @@ type baselineFixture struct {
 	exitCode   int
 	output     string
 	stillWrong bool
+	startErr   error
+	attachErr  error
+	rebooted   bool
 	saved      []byte
 	saveErr    error
 }
@@ -485,6 +570,12 @@ func (p *pretendFixes) StartJob(ctx context.Context, id deploykit.JobID, argv []
 	if len(argv) != 4 || argv[0] != "/agent" || argv[1] != deploykit.FixBaselineCommand {
 		p.f.t.Errorf("argv=%q", argv)
 	}
+	p.f.mu.Lock()
+	refused := p.f.startErr
+	p.f.mu.Unlock()
+	if refused != nil {
+		return refused
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if ctx.Err() != nil {
@@ -509,7 +600,7 @@ func (p *pretendFixes) StartJob(ctx context.Context, id deploykit.JobID, argv []
 		defer close(done)
 		p.f.mu.Lock()
 		defer p.f.mu.Unlock()
-		if p.f.exitCode == 0 && !p.f.stillWrong {
+		if p.f.exitCode == 0 && !p.f.stillWrong && !p.f.rebooted {
 			p.f.finding[item] = deploykit.BaselineOK
 		}
 	})
@@ -518,6 +609,12 @@ func (p *pretendFixes) StartJob(ctx context.Context, id deploykit.JobID, argv []
 
 func (p *pretendFixes) AttachJob(ctx context.Context, id deploykit.JobID, offset int64, follow bool, w io.Writer) (*deploykit.JobStatus, error) {
 	defer p.f.aStep()()
+	p.f.mu.Lock()
+	lost := p.f.attachErr
+	p.f.mu.Unlock()
+	if lost != nil {
+		return nil, lost
+	}
 	p.mu.Lock()
 	job := p.jobs[id]
 	p.mu.Unlock()
@@ -535,6 +632,9 @@ func (p *pretendFixes) AttachJob(ctx context.Context, id deploykit.JobID, offset
 	p.f.mu.Lock()
 	defer p.f.mu.Unlock()
 	io.WriteString(w, p.f.output)
+	if p.f.rebooted {
+		return &deploykit.JobStatus{State: deploykit.JobLost}, nil
+	}
 	return &deploykit.JobStatus{State: deploykit.JobSucceeded, ExitCode: new(p.f.exitCode)}, nil
 }
 

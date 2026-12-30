@@ -1,4 +1,4 @@
-import { isCallExpression, isIdentifier, isNoSubstitutionTemplateLiteral, isStringLiteral } from "typescript/unstable/ast/is";
+import { isCallExpression, isIdentifier, isImportSpecifier, isNoSubstitutionTemplateLiteral, isShorthandPropertyAssignment, isStringLiteral } from "typescript/unstable/ast/is";
 import { getTokenPosOfNode, type Node, type SourceFile } from "typescript/unstable/ast";
 import { createVirtualFileSystem } from "typescript/unstable/fs";
 import { API } from "typescript/unstable/sync";
@@ -34,7 +34,12 @@ export function extractMessages(sources: Source[]): { messages: Message[]; probl
         problems.push(`${s.path}: TypeScript didn't read it`);
         continue;
       }
+      let importsT = false;
       const visit = (node: Node) => {
+        if (isImportSpecifier(node) && node.name.text === "t") importsT = true;
+        if (isRenamedT(node) || (importsT && isUncalledT(node))) {
+          problems.push(`${s.path}:${line(file, node)}: t is only ever called, by that name, so its messages can be found`);
+        }
         if (isCallExpression(node) && isIdentifier(node.expression) && node.expression.text === "t") {
           const at = `${s.path}:${line(file, node)}`;
           const arg = node.arguments[0];
@@ -54,6 +59,17 @@ export function extractMessages(sources: Source[]): { messages: Message[]; probl
     api.close();
   }
   return { messages, problems };
+}
+
+function isRenamedT(node: Node): boolean {
+  return isImportSpecifier(node) && node.propertyName?.text === "t";
+}
+
+function isUncalledT(node: Node): boolean {
+  if (!isIdentifier(node) || node.text !== "t") return false;
+  if (isCallExpression(node.parent) && node.parent.expression === node) return false;
+  const isName = "name" in node.parent && node.parent.name === node;
+  return !isName || isShorthandPropertyAssignment(node.parent);
 }
 
 function line(file: SourceFile, node: Node): number {

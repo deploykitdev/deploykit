@@ -7,7 +7,7 @@ services:
       - >-
         cp /etc/notes/index.html /tmp/ &&
         echo "price=$$PRICE footer=$${FOOTER-unset}" >> /tmp/index.html &&
-        exec httpd -f -p 8080 -h /tmp
+        { trap exit TERM; httpd -f -p 8080 -h /tmp & wait; }
     environment:
       PRICE: $$5
       FOOTER:

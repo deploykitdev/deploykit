@@ -107,66 +107,6 @@ func TestConnectionService_FindConnections(t *testing.T) {
 			t.Fatalf("n=%d, want 3", n)
 		}
 	})
-
-	t.Run("OtherOrganization", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		ctx := context.Background()
-		jo := mustUser(t, db, "jo@example.com")
-		a := MustCreateOrganization(t, ctx, db, "A", jo.ID)
-		b := MustCreateOrganization(t, ctx, db, "B", jo.ID)
-		s := sqlite.NewConnectionService(db, mustSealer(t, deploykit.NewKey()))
-		inA := mustConnection(t, s, a.ID, "hetzner", "A")
-		inB := mustConnection(t, s, b.ID, "hetzner", "B")
-
-		if got, err := s.FindConnectionByID(ctx, a.ID, inB.ID); deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
-			t.Fatalf("B's connection in A: got %+v, %v; want ENOTFOUND", got, err)
-		}
-		if got, err := s.FindConnectionCredentials(ctx, a.ID, inB.ID); deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
-			t.Fatalf("B's credentials in A: got %v, %v; want ENOTFOUND", got, err)
-		}
-		conns, n, err := s.FindConnections(ctx, a.ID, deploykit.ConnectionFilter{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		mustConnectionIDs(t, conns, inA.ID)
-		if n != 1 {
-			t.Fatalf("n=%d, want 1", n)
-		}
-		if conns, n, err := s.FindConnections(ctx, a.ID, deploykit.ConnectionFilter{ID: &inB.ID}); err != nil || n != 0 || len(conns) != 0 {
-			t.Fatalf("B's connection by ID in A=%+v n=%d err=%v, want none", conns, n, err)
-		}
-	})
-
-	t.Run("ZeroOrganization", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		ctx := context.Background()
-		org := MustCreateOrganization(t, ctx, db, "Acme", mustUser(t, db, "jo@example.com").ID)
-		s := sqlite.NewConnectionService(db, mustSealer(t, deploykit.NewKey()))
-		conn := mustConnection(t, s, org.ID, "hetzner", "A")
-		var zero deploykit.OrganizationID
-
-		for _, filter := range []deploykit.ConnectionFilter{{}, {ID: &conn.ID}} {
-			if conns, n, err := s.FindConnections(ctx, zero, filter); err != nil || n != 0 || len(conns) != 0 {
-				t.Fatalf("filter %+v: conns=%+v n=%d err=%v, want none", filter, conns, n, err)
-			}
-		}
-		if _, err := s.FindConnectionByID(ctx, zero, conn.ID); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
-			t.Fatalf("find by ID: err=%v, want ENOTFOUND", err)
-		}
-		if _, err := s.FindConnectionCredentials(ctx, zero, conn.ID); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
-			t.Fatalf("find credentials: err=%v, want ENOTFOUND", err)
-		}
-		name := "Renamed"
-		if _, err := s.UpdateConnection(ctx, zero, conn.ID, deploykit.ConnectionUpdate{Name: &name}); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
-			t.Fatalf("update: err=%v, want ENOTFOUND", err)
-		}
-		if err := s.DeleteConnection(ctx, zero, conn.ID); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
-			t.Fatalf("delete: err=%v, want ENOTFOUND", err)
-		}
-		if found, err := s.FindConnectionByID(ctx, org.ID, conn.ID); err != nil || found.Name != "A" {
-			t.Fatalf("found %+v, %v; want A unchanged", found, err)
-		}
-	})
 }
 
 func TestConnectionService_UpdateConnection(t *testing.T) {
@@ -178,6 +118,7 @@ func TestConnectionService_UpdateConnection(t *testing.T) {
 		org := MustCreateOrganization(t, ctx, db, "Acme", mustUser(t, db, "jo@example.com").ID)
 		s := sqlite.NewConnectionService(db, mustSealer(t, deploykit.NewKey()))
 		conn := mustConnection(t, s, org.ID, "hetzner", "A")
+		other := mustConnection(t, s, org.ID, "hetzner", "Other")
 
 		name := "  Client B "
 		got, err := s.UpdateConnection(ctx, org.ID, conn.ID, deploykit.ConnectionUpdate{Name: &name})
@@ -191,6 +132,7 @@ func TestConnectionService_UpdateConnection(t *testing.T) {
 			t.Fatalf("found %+v, %v; want %+v", found, err, got)
 		}
 		mustCredentials(t, s, org.ID, conn.ID, deploykit.Credentials{"token": "A"})
+		mustStored(t, other)(s.FindConnectionByID(ctx, org.ID, other.ID))
 	})
 
 	t.Run("Credentials", func(t *testing.T) {
@@ -199,6 +141,7 @@ func TestConnectionService_UpdateConnection(t *testing.T) {
 		org := MustCreateOrganization(t, ctx, db, "Acme", mustUser(t, db, "jo@example.com").ID)
 		s := sqlite.NewConnectionService(db, mustSealer(t, deploykit.NewKey()))
 		conn := mustConnection(t, s, org.ID, "hetzner", "A")
+		other := mustConnection(t, s, org.ID, "hetzner", "Other")
 
 		creds := deploykit.Credentials{"token": "new"}
 		got, err := s.UpdateConnection(ctx, org.ID, conn.ID, deploykit.ConnectionUpdate{Credentials: creds})
@@ -209,6 +152,7 @@ func TestConnectionService_UpdateConnection(t *testing.T) {
 			t.Fatalf("Name=%q, want unchanged", got.Name)
 		}
 		mustCredentials(t, s, org.ID, conn.ID, creds)
+		mustCredentials(t, s, org.ID, other.ID, deploykit.Credentials{"token": "Other"})
 	})
 
 	t.Run("ErrInvalid", func(t *testing.T) {
@@ -226,26 +170,6 @@ func TestConnectionService_UpdateConnection(t *testing.T) {
 		}
 		mustCredentials(t, s, org.ID, conn.ID, deploykit.Credentials{"token": "A"})
 	})
-
-	t.Run("OtherOrganization", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		ctx := context.Background()
-		jo := mustUser(t, db, "jo@example.com")
-		a := MustCreateOrganization(t, ctx, db, "A", jo.ID)
-		b := MustCreateOrganization(t, ctx, db, "B", jo.ID)
-		s := sqlite.NewConnectionService(db, mustSealer(t, deploykit.NewKey()))
-		inB := mustConnection(t, s, b.ID, "hetzner", "B")
-
-		name := "Taken over"
-		got, err := s.UpdateConnection(ctx, a.ID, inB.ID, deploykit.ConnectionUpdate{Name: &name, Credentials: deploykit.Credentials{"token": "mine"}})
-		if deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
-			t.Fatalf("got %+v, %v; want ENOTFOUND", got, err)
-		}
-		if found, err := s.FindConnectionByID(ctx, b.ID, inB.ID); err != nil || *found != *inB {
-			t.Fatalf("found %+v, %v; want %+v unchanged", found, err, inB)
-		}
-		mustCredentials(t, s, b.ID, inB.ID, deploykit.Credentials{"token": "B"})
-	})
 }
 
 func TestConnectionService_DeleteConnection(t *testing.T) {
@@ -257,6 +181,9 @@ func TestConnectionService_DeleteConnection(t *testing.T) {
 		org := MustCreateOrganization(t, ctx, db, "Acme", mustUser(t, db, "jo@example.com").ID)
 		s := sqlite.NewConnectionService(db, mustSealer(t, deploykit.NewKey()))
 		conn := mustConnection(t, s, org.ID, "hetzner", "A")
+		unused := mustConnection(t, s, org.ID, "hetzner", "Unused")
+		withServer := mustConnection(t, s, org.ID, "hetzner", "With a server")
+		mustServer(t, db, org.ID, withServer.ID, "web-1")
 
 		if err := s.DeleteConnection(ctx, org.ID, conn.ID); err != nil {
 			t.Fatal(err)
@@ -267,23 +194,8 @@ func TestConnectionService_DeleteConnection(t *testing.T) {
 		if err := s.DeleteConnection(ctx, org.ID, conn.ID); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
 			t.Fatalf("second delete: %v, want ENOTFOUND", err)
 		}
-	})
-
-	t.Run("OtherOrganization", func(t *testing.T) {
-		db := sqlitetest.MustOpenDB(t)
-		ctx := context.Background()
-		jo := mustUser(t, db, "jo@example.com")
-		a := MustCreateOrganization(t, ctx, db, "A", jo.ID)
-		b := MustCreateOrganization(t, ctx, db, "B", jo.ID)
-		s := sqlite.NewConnectionService(db, mustSealer(t, deploykit.NewKey()))
-		inB := mustConnection(t, s, b.ID, "hetzner", "B")
-
-		if err := s.DeleteConnection(ctx, a.ID, inB.ID); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
-			t.Fatalf("err=%v, want ENOTFOUND", err)
-		}
-		if _, err := s.FindConnectionByID(ctx, b.ID, inB.ID); err != nil {
-			t.Fatalf("find after refused delete: %v", err)
-		}
+		mustStored(t, unused)(s.FindConnectionByID(ctx, org.ID, unused.ID))
+		mustStored(t, withServer)(s.FindConnectionByID(ctx, org.ID, withServer.ID))
 	})
 
 	t.Run("ErrServers", func(t *testing.T) {
@@ -309,6 +221,45 @@ func TestConnectionService_DeleteConnection(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestConnections_OtherOrganization(t *testing.T) {
+	t.Parallel()
+
+	db := sqlitetest.MustOpenDB(t)
+	ctx := context.Background()
+	ownerOfBoth := mustUser(t, db, "jo@example.com")
+	a := MustCreateOrganization(t, ctx, db, "A", ownerOfBoth.ID)
+	b := MustCreateOrganization(t, ctx, db, "B", ownerOfBoth.ID)
+	s := sqlite.NewConnectionService(db, mustSealer(t, deploykit.NewKey()))
+	inA := mustConnection(t, s, a.ID, "hetzner", "A")
+	inB := mustConnection(t, s, b.ID, "hetzner", "B")
+
+	for orgID, own := range map[deploykit.OrganizationID][]deploykit.ConnectionID{a.ID: {inA.ID}, {}: nil} {
+		if got, err := s.FindConnectionByID(ctx, orgID, inB.ID); deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
+			t.Errorf("FindConnectionByID in organization %q: got %+v, %v; want ENOTFOUND", orgID, got, err)
+		}
+		if got, err := s.FindConnectionCredentials(ctx, orgID, inB.ID); deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
+			t.Errorf("FindConnectionCredentials in organization %q: got %v, %v; want ENOTFOUND", orgID, got, err)
+		}
+		upd := deploykit.ConnectionUpdate{Name: ptr("Taken over"), Credentials: deploykit.Credentials{"token": "mine"}}
+		if got, err := s.UpdateConnection(ctx, orgID, inB.ID, upd); deploykit.ErrorCode(err) != deploykit.ENOTFOUND || got != nil {
+			t.Errorf("UpdateConnection in organization %q: got %+v, %v; want ENOTFOUND", orgID, got, err)
+		}
+		if err := s.DeleteConnection(ctx, orgID, inB.ID); deploykit.ErrorCode(err) != deploykit.ENOTFOUND {
+			t.Errorf("DeleteConnection in organization %q: %v, want ENOTFOUND", orgID, err)
+		}
+		if got, n, err := s.FindConnections(ctx, orgID, deploykit.ConnectionFilter{ID: &inB.ID}); err != nil || n != 0 || len(got) != 0 {
+			t.Errorf("FindConnections by ID in organization %q: %v n=%d err=%v, want none", orgID, got, n, err)
+		}
+		got, n, err := s.FindConnections(ctx, orgID, deploykit.ConnectionFilter{})
+		if err != nil || n != len(own) {
+			t.Fatalf("FindConnections in organization %q: n=%d err=%v, want %d", orgID, n, err, len(own))
+		}
+		mustConnectionIDs(t, got, own...)
+	}
+	mustStored(t, inB)(s.FindConnectionByID(ctx, b.ID, inB.ID))
+	mustCredentials(t, s, b.ID, inB.ID, deploykit.Credentials{"token": "B"})
 }
 
 func TestConnectionService_Credentials(t *testing.T) {
@@ -345,7 +296,7 @@ func TestConnectionService_Credentials(t *testing.T) {
 		b := mustConnection(t, s, org.ID, "hetzner", "B")
 
 		keyID, sealed := mustStoredCredentials(t, db, a.ID)
-		mustExecTx(t, db, `UPDATE connections SET credentials = ?, credentials_key_id = ? WHERE id = ?`, sealed, keyID, b.ID.String())
+		mustExec(t, db, `UPDATE connections SET credentials = ?, credentials_key_id = ? WHERE id = ?`, sealed, keyID, b.ID.String())
 
 		if creds, err := s.FindConnectionCredentials(ctx, org.ID, b.ID); err == nil {
 			t.Fatalf("credentials=%v, want an error", creds)
@@ -453,15 +404,6 @@ func mustStoredCredentials(tb testing.TB, db *sqlite.DB, id deploykit.Connection
 		tb.Fatal(err)
 	}
 	return keyID, sealed
-}
-
-// mustExecTx runs query in its own write transaction, as a change made to
-// the database behind the services' back.
-func mustExecTx(tb testing.TB, db *sqlite.DB, query string, args ...any) {
-	tb.Helper()
-	if err := execTx(db, query, args...); err != nil {
-		tb.Fatal(err)
-	}
 }
 
 func execTx(db *sqlite.DB, query string, args ...any) error {

@@ -3,6 +3,7 @@ package ssh
 import (
 	"context"
 	"net"
+	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -145,5 +146,38 @@ func TestKeepAlive_DropsAPeerThatWentSilent(t *testing.T) {
 		}
 		deploykitEnd.Close()
 		agentEnd.Close()
+	})
+}
+
+func TestAgent_LeavesADeploykitThatWentSilent(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := newDeploykitInMemory(t, newStore(), deploykit.Keyring{Current: deploykit.NewKey()})
+		srv, join := d.newServer(t, nil)
+		a := newAgent(t, join, func(c *config) { c.KeepaliveSeconds = 10 })
+		silent := make(chan struct{})
+		var dials atomic.Int32
+		tr := d.httpClient.Transport.(*http.Transport).Clone()
+		dial := tr.DialContext
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := dial(ctx, network, addr)
+			if err != nil || dials.Add(1) > 1 {
+				return c, err
+			}
+			return &gatedConn{Conn: c, gate: silent, closed: make(chan struct{})}, nil
+		}
+		a.HTTPClient = &http.Client{Transport: tr}
+		a.run(t)
+		synctest.Wait()
+		first := d.current(srv.ID)
+		if first == nil {
+			t.Fatal("no session")
+		}
+		close(silent)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if now := d.current(srv.ID); now == nil || now == first {
+			t.Errorf("session %+v, want a new one in place of the one deploykit fell silent on", d.status(org, srv.ID))
+		}
 	})
 }

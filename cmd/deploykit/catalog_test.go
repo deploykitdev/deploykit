@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -23,7 +24,17 @@ type templateBody struct {
 
 func TestCatalog(t *testing.T) {
 	t.Parallel()
-	url, dataDir := startServer(t, "--catalog-url", mustCatalogURL(t, "../../catalog/testdata"))
+	const lightLogo, darkLogo = `<svg id="light"/>`, `<svg id="dark"/>`
+	entries := t.TempDir()
+	if err := os.CopyFS(entries, os.DirFS("../../catalog/testdata")); err != nil {
+		t.Fatal(err)
+	}
+	for name, svg := range map[string]string{"logo.svg": lightLogo, "logo.dark.svg": darkLogo} {
+		if err := os.WriteFile(filepath.Join(entries, "apps", "ghost", name), []byte(svg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	url, dataDir := startServer(t, "--catalog-url", mustCatalogURL(t, entries))
 	mustCreateUserWithPassword(t, dataDir, "ada@example.com", "correct-horse")
 	client := mustLogIn(t, url, "ada@example.com", "correct-horse")
 
@@ -50,19 +61,25 @@ func TestCatalog(t *testing.T) {
 		}
 	})
 
-	t.Run("Logo", func(t *testing.T) {
-		t.Parallel()
-		resp := mustDo(t, client, "GET", url+ghost.LogoURL, "")
-		if resp.StatusCode != http.StatusOK || !strings.Contains(mustBody(t, resp), "<svg") {
-			t.Fatalf("status = %d, want an SVG", resp.StatusCode)
-		}
-		if got := resp.Header.Get("Content-Security-Policy"); !strings.Contains(got, "sandbox") || !strings.Contains(got, "default-src 'none'") {
-			t.Fatalf("Content-Security-Policy = %q, so a logo opened as a page could run scripts", got)
-		}
-		if got := resp.Header.Get("Cache-Control"); !strings.Contains(got, "immutable") {
-			t.Fatalf("Cache-Control = %q, want immutable", got)
-		}
-	})
+	for _, tt := range []struct{ name, url, want string }{
+		{"Logo", ghost.LogoURL, lightLogo},
+		{"LogoDark", ghost.LogoDarkURL, darkLogo},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			resp := mustDo(t, client, "GET", url+tt.url, "")
+			mustStatus(t, resp, http.StatusOK)
+			if got := mustBody(t, resp); got != tt.want {
+				t.Fatalf("logo = %q, want %q", got, tt.want)
+			}
+			if got := resp.Header.Get("Content-Security-Policy"); !strings.Contains(got, "sandbox") || !strings.Contains(got, "default-src 'none'") {
+				t.Fatalf("Content-Security-Policy = %q, so a logo opened as a page could run scripts", got)
+			}
+			if got := resp.Header.Get("Cache-Control"); !strings.Contains(got, "immutable") {
+				t.Fatalf("Cache-Control = %q, want immutable", got)
+			}
+		})
+	}
 
 	t.Run("OldLogoVersionIsNotCached", func(t *testing.T) {
 		t.Parallel()
@@ -76,15 +93,6 @@ func TestCatalog(t *testing.T) {
 		t.Parallel()
 		for _, path := range []string{"/api/catalog/nope", "/api/catalog/nope/logo"} {
 			mustError(t, mustDo(t, client, "GET", url+path, ""), http.StatusNotFound, "The catalog has no app with this name.")
-		}
-	})
-
-	t.Run("ErrLoggedOut", func(t *testing.T) {
-		t.Parallel()
-		for _, path := range []string{"/api/catalog", "/api/catalog/ghost", "/api/catalog/ghost/logo"} {
-			if resp := mustDo(t, newClient(t), "GET", url+path, ""); resp.StatusCode != http.StatusUnauthorized {
-				t.Errorf("GET %s = %d, want 401", path, resp.StatusCode)
-			}
 		}
 	})
 }

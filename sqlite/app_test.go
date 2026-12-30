@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/deploykitdev/deploykit"
 	"github.com/deploykitdev/deploykit/internal/sqlitetest"
@@ -276,22 +277,37 @@ func TestAppService_ForgetApp(t *testing.T) {
 
 func TestServerService_AppsKeepTheirServer(t *testing.T) {
 	t.Parallel()
-	f := newAppFixture(t)
-	app := f.mustApp(t, "A")
 
-	got, err := f.servers.UpdateServer(t.Context(), f.org.ID, f.server.ID, deploykit.ServerUpdate{Status: ptr(deploykit.ServerDeleting)})
-	mustCode(t, err, deploykit.ECONFLICT)
-	if msg := deploykit.ErrorMessage(err); msg != "Remove the server's apps first." || got.Status != f.server.Status {
-		t.Fatalf("message %q, status %q; want the apps named and the server's status kept", msg, got.Status)
-	}
-	mustCode(t, f.servers.DeleteServer(t.Context(), f.org.ID, f.server.ID, f.server.Status), deploykit.ECONFLICT)
-	mustServerUnchanged(t, f.servers, f.server)
+	t.Run("UntilTheLastIsGone", func(t *testing.T) {
+		f := newAppFixture(t)
+		app := f.mustApp(t, "A")
+		server := mustUpdateServer(t, f.servers, f.org.ID, f.server.ID, deploykit.ServerUpdate{AgentVersion: ptr("1.2.3")})
 
-	f.mustUpdate(t, app, deploykit.AppUpdate{Want: ptr(deploykit.WantRemoved)})
-	if err := f.apps.ForgetApp(t.Context(), f.org.ID, app.ID); err != nil {
-		t.Fatal(err)
-	}
-	mustUpdateServer(t, f.servers, f.org.ID, f.server.ID, deploykit.ServerUpdate{Status: ptr(deploykit.ServerDeleting)})
+		got, err := f.servers.UpdateServer(t.Context(), f.org.ID, server.ID, deploykit.ServerUpdate{Status: ptr(deploykit.ServerDeleting)})
+		mustCode(t, err, deploykit.ECONFLICT)
+		if msg := deploykit.ErrorMessage(err); msg != "Remove the server's apps first." || got.Status != server.Status {
+			t.Fatalf("message %q, status %q; want the apps named and the server's status kept", msg, got.Status)
+		}
+		mustCode(t, f.servers.DeleteServer(t.Context(), f.org.ID, server.ID, server.Status), deploykit.ECONFLICT)
+		mustServerUnchanged(t, f.servers, server)
+
+		f.mustUpdate(t, app, deploykit.AppUpdate{Want: ptr(deploykit.WantRemoved)})
+		if err := f.apps.ForgetApp(t.Context(), f.org.ID, app.ID); err != nil {
+			t.Fatal(err)
+		}
+		mustUpdateServer(t, f.servers, f.org.ID, server.ID, deploykit.ServerUpdate{Status: ptr(deploykit.ServerDeleting)})
+	})
+
+	t.Run("AndNoOther", func(t *testing.T) {
+		f := newAppFixture(t)
+		f.mustApp(t, "A")
+		withoutApps := mustServer(t, f.db, f.org.ID, f.connection.ID, "web-2")
+		mustUpdateServer(t, f.servers, f.org.ID, withoutApps.ID, deploykit.ServerUpdate{Status: ptr(deploykit.ServerDeleting)})
+		if err := f.servers.DeleteServer(t.Context(), f.org.ID, withoutApps.ID, deploykit.ServerDeleting); err != nil {
+			t.Fatal(err)
+		}
+		mustServerUnchanged(t, f.servers, f.server)
+	})
 }
 
 func TestServerAppService_FindServerSpec(t *testing.T) {
@@ -376,8 +392,30 @@ func TestServerAppService_RecordAppState(t *testing.T) {
 		})
 	}
 
+	for name, reports := range map[string][2]report{
+		"Succeeded": {{deploykit.AppRunning, nil}, {deploykit.AppDegraded, crash}},
+		"Failed":    {{deploykit.AppFailed, slow}, {deploykit.AppFailed, crash}},
+	} {
+		t.Run("EndsOnce/"+name, func(t *testing.T) {
+			f := newAppFixture(t)
+			app := f.mustApp(t, "A")
+			d := f.mustNewest(t, app)
+			f.mustRecord(t, app, d, reports[0].phase, reports[0].problem)
+			ended := f.mustDeployment(t, d).EndedAt
+			f.db.Now = func() time.Time { return ended.Add(time.Minute) }
+			f.mustRecord(t, app, d, reports[1].phase, reports[1].problem)
+			if got := f.mustDeployment(t, d); !got.EndedAt.Equal(ended) {
+				t.Errorf("EndedAt=%v after another report, want %v", got.EndedAt, ended)
+			}
+		})
+	}
+
 	t.Run("LateSuccessOfASupersededDeployment", func(t *testing.T) {
 		f := newAppFixture(t)
+		withLongerHistory := f.mustApp(t, "B")
+		for range deploykit.MaxRollbacks + 2 {
+			f.mustRecord(t, withLongerHistory, f.mustDeploy(t, withLongerHistory, "1.1"), deploykit.AppRunning, nil)
+		}
 		app := f.mustApp(t, "A")
 		first := f.mustNewest(t, app)
 		second := f.mustDeploy(t, app, "2.0")
@@ -385,8 +423,8 @@ func TestServerAppService_RecordAppState(t *testing.T) {
 		if got := f.mustDeployment(t, first); got.Status != deploykit.DeploymentSucceeded || !got.HasPlan {
 			t.Errorf("first=%+v, want succeeded with its plan, since the server goes back to it", got)
 		}
-		if got := f.mustDeployment(t, second); got.Status != deploykit.DeploymentInProgress {
-			t.Errorf("second=%s, want in progress", got.Status)
+		if got := f.mustDeployment(t, second); got.Status != deploykit.DeploymentInProgress || !got.HasPlan {
+			t.Errorf("second=%+v, want in progress with its plan", got)
 		}
 	})
 
@@ -454,6 +492,29 @@ func TestServerAppService_RecordAppState(t *testing.T) {
 		f.mustRecord(t, app, d, deploykit.AppRemoved, nil)
 		f.mustNoApps(t)
 	})
+}
+
+func TestApps_LeaveEachOtherAlone(t *testing.T) {
+	t.Parallel()
+	f := newAppFixture(t)
+	domains := []deploykit.AppDomain{{Name: "web", Host: "other.example.com"}}
+	other := f.mustAppAt(t, "Other", domains)
+	d := f.mustNewest(t, other)
+	mustBeAsBefore := func(tb testing.TB) {
+		tb.Helper()
+		f.mustStoredApp(tb, other)
+		mustStored(tb, d)(f.deployments.FindDeploymentByID(tb.Context(), f.org.ID, other.ID, d.ID))
+		err := f.apps.CreateApp(tb.Context(), f.org.ID, &deploykit.App{ServerID: f.server.ID, Name: "Third", Domains: domains}, &deploykit.Deployment{}, newPlan("1.0"))
+		mustFieldError(tb, err, deploykit.ECONFLICT, "domains.web.host", deploykit.FieldTaken, "Another app on this server uses this domain.")
+	}
+
+	app := f.mustApp(t, "A")
+	f.mustRecord(t, app, f.mustDeploy(t, app, "2.0"), deploykit.AppRunning, nil)
+	mustBeAsBefore(t)
+
+	f.mustUpdate(t, app, deploykit.AppUpdate{Want: ptr(deploykit.WantRemoved)})
+	f.mustRecord(t, app, f.mustNewest(t, app), deploykit.AppRemoved, nil)
+	mustBeAsBefore(t)
 }
 
 func TestApps_HoldAnOldAddressUntilADeploymentWithoutItSucceeds(t *testing.T) {
@@ -628,13 +689,7 @@ func (f *appFixture) mustRecord(tb testing.TB, app *deploykit.App, d *deploykit.
 
 func (f *appFixture) mustStoredApp(tb testing.TB, want *deploykit.App) {
 	tb.Helper()
-	got, err := f.apps.FindAppByID(context.Background(), f.org.ID, want.ID)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		tb.Fatalf("stored %+v, want %+v", got, want)
-	}
+	mustStored(tb, want)(f.apps.FindAppByID(context.Background(), f.org.ID, want.ID))
 }
 
 func (f *appFixture) mustNoApps(tb testing.TB) {

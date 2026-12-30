@@ -52,32 +52,16 @@ func TestMachine_Exec(t *testing.T) {
 
 	t.Run("CancelKillsTheGroup", func(t *testing.T) {
 		t.Parallel()
-		r, w, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer r.Close()
-		defer w.Close()
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		done := make(chan error, 1)
-		go func() {
-			_, err := linux.NewMachine().Exec(ctx, []string{"sh", "-c", "sleep 3600 & echo ready; wait"}, w, io.Discard)
-			w.Close()
-			done <- err
-		}()
-		heldByGroup := bufio.NewReader(r)
-		if line, err := heldByGroup.ReadString('\n'); err != nil || line != "ready\n" {
-			t.Fatalf("read %q, %v; want ready", line, err)
-		}
-		cancel()
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
-		r.SetReadDeadline(time.Now().Add(time.Minute))
-		if _, err := heldByGroup.ReadByte(); err != io.EOF {
-			t.Fatalf("the command's child outlived the cancel: %v", err)
-		}
+		m := linux.NewMachine()
+		m.KillDelay = time.Hour
+		mustEndOnCancel(t, m, "sleep 3600 & echo ready; wait")
+	})
+
+	t.Run("CancelKillsWhatIgnoresIt", func(t *testing.T) {
+		t.Parallel()
+		m := linux.NewMachine()
+		m.KillDelay = 10 * time.Millisecond
+		mustEndOnCancel(t, m, `trap "" TERM; sleep 3600 & echo ready; wait`)
 	})
 
 	t.Run("ReturnsWhenAChildKeepsItsOutput", func(t *testing.T) {
@@ -109,6 +93,35 @@ func TestMachine_Exec(t *testing.T) {
 			t.Fatalf("code=%q, want %q", code, deploykit.EINVALID)
 		}
 	})
+}
+
+func mustEndOnCancel(t *testing.T, m *linux.Machine, script string) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.Exec(ctx, []string{"sh", "-c", script}, w, io.Discard)
+		w.Close()
+		done <- err
+	}()
+	heldByGroup := bufio.NewReader(r)
+	if line, err := heldByGroup.ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("read %q, %v; want ready", line, err)
+	}
+	cancel()
+	r.SetReadDeadline(time.Now().Add(time.Minute))
+	if _, err := heldByGroup.ReadByte(); err != io.EOF {
+		t.Fatalf("the command or its child outlived the cancel: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestMachine_Put(t *testing.T) {

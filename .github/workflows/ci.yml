@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  go:
+  race:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -24,24 +24,40 @@ jobs:
         with:
           go-version: "1.27"
           cache-dependency-path: go.sum
+      - run: docker version
+      - run: go test -race ./...
+
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          # The cache's key is a hash of these files, so go.mod keeps it apart from the race job's.
+          cache-dependency-path: |
+            go.sum
+            go.mod
       - name: gofmt
         run: |
           gofmt -d .
           test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - run: go test -race ./...
+      - name: go test . (every interrupted step and more scenarios than with -race)
+        run: go test -scenarios 5000 .
+      - name: go test ./ximage (memory test, left out with -race)
+        run: go test ./ximage
       - name: go test ./wireguard (as root, in network namespaces of its own)
         run: |
           go test -c -o wireguard.test ./wireguard
-          sudo ./wireguard.test
+          sudo DEPLOYKIT_TEST_ROOT=1 ./wireguard.test -test.timeout 5m
       - name: go test -run TestProxy_TellsTheAppWhoAsks ./docker (as root, with a client outside the computer)
         run: |
           go test -c -o docker.test ./docker
-          sudo CI=true ./docker.test -test.v -test.run '^TestProxy_TellsTheAppWhoAsks$'
-      - name: go test -run TestSimulator (more scenarios than with -race)
-        run: go test -run '^TestSimulator$' -scenarios 5000 .
-      - name: go test ./ximage (memory test, left out with -race)
-        run: go test ./ximage
+          sudo CI=true DEPLOYKIT_TEST_ROOT=1 ./docker.test -test.v -test.run '^TestProxy_TellsTheAppWhoAsks$' -test.timeout 9m
 
   dashboard:
     runs-on: ubuntu-latest
